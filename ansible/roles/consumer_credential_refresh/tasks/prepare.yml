@@ -1,0 +1,61 @@
+---
+# prepare.yml: what refresh-credential needs before it mints, WITHOUT the admin token (AP-CRED-03). The usual preflight
+# reads the
+# admin token from the cluster env file; this action must not, so it reads only the effective manifest and the registry.
+- name: "Refresh | Validate the manifest and load the effective manifest (offline validator)"
+  ansible.builtin.command:
+    argv:
+      - "{{ consumer_venv_python }}"
+      - "{{ consumer_repo_root }}/scripts/installer/consumer_manifest.py"
+      - --check
+      - "{{ consumer_manifest_path }}"
+      - --format
+      - json
+      - --cluster-env-file
+      - "{{ cluster_env_file }}"
+  args:
+    chdir: "{{ consumer_repo_root }}"
+  register: consumer_cr_validation
+  changed_when: false
+  failed_when: consumer_cr_validation.rc != 0
+- name: "Refresh | Bind the effective manifest"
+  ansible.builtin.set_fact:
+    consumer_manifest: "{{ (consumer_cr_validation.stdout | from_json).effective }}"
+    consumer_manifest_result: "{{ consumer_cr_validation.stdout | from_json }}"
+  changed_when: false
+- name: "Refresh | The manifest must declare secrets"
+  ansible.builtin.assert:
+    that:
+      - consumer_manifest.secrets is defined
+    fail_msg: >-
+      credential_refresh_unavailable: the manifest declares no secrets block, so there is no credential to refresh.
+    quiet: true
+- name: "Refresh | Resolve the VLAN from the registry"
+  ansible.builtin.command:
+    argv:
+      - "{{ consumer_venv_python }}"
+      - "{{ consumer_repo_root }}/scripts/installer/consumer_registry.py"
+      - --resolve
+      - "{{ project_slug }}"
+  args:
+    chdir: "{{ consumer_repo_root }}"
+  register: consumer_cr_registry
+  changed_when: false
+  failed_when: false
+- name: "Refresh | Classify a registry no-resolution (slug_not_registered)"
+  ansible.builtin.set_fact:
+    consumer_preflight_outcome_hint: slug_not_registered
+  when: consumer_cr_registry.rc != 0
+- name: "Refresh | Stop when the slug is not registered"
+  ansible.builtin.fail:
+    msg: "slug_not_registered: {{ consumer_cr_registry.stderr | default('') | trim }}"
+  when: consumer_cr_registry.rc != 0
+- name: "Refresh | Bind the VLAN, the workload guest address and the workload gate"
+  ansible.builtin.set_fact:
+    consumer_vlan_id: "{{ (consumer_cr_registry.stdout | regex_search('VLAN\\s+(\\d+)', '\\1') | first) | int }}"
+    consumer_workload_enabled: "{{ consumer_manifest.workload.enabled | default(false) | bool }}"
+  changed_when: false
+- name: "Refresh | Bind the workload guest address"
+  ansible.builtin.set_fact:
+    consumer_workload_guest_ip: "10.0.{{ consumer_vlan_id }}.11"
+  changed_when: false

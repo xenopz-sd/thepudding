@@ -1,0 +1,30 @@
+---
+# defaults/main.yml: consumer_ready_guest (manifest-apply-entrypoint AP-RDY, AP-CRED-01). No secret here.
+# Where the AppRole files were handed off on the control node (consumer_bootstrap STEP 3).
+consumer_ready_creds_src_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.openbao-workload/{{ project_slug }}"
+consumer_ready_role_id_src: "{{ consumer_ready_creds_src_dir }}/{{ project_slug }}-workload-role-id"
+consumer_ready_secret_id_src: "{{ consumer_ready_creds_src_dir }}/{{ project_slug }}-workload-secret-id"
+# Where the files land on the guest (HO-CRED-02). The same paths the reference deployer defaults to.
+consumer_ready_cred_dir: "/etc/openbao-workload/{{ project_slug }}"
+consumer_ready_role_id_dest: "{{ consumer_ready_cred_dir }}/{{ project_slug }}-workload-role-id"
+consumer_ready_secret_id_dest: "{{ consumer_ready_cred_dir }}/{{ project_slug }}-workload-secret-id"
+# The sidecar-only stack (openbao-agent with openbao_agent_workload_enabled: false).
+consumer_ready_stack_dir: "/opt/compose/{{ project_slug }}-openbao-agent"
+consumer_ready_rendered_file: "{{ consumer_ready_stack_dir }}/rendered/secrets.env"
+consumer_ready_sidecar_container: "{{ project_slug }}-openbao-agent-openbao-agent-1"
+# The sidecar mappings, one {kv_subpath, kv_field, env_key} per app-readable reference (consumer_secret_refs.py).
+# Empty means nothing to render: the sidecar and its check are skipped.
+consumer_app_mappings: []
+# Whether the manifest declares `secrets` (the credential, the OpenBao check and the sidecar apply).
+consumer_ready_secrets_declared: true
+# OpenBao health probe from the guest (AP-RDY-02). The primary address matches the other consumer roles.
+consumer_ready_openbao_addr: "10.0.20.10"
+consumer_ready_openbao_health_codes: [200, 429, 472, 473, 501, 503]
+consumer_ready_openbao_timeout: 10
+# Dev TLS posture of the primary (explicit opt-in, as everywhere else). false means verify.
+consumer_ready_tls_self_signed: false
+# The published platform root on the control node (SVC-08). When present, `ca_trust` applies.
+consumer_ready_platform_root: "{{ playbook_dir | dirname | dirname }}/.pki/platform-root-ca.pem"
+consumer_ready_ca_dest: /usr/local/share/ca-certificates/platform-root-ca.crt
+# Where the check results are written on the control node (JSON). Empty means do not write.
+consumer_ready_result_out: ""

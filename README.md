@@ -103,20 +103,34 @@ are in [What's in the box](#whats-in-the-box) above; the table below adds the
 
 ## Use the platform from your project
 
-Once the shared services are running, a project gets its own database, SSO organization and apps, OpenBao secrets
-and an optional workload guest from **one manifest and one command**:
+Once the shared services are running, a project gets its own database, SSO organization and apps, OpenBao secrets, S3 buckets
+and a workload guest from **one file: the consumer manifest**, `infra/projects/<slug>/consumer-manifest.yml`.
 
-1. **Reserve a slug and VLAN** with a merge request to `infra/platform-foundation/projects.yaml`
-   (see [Onboarding a project](#onboarding-a-project) below).
-2. **Declare what you need** in `infra/projects/<slug>/consumer-manifest.yml`:
-   [manifest reference](./docs/CONSUMER-MANIFEST-REFERENCE.md) (every field, with an annotated example).
-3. **Run `project-consumer-bootstrap.yml`** (the platform operator does this; it needs the cluster's tokens):
-   [consumer journey](./docs/CONSUMER-JOURNEY.md), which starts with who does what, the services that must already
-   be running and the cluster env keys the run reads.
-4. **Consume the result**: where the DB URL, the OIDC client credentials and the workload AppRole live, how the
-   OpenBao Agent sidecar renders them, which ZITADEL org your users land in, and how to expose the app through
-   Traefik: [consumer journey, Steps 3 and 4 and the SSO sections](./docs/CONSUMER-JOURNEY.md#step-3--what-you-get-wired-services).
+1. **Declare what you need** in the manifest. Only `slug` is mandatory, and every block (`database`, `sso`, `secrets`,
+   `object_storage`, `workload`, `expose`) is optional: [manifest reference](./docs/CONSUMER-MANIFEST-REFERENCE.md), with worked
+   examples in [`docs/examples/consumer-manifests/`](./docs/examples/consumer-manifests/README.md).
+2. **Validate it offline**, before anything changes:
+
+   <!-- doctest: offline -->
+   <!-- cwd: . -->
+   ```bash
+   ~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
+     --check infra/projects/dronefleet/consumer-manifest.yml
+   ```
+
+3. **Apply it.** Today the platform operator reserves the slug (see [Onboarding a project](#onboarding-a-project)) and runs
+   `project-consumer-bootstrap.yml`; the [consumer journey](./docs/CONSUMER-JOURNEY.md) starts with who does what, the services that
+   must already be running and the cluster env keys the run reads. **New (implemented on `main`, unreleased, offline-tested only):** `register`, `plan` and one `apply`
+   command, [documented here](./docs/CONSUMER-APPLY-REFERENCE.md).
+4. **Consume the result.** Today: where the DB URL, the OIDC client credentials and the workload AppRole live, and how the OpenBao
+   agent sidecar renders them ([consumer journey, Steps 6 and 7](./docs/CONSUMER-JOURNEY.md#step-6--read-the-handoff)). **New (implemented on `main`, unreleased, offline-tested only):**
+   apply writes a machine-readable [handoff file](./docs/CONSUMER-HANDOFF-REFERENCE.md) with the status, endpoints and secret
+   paths (never values) of everything it installed.
 5. **Tear down or reset**: [consumer journey, Reset](./docs/CONSUMER-JOURNEY.md#reset).
+
+**Using an AI agent?** Give it [`docs/AI-MANIFEST-AUTHORING.md`](./docs/AI-MANIFEST-AUTHORING.md) (implemented on `main`, unreleased, offline-tested only) and the manifest
+JSON Schema. The guide is written to be the agent's only context: the minimal manifest, the error codes and their fixes, what apply
+does, how to read the handoff, and where the platform stops and the app begins.
 
 The worked example project is `dronefleet`: its
 [install runbook](./infra/projects/dronefleet/INSTALL-RUNBOOK.md) runs every step on a throwaway cluster and its
@@ -267,7 +281,7 @@ The script allocates the next free VLAN ID, appends it to `projects.yaml`, and �
 without `--no-mr` — opens a merge request so a human reviews the record. Then copy
 `infra/projects/_TEMPLATE/` to `infra/projects/<slug>/`, add the project's host-index rows to
 `infra/platform-foundation/host-indices.yaml`, write its `consumer-manifest.yml` and run the consumer orchestrator,
-as described in the [consumer journey](./docs/CONSUMER-JOURNEY.md). Details on the registry are in the
+as described in the [consumer journey](./docs/CONSUMER-JOURNEY.md). (New, implemented on `main`, unreleased, offline-tested only: `register` opens this merge request without a human step; a person still merges it until the gate is required.) Details on the registry are in the
 [foundation README](./infra/platform-foundation/README.md#onboarding-a-new-project).
 
 ## Roadmap
@@ -301,8 +315,12 @@ Services are delivered in tiers from the [service catalog](./00-developer-servic
 | [SVC-06 install runbook](./infra/projects/svc-06-identity-provider/INSTALL-RUNBOOK.md) | ZITADEL (+ backing DB) provision-then-test |
 | [SVC-17/18 install runbook](./infra/projects/svc-17-18-observability/INSTALL-RUNBOOK.md) | Observability stack (Prometheus + Grafana + Loki) provision-then-test |
 | [Consumer DB install runbook](./infra/projects/dronefleet/INSTALL-RUNBOOK.md) | Per-project SVC-01 consumer database provision-then-test |
-| [Consumer journey runbook](./docs/CONSUMER-JOURNEY.md) | End-to-end: declare a manifest → run the orchestrator → wired DB/SSO/secrets → the app consumes them |
+| [Consumer journey runbook](./docs/CONSUMER-JOURNEY.md) | End-to-end: declare a manifest → validate → register → plan → apply → read the handoff → deploy the app |
 | [Consumer manifest reference](./docs/CONSUMER-MANIFEST-REFERENCE.md) | The Consumer_Manifest schema (fields + enumerated consumable services) |
+| [AI manifest authoring guide](./docs/AI-MANIFEST-AUTHORING.md) | For an AI agent: write a manifest, validate, apply, read the handoff, deploy the app (implemented on `main`, unreleased, offline-tested only) |
+| [Consumer apply reference](./docs/CONSUMER-APPLY-REFERENCE.md) | `register`, `plan`, `apply`, `status`, `refresh-credential`: arguments, exit codes, locking (implemented on `main`, unreleased, offline-tested only) |
+| [Consumer handoff reference](./docs/CONSUMER-HANDOFF-REFERENCE.md) | Every field of `consumer-handoff.yml`, the file apply writes (implemented on `main`, unreleased, offline-tested only) |
+| [Manifest examples](./docs/examples/consumer-manifests/README.md) | Valid and invalid manifests with their expected handoffs and errors |
 | [Maintainer README](./docs/README.md) | The in-depth Developer-A guide: quick starts, principles, network foundation, onboarding, docs map |
 | [TESTING.md](./docs/TESTING.md) | Offline and live test tiers, and the CI offline merge gate (`.gitlab-ci.yml`) |
 | [Steering docs](./.kiro/steering/) | Constitution, tech choices, structure, security standards |

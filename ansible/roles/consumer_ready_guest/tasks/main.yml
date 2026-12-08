@@ -1,0 +1,208 @@
+---
+# consumer_ready_guest: the platform side of a ready workload guest (manifest-apply-entrypoint AP-RDY-01 to 04,
+# AP-CRED-01). Runs on the guest, after `common` (the container runtime) and after the AppRole step has handed the
+# credential to the control node. It names no app: no image, command, port or Compose content for the app.
+#
+# Order (AP-RDY-03): credential staging, the sidecar, the checks. The route is slice S11.
+# The secret_id crosses control node -> guest over the Ansible SSH connection only: `no_log`, mode 0600,
+# never on an argv.
+- name: "Ready | Assert project_slug is supplied"
+  ansible.builtin.assert:
+    that:
+      - "(project_slug | default('') | trim) | length > 0"
+    fail_msg: "project_slug is required."
+    quiet: true
+# --- Credential staging (AP-CRED-01) ------------------------------------------------------------------------------
+- name: "Ready | Stage the credential"
+  when: consumer_ready_secrets_declared | bool
+  block:
+    - name: "Ready | Stat the AppRole files on the control node"
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ consumer_ready_role_id_src }}"
+        - "{{ consumer_ready_secret_id_src }}"
+      loop_control:
+        label: "{{ item }}"
+      delegate_to: localhost
+      register: consumer_ready_cred_src
+    - name: "Ready | Fail closed when the AppRole files were never handed off"
+      ansible.builtin.assert:
+        that:
+          - consumer_ready_cred_src.results | selectattr('stat.exists') | list | length == 2
+        fail_msg: >-
+          credential_stage_failed: the AppRole role_id and secret_id are not on the control node at
+          {{ consumer_ready_creds_src_dir }}. The AppRole step of the consumer bootstrap must run first.
+          Nothing was staged.
+        quiet: true
+    - name: "Ready | Ensure the credential directory exists (0700, root)"
+      ansible.builtin.file:
+        path: "{{ consumer_ready_cred_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+    - name: "Ready | Stage the role_id (0600, root)"
+      ansible.builtin.copy:
+        src: "{{ consumer_ready_role_id_src }}"
+        dest: "{{ consumer_ready_role_id_dest }}"
+        owner: root
+        group: root
+        mode: "0600"
+    - name: "Ready | Stage the secret_id (0600, root, no_log)"
+      ansible.builtin.copy:
+        src: "{{ consumer_ready_secret_id_src }}"
+        dest: "{{ consumer_ready_secret_id_dest }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+# --- The sidecar (sidecar only: no app service, no route) ---------------------------------------------------------
+- name: "Ready | Run the openbao-agent sidecar (sidecar only)"
+  ansible.builtin.include_role:
+    name: openbao-agent
+  vars:
+    openbao_agent_workload_enabled: false
+    openbao_agent_role_id_host_path: "{{ consumer_ready_role_id_dest }}"
+    openbao_agent_secret_id_host_path: "{{ consumer_ready_secret_id_dest }}"
+    openbao_agent_secret_mappings: "{{ consumer_app_mappings }}"
+    openbao_primary_tls_skip_verify: "{{ consumer_ready_tls_self_signed | bool }}"
+  when:
+    - consumer_ready_secrets_declared | bool
+    - consumer_app_mappings | length > 0
+# --- Checks (AP-RDY-02). A check that does not apply is omitted. --------------------------------------------------
+- name: "Ready | Check container_runtime (docker compose version)"
+  ansible.builtin.command:
+    argv: [docker, compose, version]
+  register: consumer_ready_runtime
+  changed_when: false
+  failed_when: false
+- name: "Ready | Stat the published platform root on the control node"
+  ansible.builtin.stat:
+    path: "{{ consumer_ready_platform_root }}"
+  delegate_to: localhost
+  register: consumer_ready_root_stat
+- name: "Ready | Check ca_trust (the platform root is in the guest trust store)"
+  ansible.builtin.stat:
+    path: "{{ consumer_ready_ca_dest }}"
+  register: consumer_ready_ca_stat
+  when: consumer_ready_root_stat.stat.exists
+- name: "Ready | Check credential_staged (directory and both files)"
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ consumer_ready_cred_dir }}"
+    - "{{ consumer_ready_role_id_dest }}"
+    - "{{ consumer_ready_secret_id_dest }}"
+  loop_control:
+    label: "{{ item }}"
+  register: consumer_ready_cred_stat
+  when: consumer_ready_secrets_declared | bool
+- name: "Ready | Check openbao_reachable_from_guest (HTTPS health from the guest, fail closed)"
+  ansible.builtin.uri:
+    url: "https://{{ consumer_ready_openbao_addr }}:8200/v1/sys/health"
+    method: GET
+    status_code: "{{ consumer_ready_openbao_health_codes }}"
+    validate_certs: "{{ not (consumer_ready_tls_self_signed | bool) }}"
+    timeout: "{{ consumer_ready_openbao_timeout }}"
+    return_content: false
+  register: consumer_ready_openbao
+  failed_when: false
+  changed_when: false
+  when: consumer_ready_secrets_declared | bool
+- name: "Ready | Check agent_rendered (sidecar healthy and secrets.env non-empty)"
+  ansible.builtin.command:
+    argv: [docker, inspect, --format, "{{ '{{.State.Health.Status}}' }}", "{{ consumer_ready_sidecar_container }}"]
+  register: consumer_ready_sidecar
+  # Wait up to the render timeout the handoff states (120 s): right after a recreate the sidecar is `starting`.
+  until: (consumer_ready_sidecar.stdout | default('') | trim) == 'healthy'
+  retries: 24
+  delay: 5
+  changed_when: false
+  failed_when: false
+  when:
+    - consumer_ready_secrets_declared | bool
+    - consumer_app_mappings | length > 0
+- name: "Ready | Stat the rendered secrets file"
+  ansible.builtin.stat:
+    path: "{{ consumer_ready_rendered_file }}"
+  register: consumer_ready_rendered
+  when:
+    - consumer_ready_secrets_declared | bool
+    - consumer_app_mappings | length > 0
+# The variable NAMES in the rendered file (the pattern matches `NAME=` only, so no value is read). A non-empty file
+# is not enough: on a live guest it held one of four mapped variables and the check passed (live E2E L1 finding).
+- name: "Ready | Read the variable names of the rendered secrets file (names only)"
+  ansible.builtin.command:
+    argv: [grep, -oE, "^[A-Za-z_][A-Za-z0-9_]*=", "{{ consumer_ready_rendered_file }}"]
+  register: consumer_ready_rendered_names
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when:
+    - consumer_ready_secrets_declared | bool
+    - consumer_app_mappings | length > 0
+    - consumer_ready_rendered.stat.exists | default(false)
+- name: "Ready | Assemble the check results"
+  vars:
+    cred_results: "{{ consumer_ready_cred_stat.results | default([]) }}"
+    cred_dir: "{{ (cred_results | first | default({})).stat | default({}) }}"
+    cred_files: "{{ cred_results[1:] | map(attribute='stat') | list if cred_results | length == 3 else [] }}"
+    ca: "{{ consumer_ready_ca_stat.stat | default({}) }}"
+    rendered: "{{ consumer_ready_rendered.stat | default({}) }}"
+    rendered_names: >-
+      {{ (consumer_ready_rendered_names.stdout_lines | default([])) | map('regex_replace', '=$', '') | list }}
+    missing_names: >-
+      {{ consumer_app_mappings | map(attribute='env_key') | difference(rendered_names) | list }}
+  ansible.builtin.set_fact:
+    consumer_ready_checks: >-
+      {{ [{'id': 'ssh_reachable', 'passed': true},
+          {'id': 'container_runtime', 'passed': (consumer_ready_runtime.rc | default(1)) == 0}]
+         + ([{'id': 'ca_trust', 'passed': (ca.exists | default(false)) and (ca.mode | default('')) == '0644'}]
+            if consumer_ready_root_stat.stat.exists else [])
+         + ([{'id': 'credential_staged',
+              'passed': (cred_dir.exists | default(false)) and (cred_dir.isdir | default(false))
+                        and (cred_dir.mode | default('')) == '0700' and (cred_dir.pw_name | default('')) == 'root'
+                        and (cred_files | length) == 2
+                        and (cred_files | selectattr('exists') | list | length) == 2
+                        and (cred_files | selectattr('mode', 'equalto', '0600') | list | length) == 2
+                        and (cred_files | selectattr('size', 'gt', 0) | list | length) == 2}]
+            if consumer_ready_secrets_declared | bool else [])
+         + ([{'id': 'openbao_reachable_from_guest',
+              'passed': (consumer_ready_openbao.status | default(-1)) in consumer_ready_openbao_health_codes}]
+            if consumer_ready_secrets_declared | bool else [])
+         + ([{'id': 'agent_rendered',
+              'passed': (consumer_ready_sidecar.stdout | default('') | trim) == 'healthy'
+                        and (rendered.exists | default(false)) and (rendered.size | default(0)) > 0
+                        and (rendered.mode | default('')) in ['0600', '0640']
+                        and (missing_names | length) == 0}]
+            if (consumer_ready_secrets_declared | bool and consumer_app_mappings | length > 0) else []) }}
+  changed_when: false
+- name: "Ready | Name the first failed check"
+  ansible.builtin.set_fact:
+    consumer_ready_first_failed: >-
+      {{ (consumer_ready_checks | rejectattr('passed') | map(attribute='id') | list + [''])[0] }}
+  changed_when: false
+- name: "Ready | Write the check results on the control node (ids and booleans only)"
+  ansible.builtin.copy:
+    content: >-
+      {{ {'ready': (consumer_ready_first_failed == ''),
+          'ready_checks': consumer_ready_checks,
+          'first_failed': (consumer_ready_first_failed if consumer_ready_first_failed != '' else none),
+          'access': {'ssh': {'host': ansible_host | default(inventory_hostname),
+                             'user': ansible_user | default('root')}},
+          'stack_dir': consumer_ready_stack_dir} | to_nice_json }}
+    dest: "{{ consumer_ready_result_out }}"
+    mode: "0600"
+  delegate_to: localhost
+  # A report into a fresh temp file, not a change to the guest: counting it made every re-apply report the
+  # workload as created (live E2E L1, P10).
+  changed_when: false
+  when: (consumer_ready_result_out | default('')) | length > 0
+- name: "Ready | Fail with guest_not_ready when a check failed"
+  ansible.builtin.fail:
+    msg: >-
+      guest_not_ready: check {{ consumer_ready_first_failed }} failed on {{ inventory_hostname }}.
+      Results: {{ consumer_ready_checks | map(attribute='id') | zip(consumer_ready_checks
+      | map(attribute='passed')) | list }}
+  when: consumer_ready_first_failed != ''

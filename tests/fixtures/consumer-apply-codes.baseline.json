@@ -1,0 +1,34 @@
+{
+  "_comment": "Exit codes and run-level error codes of consumer_apply.py (manifest-apply-entrypoint AP-EXIT-01, AP-ERR). Additive only: a code is never renamed or removed.",
+  "exit_codes": {
+    "0": "succeeded",
+    "1": "invalid_manifest",
+    "2": "cannot_run",
+    "3": "policy_denied",
+    "4": "missing_platform_service",
+    "5": "run_failed",
+    "6": "lock_held",
+    "7": "slug_not_registered",
+    "8": "platform_service_unreachable",
+    "9": "internal_error",
+    "10": "registration_pending"
+  },
+  "error_codes": [
+    "lock_held",
+    "lock_timeout",
+    "slug_not_registered",
+    "slug_path_mismatch",
+    "platform_domain_missing",
+    "platform_domain_invalid",
+    "file_unreadable",
+    "usage_error",
+    "cluster_env_invalid",
+    "policy_unavailable",
+    "internal_error",
+    "run_failed",
+    "missing_platform_service",
+    "platform_service_unreachable",
+    "handoff_write_failed",
+    "playbook_interrupted"
+  ]
+}

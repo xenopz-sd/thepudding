@@ -42,3 +42,8 @@ recorded real shape, the test fails.
   to *refresh* these fixtures against a live cluster. That is the
   boundary-touching step (new tool + credentials) and goes through its own ADR +
   spec — see `PLANNING.md` §F.5.
+
+## Captured read-error shapes (manifest-apply-entrypoint S14)
+| Fixture | Real shape it records | Our code that assumes it |
+|---|---|---|
+| `openbao-read-errors.json` | stderr of a failed read-only `bao` read: 403 permission denied (captured 2026-12-01), not found (documentation, not verified) | `consumer_plan.classify_read`, used by `consumer_status` |

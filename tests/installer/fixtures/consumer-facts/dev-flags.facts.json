@@ -1,0 +1,180 @@
+{
+  "slug": "example-dev",
+  "vlan_id": 109,
+  "environment": "dev",
+  "platform_domain": "platform.example.test",
+  "manifest": {
+    "path": "infra/projects/example-dev/consumer-manifest.yml",
+    "schema_version": 2,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "run": {
+    "exit_code": 0,
+    "errors": []
+  },
+  "blocks": {
+    "sso": {
+      "attempted": true,
+      "changes": [
+        {
+          "resource": "application example-dev-ui",
+          "action": "create",
+          "destructive": false
+        },
+        {
+          "resource": "login policy self-registration",
+          "action": "update",
+          "destructive": false
+        },
+        {
+          "resource": "organization proj-example-dev",
+          "action": "create",
+          "destructive": false
+        }
+      ],
+      "error": null,
+      "waiting_for": null,
+      "warnings": [],
+      "notes": [
+        "oidc_browser_reachability",
+        "oidc_server_side_reachability",
+        "roles_claim_unverified_for_user_tokens",
+        "self_registration_needs_mail"
+      ],
+      "data": {
+        "issuer": "https://auth.platform.example.test",
+        "discovery_url": "https://auth.platform.example.test/.well-known/openid-configuration",
+        "endpoint": {
+          "host": "auth.platform.example.test",
+          "port": 443,
+          "scope": "edge",
+          "protocol": "https"
+        },
+        "org": {
+          "name": "proj-example-dev",
+          "id": "000000000000000701",
+          "scope": "urn:zitadel:iam:org:id:000000000000000701"
+        },
+        "project": {
+          "id": "000000000000000702"
+        },
+        "applications": [
+          {
+            "name": "example-dev-ui",
+            "app_type": "public-spa",
+            "auth_method": "none",
+            "client_id": "000000000000000703@example-dev",
+            "redirect_uris": [
+              "https://example-dev.platform.example.test/oauth/callback",
+              "http://localhost:5173/oauth/callback"
+            ],
+            "has_client_secret": false
+          }
+        ],
+        "roles": [
+          "admin",
+          "member",
+          "viewer"
+        ],
+        "default_role": "member",
+        "project_role_assertion": true,
+        "token": {
+          "scopes": [
+            "openid",
+            "urn:zitadel:iam:org:project:id:000000000000000702:aud",
+            "urn:zitadel:iam:org:projects:roles",
+            "urn:zitadel:iam:org:id:000000000000000701"
+          ],
+          "roles_claim": "urn:zitadel:iam:org:project:000000000000000702:roles"
+        },
+        "public_env": [
+          {
+            "env": "OIDC_ISSUER",
+            "value": "https://auth.platform.example.test"
+          }
+        ]
+      }
+    }
+  },
+  "platform": {
+    "pki": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "trust_ca_bundle"
+      ],
+      "data": {
+        "trust_mode": "self_signed_dev",
+        "ca_bundle": null
+      }
+    },
+    "reverse_proxy": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [],
+      "data": {
+        "ingress": {
+          "host": "10.0.20.12",
+          "port": 443
+        },
+        "wildcard": "*.platform.example.test",
+        "tls": "self_signed_dev"
+      }
+    },
+    "dns": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "dns_not_used_by_containers_in_dev"
+      ],
+      "data": {
+        "resolver": {
+          "host": "10.0.20.25",
+          "port": 53
+        },
+        "zone": "platform.example.test"
+      }
+    },
+    "observability": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "no_per_project_scrape_or_log_shipping"
+      ],
+      "data": {
+        "grafana": {
+          "url": "https://grafana.platform.example.test"
+        },
+        "prometheus": {
+          "host": "10.0.20.18",
+          "port": 9090,
+          "scope": "internal",
+          "protocol": "http"
+        },
+        "loki": {
+          "host": "10.0.20.20",
+          "port": 3100,
+          "scope": "internal",
+          "protocol": "http"
+        }
+      }
+    },
+    "mail": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [],
+      "data": {
+        "smtp": {
+          "host": "10.0.20.21",
+          "port": 1025
+        },
+        "ui": {
+          "url": "https://mail.platform.example.test"
+        },
+        "environments": [
+          "dev"
+        ]
+      }
+    }
+  }
+}

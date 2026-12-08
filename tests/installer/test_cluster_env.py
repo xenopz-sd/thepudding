@@ -940,3 +940,22 @@ def test_api_token_conflict_message_names_aliases_not_value():
     message = str(exc.value)
     assert "PROXMOX_API_TOKEN vs TF_VAR_proxmox_api_token" in message
     assert _SECRET_SENTINEL not in message
+
+
+# --- manifest-v2-contract S3 (MT-81): PLATFORM_ENVIRONMENT -----------------------------
+
+
+def test_platform_environment_key():
+    import cluster_env as ce
+
+    assert ce.PLATFORM_ENVIRONMENT_KEY == "PLATFORM_ENVIRONMENT"
+    assert ce.resolve_platform_environment({}) == "prod"  # absent: the strictest
+    assert ce.resolve_platform_environment({"PLATFORM_ENVIRONMENT": "  "}) == "prod"
+    for name in ("dev", "ci", "acc", "prod"):
+        assert ce.resolve_platform_environment({"PLATFORM_ENVIRONMENT": name}) == name
+    for bad in ("DEV", "staging", "production", "dev "[:-1] + "x"):
+        with pytest.raises(ce.ValidationError) as exc:
+            ce.resolve_platform_environment({"PLATFORM_ENVIRONMENT": bad})
+        assert "PLATFORM_ENVIRONMENT" in str(exc.value)
+    # Like PLATFORM_DOMAIN it is not a schema row: the TF_VAR mapping is unchanged.
+    assert "PLATFORM_ENVIRONMENT" not in {k for spec in ce.SCHEMA for k in (spec.proxmox_alias, spec.tfvar_alias)}

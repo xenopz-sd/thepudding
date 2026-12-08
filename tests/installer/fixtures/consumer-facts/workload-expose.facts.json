@@ -1,0 +1,345 @@
+{
+  "slug": "example-web",
+  "vlan_id": 108,
+  "environment": "dev",
+  "platform_domain": "platform.example.test",
+  "manifest": {
+    "path": "infra/projects/example-web/consumer-manifest.yml",
+    "schema_version": 2,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "run": {
+    "exit_code": 0,
+    "errors": []
+  },
+  "blocks": {
+    "sso": {
+      "attempted": true,
+      "changes": [
+        {
+          "resource": "application example-web-ui",
+          "action": "create",
+          "destructive": false
+        },
+        {
+          "resource": "organization proj-example-web",
+          "action": "create",
+          "destructive": false
+        }
+      ],
+      "error": null,
+      "waiting_for": null,
+      "warnings": [],
+      "notes": [
+        "oidc_browser_reachability",
+        "oidc_server_side_reachability",
+        "roles_claim_unverified_for_user_tokens"
+      ],
+      "data": {
+        "issuer": "https://auth.platform.example.test",
+        "discovery_url": "https://auth.platform.example.test/.well-known/openid-configuration",
+        "endpoint": {
+          "host": "auth.platform.example.test",
+          "port": 443,
+          "scope": "edge",
+          "protocol": "https"
+        },
+        "org": {
+          "name": "proj-example-web",
+          "id": "000000000000000601",
+          "scope": "urn:zitadel:iam:org:id:000000000000000601"
+        },
+        "project": {
+          "id": "000000000000000602"
+        },
+        "applications": [
+          {
+            "name": "example-web-ui",
+            "app_type": "public-spa",
+            "auth_method": "none",
+            "client_id": "000000000000000603@example-web",
+            "redirect_uris": [
+              "https://example-shop.platform.example.test/oauth/callback"
+            ],
+            "has_client_secret": false
+          }
+        ],
+        "roles": [
+          "admin",
+          "member",
+          "viewer"
+        ],
+        "default_role": null,
+        "project_role_assertion": true,
+        "token": {
+          "scopes": [
+            "openid",
+            "urn:zitadel:iam:org:project:id:000000000000000602:aud",
+            "urn:zitadel:iam:org:projects:roles",
+            "urn:zitadel:iam:org:id:000000000000000601"
+          ],
+          "roles_claim": "urn:zitadel:iam:org:project:000000000000000602:roles"
+        },
+        "public_env": [
+          {
+            "env": "OIDC_ISSUER",
+            "value": "https://auth.platform.example.test"
+          }
+        ]
+      }
+    },
+    "secrets": {
+      "attempted": true,
+      "changes": [
+        {
+          "resource": "approle example-web-workload",
+          "action": "create",
+          "destructive": false
+        },
+        {
+          "resource": "credential files on guest",
+          "action": "create",
+          "destructive": false
+        },
+        {
+          "resource": "policy policy-example-web",
+          "action": "create",
+          "destructive": false
+        }
+      ],
+      "error": null,
+      "waiting_for": null,
+      "warnings": [],
+      "notes": [
+        "consume_via_rendered_secret_file",
+        "credential_unattended_lifetime",
+        "openbao_tls_posture"
+      ],
+      "data": {
+        "endpoint": {
+          "host": "10.0.20.10",
+          "port": 8200,
+          "scope": "internal",
+          "protocol": "https"
+        },
+        "policy": "policy-example-web",
+        "approle": {
+          "mount": "approle",
+          "role": "example-web-workload",
+          "login_path": "auth/approle/login"
+        },
+        "kv": {
+          "mount": "secret",
+          "version": 2,
+          "prefix": "secret/data/example-web"
+        },
+        "ttl": {
+          "token_ttl_seconds": 3600,
+          "token_max_ttl_seconds": 86400,
+          "secret_id_ttl_seconds": 86400,
+          "secret_id_num_uses": 0
+        },
+        "credential": {
+          "mode": "approle_staged_files",
+          "role_id_file": "/etc/openbao-workload/example-web/example-web-workload-role-id",
+          "secret_id_file": "/etc/openbao-workload/example-web/example-web-workload-secret-id",
+          "file_mode": "0600",
+          "staged": true,
+          "consumer": "openbao-agent sidecar",
+          "secret_id": {
+            "ttl_seconds": 86400,
+            "num_uses": 0,
+            "issued_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2026-01-02T00:00:00Z"
+          },
+          "token": {
+            "ttl_seconds": 3600,
+            "max_ttl_seconds": 86400
+          },
+          "on_expiry": {
+            "symptom": "The sidecar logs an authentication failure, writes no rendered file, and the workload never becomes healthy.",
+            "retry_interval_seconds": 30,
+            "render_timeout_seconds": 120
+          },
+          "refresh": {
+            "mode": "command",
+            "command": "<apply-command> refresh-credential --slug example-web",
+            "needs_admin_token": false,
+            "scope": "update auth/approle/role/example-web-workload/secret-id",
+            "reload": "sidecar_restart"
+          }
+        },
+        "app_secret_refs": []
+      }
+    },
+    "workload": {
+      "attempted": true,
+      "changes": [
+        {
+          "resource": "guest workload-108-01",
+          "action": "create",
+          "destructive": false
+        }
+      ],
+      "error": null,
+      "waiting_for": null,
+      "warnings": [],
+      "notes": [],
+      "data": {
+        "hostname": "workload-108-01",
+        "address": "10.0.108.11",
+        "tier": "small",
+        "count": 1,
+        "tags": [
+          "proj-example-web-workload"
+        ],
+        "vmid": 108001,
+        "ready": true,
+        "ready_checks": [
+          {
+            "id": "container_runtime",
+            "passed": true
+          },
+          {
+            "id": "credential_staged",
+            "passed": true
+          }
+        ],
+        "access": {
+          "ssh": {
+            "host": "10.0.108.11",
+            "user": "root"
+          }
+        },
+        "stack_dir": "/opt/compose/example-web-workload"
+      }
+    },
+    "expose": {
+      "attempted": true,
+      "changes": [
+        {
+          "resource": "route example-shop",
+          "action": "create",
+          "destructive": false
+        }
+      ],
+      "error": null,
+      "waiting_for": {
+        "condition": "app_health",
+        "observed": {
+          "result": "backend_not_answering",
+          "http_status": 502
+        },
+        "checked_at": "2026-01-01T00:00:00Z"
+      },
+      "warnings": [],
+      "notes": [
+        "expose_browser_reachability",
+        "expose_redirect_uri_match"
+      ],
+      "data": {
+        "url": "https://example-shop.platform.example.test",
+        "host": "example-shop",
+        "endpoint": {
+          "host": "example-shop.platform.example.test",
+          "port": 443,
+          "scope": "edge",
+          "protocol": "https"
+        },
+        "ingress": {
+          "host": "10.0.20.12",
+          "port": 443
+        },
+        "backend": {
+          "port": 8080,
+          "tls": "terminate",
+          "health_path": "/healthz"
+        },
+        "route": {
+          "registered": true
+        }
+      }
+    }
+  },
+  "platform": {
+    "pki": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "trust_ca_bundle"
+      ],
+      "data": {
+        "trust_mode": "self_signed_dev",
+        "ca_bundle": null
+      }
+    },
+    "reverse_proxy": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [],
+      "data": {
+        "ingress": {
+          "host": "10.0.20.12",
+          "port": 443
+        },
+        "wildcard": "*.platform.example.test",
+        "tls": "self_signed_dev"
+      }
+    },
+    "dns": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "dns_not_used_by_containers_in_dev"
+      ],
+      "data": {
+        "resolver": {
+          "host": "10.0.20.25",
+          "port": 53
+        },
+        "zone": "platform.example.test"
+      }
+    },
+    "observability": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "no_per_project_scrape_or_log_shipping"
+      ],
+      "data": {
+        "grafana": {
+          "url": "https://grafana.platform.example.test"
+        },
+        "prometheus": {
+          "host": "10.0.20.18",
+          "port": 9090,
+          "scope": "internal",
+          "protocol": "http"
+        },
+        "loki": {
+          "host": "10.0.20.20",
+          "port": 3100,
+          "scope": "internal",
+          "protocol": "http"
+        }
+      }
+    },
+    "mail": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [],
+      "data": {
+        "smtp": {
+          "host": "10.0.20.21",
+          "port": 1025
+        },
+        "ui": {
+          "url": "https://mail.platform.example.test"
+        },
+        "environments": [
+          "dev"
+        ]
+      }
+    }
+  }
+}

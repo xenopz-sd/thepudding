@@ -1,0 +1,136 @@
+---
+# refresh_identity.yml: the credential-refresh identity of a project (manifest-apply-entrypoint AP-CRED-03, PD-2 R1).
+# Creates, when absent: the ACL policy `refresh-<slug>` (update on the AppRole secret-id endpoint ONLY), the token role
+# `refresh-<slug>` (orphan, periodic, may issue only that policy), and one periodic orphan token, written 0600 beside
+# the other
+# credential files on the control node. `consumer_apply.py refresh-credential` uses that token and never the admin
+# token.
+#
+# BEST EFFORT on purpose: the token role and token need two grants in the platform-admin policy
+# (auth/token/roles/refresh-*,
+# auth/token/create/refresh-*). An OpenBao bootstrapped before those grants existed denies them; apply then records
+# `refresh_unavailable` and goes on, and refresh-credential reports `credential_refresh_unavailable` with an operator
+# remedy.
+# Every value-bearing task is no_log; tokens travel by NAME (`-e BAO_TOKEN`, value in `environment:`) or on stdin.
+- name: "Refresh identity | Write the refresh policy refresh-<slug> (update on the secret-id endpoint only)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-i', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN', consumer_bridge_container,
+          'bao', 'policy', 'write']
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
+         + ['refresh-' ~ project_slug, '-'] }}
+    stdin: |
+      # MANAGED BY ANSIBLE (consumer_bootstrap refresh_identity). The only thing this token can do.
+      path "auth/approle/role/{{ project_slug }}-workload/secret-id" {
+        capabilities = ["update"]
+      }
+  environment:
+    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+  delegate_to: "{{ consumer_openbao_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_bridge_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_refresh_policy
+  changed_when: false
+  failed_when: false
+  no_log: true
+- name: "Refresh identity | Write the token role refresh-<slug> (orphan, periodic, this policy only)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_bridge_container, 'bao', 'write']
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
+         + ['auth/token/roles/refresh-' ~ project_slug, 'allowed_policies=refresh-' ~ project_slug, 'orphan=true',
+            'renewable=true', 'token_period=' ~ consumer_refresh_token_period] }}
+  environment:
+    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+  delegate_to: "{{ consumer_openbao_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_bridge_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_refresh_role
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: consumer_refresh_policy.rc == 0
+- name: "Refresh identity | Stat the refresh token file on the control node"
+  ansible.builtin.stat:
+    path: "{{ consumer_refresh_token_file }}"
+  register: consumer_refresh_token_stat
+- name: "Refresh identity | Read the existing refresh token (no_log)"
+  ansible.builtin.slurp:
+    src: "{{ consumer_refresh_token_file }}"
+  register: consumer_refresh_token_existing
+  no_log: true
+  when: consumer_refresh_token_stat.stat.exists
+- name: "Refresh identity | Check the existing refresh token is still valid (lookup-self with that token, no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_bridge_container, 'bao', 'token',
+          'lookup']
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else []) }}
+  environment:
+    BAO_TOKEN: "{{ consumer_refresh_token_existing.content | b64decode | trim }}"
+  delegate_to: "{{ consumer_openbao_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_bridge_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_refresh_lookup
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: consumer_refresh_token_stat.stat.exists
+- name: "Refresh identity | Create the periodic orphan refresh token when there is no valid one (no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_bridge_container, 'bao', 'token',
+          'create']
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
+         + ['-role=refresh-' ~ project_slug, '-policy=refresh-' ~ project_slug, '-field=token'] }}
+  environment:
+    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+  delegate_to: "{{ consumer_openbao_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_bridge_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_refresh_create
+  changed_when: consumer_refresh_create.rc == 0
+  failed_when: false
+  no_log: true
+  when:
+    - consumer_refresh_policy.rc == 0
+    - (consumer_refresh_role.rc | default(1)) == 0
+    - (not consumer_refresh_token_stat.stat.exists) or ((consumer_refresh_lookup.rc | default(1)) != 0)
+- name: "Refresh identity | Write the refresh token file (0600, control node, no_log)"
+  ansible.builtin.copy:
+    content: "{{ consumer_refresh_create.stdout | trim }}\n"
+    dest: "{{ consumer_refresh_token_file }}"
+    mode: "0600"
+  no_log: true
+  when:
+    - consumer_refresh_create is not skipped
+    - (consumer_refresh_create.rc | default(1)) == 0
+    - (consumer_refresh_create.stdout | default('') | trim) | length > 0
+- name: "Refresh identity | Record the outcome and scrub the values (no_log)"
+  ansible.builtin.set_fact:
+    consumer_refresh_identity: >-
+      {{ 'refresh_unavailable' if (consumer_refresh_policy.rc != 0 or (consumer_refresh_role.rc | default(1)) != 0)
+         else ('created' if (consumer_refresh_create is not skipped and (consumer_refresh_create.rc | default(1)) == 0)
+               else ('present' if consumer_refresh_token_stat.stat.exists else 'refresh_unavailable')) }}
+    consumer_refresh_create: {}
+    consumer_refresh_token_existing: {}
+  no_log: true
+- name: "Refresh identity | INFO — the outcome (no value shown)"
+  ansible.builtin.debug:
+    msg: >-
+      INFO: refresh identity for '{{ project_slug }}': {{ consumer_refresh_identity }}.
+      {{ 'The platform-admin policy may lack auth/token/roles/refresh-* and auth/token/create/refresh-*; '
+         ~ 'refresh-credential will '
+         ~ 'report credential_refresh_unavailable until the operator re-applies the SVC-07 admin policy.'
+         if consumer_refresh_identity == 'refresh_unavailable' else '' }}

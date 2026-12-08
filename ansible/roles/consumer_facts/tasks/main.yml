@@ -1,0 +1,60 @@
+---
+# main.yml: consumer_facts_flush (AP-PART-01, AP-PART-04).
+# Writes the facts file from what the steps recorded. Called from every phase `rescue` of
+# project-consumer-bootstrap.yml before the existing `fail`, and once at the end of a successful run, so
+# the facts exist even when a phase failed. It never fails the play: a flush problem must not hide the
+# failure that caused it (the launcher exits 9 when no valid facts file exists).
+# Carries no secret, so no `no_log`: its failure text is visible.
+- name: "Facts | Compute the declared blocks of the effective manifest"
+  vars:
+    cf_m: "{{ consumer_manifest | default({}) }}"
+    cf_workload: "{{ cf_m.workload | default({}) }}"
+    cf_expose: "{{ cf_m.expose | default({}) }}"
+  ansible.builtin.set_fact:
+    consumer_facts_declared: >-
+      {{ (['database'] if cf_m.database is defined else [])
+         + (['sso'] if cf_m.sso is defined else [])
+         + (['secrets'] if cf_m.secrets is defined else [])
+         + (['object_storage'] if cf_m.object_storage is defined else [])
+         + (['workload'] if (cf_workload.enabled | default(false) | bool) else [])
+         + (['expose'] if (cf_expose.enabled | default(false) | bool) else []) }}
+  changed_when: false
+  when: (consumer_facts_out | default('')) | length > 0
+- name: "Facts | Write the facts file"
+  vars:
+    cf_vlan: "{{ consumer_vlan_id | default('') | string }}"
+    cf_phase: "{{ consumer_facts_failed_phase | default('') }}"
+    cf_closure_outcome: "{{ (consumer_closure_outcome | default({})).outcome | default('') }}"
+    cf_hint: >-
+      {{ ((consumer_preflight_outcome_hint | default(''))
+          or ('missing_platform_service' if cf_closure_outcome == 'missing'
+              else ('platform_service_unreachable' if cf_closure_outcome == 'unreachable' else '')))
+         if cf_phase == 'preflight'
+         else ('credential_refresh_unavailable'
+               if (consumer_preflight_outcome_hint | default('')) == 'credential_refresh_unavailable' else '') }}
+    cf_errors: >-
+      {{ (consumer_closure_outcome | default({})).errors_by_block | default({}) if cf_hint in
+         ['missing_platform_service', 'platform_service_unreachable'] else {} }}
+  ansible.builtin.command:
+    argv: >-
+      {{ [consumer_venv_python, consumer_facts_script, 'facts',
+          '--out', consumer_facts_out,
+          '--slug', project_slug,
+          '--declared', consumer_facts_declared | join(','),
+          '--recorded', (consumer_apply_recorded | default({})) | to_json]
+         + (['--vlan-id', cf_vlan] if (cf_vlan is match('^[0-9]+$')) else [])
+         + (['--failed-phase', cf_phase] if (cf_phase | length > 0) else [])
+         + (['--outcome-hint', cf_hint] if (cf_hint | length > 0) else [])
+         + (['--preflight-errors', cf_errors | to_json] if (cf_errors | length > 0) else []) }}
+  changed_when: false
+  failed_when: false
+  register: consumer_facts_flush_result
+  when: (consumer_facts_out | default('')) | length > 0
+- name: "Facts | WARN — the facts file could not be written"
+  ansible.builtin.debug:
+    msg: >-
+      WARN: the facts file {{ consumer_facts_out }} was not written
+      (rc {{ consumer_facts_flush_result.rc }}): {{ consumer_facts_flush_result.stderr | default('') }}
+  when:
+    - (consumer_facts_out | default('')) | length > 0
+    - (consumer_facts_flush_result.rc | default(0)) != 0

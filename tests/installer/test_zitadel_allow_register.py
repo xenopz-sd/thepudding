@@ -131,7 +131,7 @@ def test_cli_exposes_tristate_flags_and_provision_omits_the_block_when_unset():
 # Manifest + role threading
 # --------------------------------------------------------------------------- #
 def _manifest(**sso_extra):
-    sso = {"org_name": "o", "app_registrations": [{"name": "a", "app_type": "public-spa", "auth_method": "none"}]}
+    sso = {"org_name": "proj-p", "app_registrations": [{"name": "a", "app_type": "public-spa", "auth_method": "none", "redirect_uris": ["https://a.example.test/cb"]}]}
     sso.update(sso_extra)
     return {"slug": "p", "sso": sso}
 
@@ -171,7 +171,7 @@ def test_role_argv_includes_the_arg_in_both_paths_and_default_is_null():
     assert d["zop_allow_register"] is None
 
 
-@pytest.mark.parametrize("sso,want", [({"org_name": "o"}, None),
+@pytest.mark.parametrize("sso,want", [({"org_name": "proj-p"}, None),
                                       ({"login_policy": {}}, None),
                                       ({"login_policy": {"allow_register": False}}, False),
                                       ({"login_policy": {"allow_register": True}}, True)])

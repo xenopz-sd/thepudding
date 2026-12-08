@@ -96,3 +96,23 @@ consumer_cs_usermgr_teardown_strict: true
 consumer_garage_bucket_provision_playbook: ansible/playbooks/garage-bucket-provision.yml
 consumer_svc03_inventory: ansible/inventory/svc-03-object-storage.generated.yml
 consumer_cs_object_storage_teardown_strict: true
+# --- manifest-apply-entrypoint AP-CS-03: removal of what apply adds (tasks/main.yml) -------------------------
+# The control-node directory the AppRole files are delivered to (the same path consumer_bootstrap uses).
+consumer_cs_creds_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.openbao-workload/{{ project_slug }}"
+# The OpenBao primary and container that the bridged-record removal reaches over SSH (as consumer_bootstrap does).
+consumer_cs_openbao_primary_host: "10.0.20.10"
+consumer_cs_bridge_container: openbao-openbao-1
+consumer_cs_bridge_connection: ssh
+# The same dev TLS opt-in as consumer_bootstrap (OPENBAO_TLS_SELF_SIGNED in the cluster env file).
+consumer_cs_tls_optin_regex: >-
+  (?im)^[ ]*(export[ ]+)?OPENBAO_TLS_SELF_SIGNED[ ]*=[^a-z0-9#\n]*(true|1|yes)[^a-z0-9#\n]*(#.*)?$
+# The Traefik guest the route fragment is removed from (as consumer_provision and consumer_expose address it).
+consumer_cs_traefik_guest_host: "10.0.20.12"
+# How the route removal reaches the Traefik guest. This role runs in the localhost play, so the connection
+# is named (an inherited `local` removed the fragment on the control node instead, live E2E L1 finding).
+# The offline tests set `local`.
+consumer_cs_traefik_connection: ssh
+# Clean per-slug reset: the SSO organization and the OpenBao onboarding teardowns are strict by default (a failure
+# halts the reset); false downgrades a failure to a WARN.
+consumer_cs_org_teardown_strict: true
+consumer_cs_openbao_teardown_strict: true

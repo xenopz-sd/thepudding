@@ -1,0 +1,159 @@
+{
+  "slug": "example-db-explicit",
+  "vlan_id": 103,
+  "environment": "dev",
+  "platform_domain": "platform.example.test",
+  "manifest": {
+    "path": "infra/projects/example-db-explicit/consumer-manifest.yml",
+    "schema_version": 2,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "run": {
+    "exit_code": 0,
+    "errors": []
+  },
+  "blocks": {
+    "database": {
+      "attempted": true,
+      "changes": [
+        {
+          "resource": "database example_db_explicit",
+          "action": "create",
+          "destructive": false
+        },
+        {
+          "resource": "database guest",
+          "action": "create",
+          "destructive": false
+        },
+        {
+          "resource": "secret/data/example-db-explicit/db",
+          "action": "create",
+          "destructive": false
+        }
+      ],
+      "error": null,
+      "waiting_for": null,
+      "warnings": [],
+      "notes": [
+        "db_credential_not_rotated"
+      ],
+      "data": {
+        "engine": "postgres",
+        "tier": "medium",
+        "endpoint": {
+          "host": "10.0.103.10",
+          "port": 5432,
+          "scope": "internal",
+          "protocol": "postgresql"
+        },
+        "database_name": "example_db_explicit",
+        "role_name": "example_db_explicit_app",
+        "secret_refs": [
+          {
+            "purpose": "connection_url",
+            "path": "secret/data/example-db-explicit/db",
+            "field": "database_url",
+            "env": "DATABASE_URL",
+            "app_readable": true,
+            "state": "present"
+          }
+        ],
+        "operator_refs": [
+          {
+            "path": "secret/proj-example-db-explicit/postgres",
+            "fields": [
+              "app_role",
+              "app_password",
+              "host",
+              "port",
+              "db_name"
+            ],
+            "app_readable": false
+          }
+        ]
+      }
+    }
+  },
+  "platform": {
+    "pki": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "trust_ca_bundle"
+      ],
+      "data": {
+        "trust_mode": "self_signed_dev",
+        "ca_bundle": null
+      }
+    },
+    "reverse_proxy": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [],
+      "data": {
+        "ingress": {
+          "host": "10.0.20.12",
+          "port": 443
+        },
+        "wildcard": "*.platform.example.test",
+        "tls": "self_signed_dev"
+      }
+    },
+    "dns": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "dns_not_used_by_containers_in_dev"
+      ],
+      "data": {
+        "resolver": {
+          "host": "10.0.20.25",
+          "port": 53
+        },
+        "zone": "platform.example.test"
+      }
+    },
+    "observability": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "no_per_project_scrape_or_log_shipping"
+      ],
+      "data": {
+        "grafana": {
+          "url": "https://grafana.platform.example.test"
+        },
+        "prometheus": {
+          "host": "10.0.20.18",
+          "port": 9090,
+          "scope": "internal",
+          "protocol": "http"
+        },
+        "loki": {
+          "host": "10.0.20.20",
+          "port": 3100,
+          "scope": "internal",
+          "protocol": "http"
+        }
+      }
+    },
+    "mail": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [],
+      "data": {
+        "smtp": {
+          "host": "10.0.20.21",
+          "port": 1025
+        },
+        "ui": {
+          "url": "https://mail.platform.example.test"
+        },
+        "environments": [
+          "dev"
+        ]
+      }
+    }
+  }
+}

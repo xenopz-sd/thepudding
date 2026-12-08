@@ -226,7 +226,7 @@ def test_cli_exposes_default_role_flags_and_provision_omits_the_block_when_unset
 # Manifest + role threading
 # --------------------------------------------------------------------------- #
 def _manifest(**sso_extra):
-    sso = {"org_name": "o", "app_registrations": [{"name": "a", "app_type": "public-spa", "auth_method": "none"}]}
+    sso = {"org_name": "proj-p", "app_registrations": [{"name": "a", "app_type": "public-spa", "auth_method": "none", "redirect_uris": ["https://a.example.test/cb"]}]}
     sso.update(sso_extra)
     return {"slug": "p", "sso": sso}
 
@@ -281,7 +281,7 @@ def test_the_changed_when_of_both_paths_counts_a_default_role_change():
         assert "default_role.changed" in " ".join(str(t["changed_when"]).split()), reg
 
 
-@pytest.mark.parametrize("sso,want", [({"org_name": "o"}, None), ({"default_role": "viewer"}, "viewer"),
+@pytest.mark.parametrize("sso,want", [({"org_name": "proj-p"}, None), ({"default_role": "viewer"}, "viewer"),
                                       ({"default_role": False}, False)])
 def test_consumer_bootstrap_threads_default_role_and_survives_a_missing_key(sso, want):
     tasks = yaml.safe_load((_ROOT / "ansible/roles/consumer_bootstrap/tasks/main.yml").read_text())

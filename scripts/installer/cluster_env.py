@@ -440,6 +440,30 @@ def resolve_platform_domain(env: dict[str, str]) -> str | None:
     return name
 
 
+# --- Platform environment (manifest-v2-contract MC-SEC-06, MC-SEC-09) ----------
+# ONE optional cluster env key, PLATFORM_ENVIRONMENT, names the environment the consumer manifest
+# policy evaluates: dev, ci, acc or prod. Absent means prod, the strictest. Like PLATFORM_DOMAIN it
+# is deliberately NOT a SCHEMA row (no Terraform consumer), so the TF_VAR mapping is unchanged.
+PLATFORM_ENVIRONMENT_KEY = "PLATFORM_ENVIRONMENT"
+PLATFORM_ENVIRONMENTS = ("dev", "ci", "acc", "prod")
+DEFAULT_PLATFORM_ENVIRONMENT = "prod"
+
+
+def resolve_platform_environment(env: dict[str, str]) -> str:
+    """Return the validated PLATFORM_ENVIRONMENT, or ``prod`` when the key is absent.
+
+    Any value outside ``dev|ci|acc|prod`` raises :class:`ValidationError` naming the key only.
+    """
+    value = _present(env, PLATFORM_ENVIRONMENT_KEY)
+    if value is None:
+        return DEFAULT_PLATFORM_ENVIRONMENT
+    if value not in PLATFORM_ENVIRONMENTS:
+        raise ValidationError(
+            f"{PLATFORM_ENVIRONMENT_KEY} must be one of {', '.join(PLATFORM_ENVIRONMENTS)}"
+        )
+    return value
+
+
 def resolve_env_file(path: str) -> dict[str, str]:
     """End-to-end: load ``path``, parse, resolve, and validate.
 

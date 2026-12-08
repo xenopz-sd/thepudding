@@ -1,0 +1,29 @@
+---
+# consumer-workload-ready.yml: make the project's workload guest READY
+# (manifest-apply-entrypoint AP-RDY-01 to AP-RDY-04).
+# Spec: .kiro/specs/manifest-apply-entrypoint/ (requirements AP-RDY, AP-CRED-01; design "Ready guest").
+#
+# NOT a `*-bootstrap.yml`: it is a host-configurator play that `project-consumer-bootstrap.yml` composes as a
+# child run (the way STEP 4 and 5 compose theirs), against the generated workload inventory. It is not an
+# entry point for the operator. The platform delivers a guest that is ready; the app developer deploys the app:
+#   * the container runtime (the `common` role: Docker CE and the Compose plugin),
+#   * the credential directory and the two AppRole files, staged (0700 and 0600, root),
+#   * the OpenBao agent sidecar, rendering secrets.env (sidecar only, no app service),
+#   * the ready checks, written as JSON to `consumer_ready_result_out`.
+# It never names an app image, command or Compose content (AP-RDY-01).
+#
+# Run by the orchestrator as:
+#   ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/<slug>-workload.generated.yml \
+#     ansible/playbooks/consumer-workload-ready.yml -e project_slug=<slug> -e cluster_env_file=<file> \
+#     -e consumer_ready_result_out=<tmp>.json -e '{"consumer_app_mappings": [...]}'
+- name: Make the workload guest ready (container runtime, credential, sidecar, checks)
+  hosts: workload
+  gather_facts: true
+  vars:
+    # REQUIRED via -e.
+    project_slug: ""
+    cluster_env_file: cluster.env
+  roles:
+    # Docker CE and the Compose plugin, with the baseline hardening (ADR-0003). Idempotent.
+    - role: common
+    - role: consumer_ready_guest

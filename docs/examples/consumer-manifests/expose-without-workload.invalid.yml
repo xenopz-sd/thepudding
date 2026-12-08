@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 13: expose-without-workload (INVALID)
+# Demonstrates: `expose.enabled: true` needs `workload.enabled: true` (XF-06, all versions). A route
+#   needs a guest to forward to. Today the validator accepts this manifest, and apply registers
+#   a route for a guest that does not exist, which is the silent half-applied result the rule closes.
+#   The fix is a `workload` block (with `secrets`, XF-08) or `expose.enabled: false`.
+# Expected errors: expose-without-workload.errors.yml
+# Today (v1 validator): this rule does not exist. The file is rejected only for `schema_version`
+#   and, without it, because v1 requires `expose.host`. With a host set, v1 accepts expose without a
+#   workload.
+
+schema_version: 2
+slug: example-noworkload
+
+expose:
+  enabled: true

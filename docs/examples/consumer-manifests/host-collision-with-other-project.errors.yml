@@ -1,0 +1,26 @@
+# Expected validation result for host-collision-with-other-project.invalid.yml (manifest-v2-contract).
+# Tests match on `code`, `severity`, `path` and `context.conflicts_with`. `message` and `hint` are
+# illustrative.
+
+manifest: host-collision-with-other-project.invalid.yml
+invocation:
+  environment: prod
+  platform_domain: platform.example.test
+  projects_dir: projects-state/host-collision-with-other-project
+assumes:
+  registry_state: >-
+    One sibling manifest exists in projects_dir: example-owner, whose effective expose host is
+    `shop` (file projects-state/host-collision-with-other-project/example-owner/consumer-manifest.yml).
+    The slug example-newcomer differs from it, so the sibling is scanned.
+  with_an_empty_projects_dir: the same manifest is valid
+expected:
+  valid: false
+  exit_code: 3
+  errors:
+    - code: host_collision
+      severity: error
+      path: /expose/host
+      message: "Host 'shop' is already used by project 'example-owner'."
+      hint: 'choose another host; "shop" belongs to project example-owner'
+      context: {conflicts_with: example-owner}
+  warnings: []

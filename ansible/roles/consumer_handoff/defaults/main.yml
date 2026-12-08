@@ -51,3 +51,7 @@ consumer_oidc_app_type_has_secret:
 # Placeholder default (single source of truth; set per-env). The route itself is
 # checked by the deploy step (hello_workload_deploy), not by this handoff.
 consumer_platform_domain: "platform.example.test"
+# Each platform-wide probe of the handoff `platform` section is one bounded TCP connect (seconds).
+consumer_handoff_probe_timeout: 3
+# An endpoint data file for the probes. Empty means the committed scripts/installer/consumer-platform-endpoints.yaml.
+consumer_handoff_endpoints_file: ""

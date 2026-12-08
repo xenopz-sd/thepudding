@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 17: missing-platform-service (VALID manifest, fails at apply)
+# Demonstrates: validation passes, and apply still stops, because a platform service the
+#   manifest needs is not installed (ADR-0032, AP-DEP-04). `object_storage` needs SVC-03
+#   (the object store). The scenario assumes SVC-03 is not installed. Apply checks this before any
+#   change, writes nothing but the handoff, and exits 4 with the install command.
+#   This is the one file in the invalid group without the `.invalid.yml` suffix, because the
+#   validator accepts it. The failure is described in missing-platform-service.errors.yml.
+# Placeholders only: the slug is an example, not a registered project.
+
+schema_version: 2
+slug: example-missing
+
+object_storage:
+  buckets:
+    - artifacts

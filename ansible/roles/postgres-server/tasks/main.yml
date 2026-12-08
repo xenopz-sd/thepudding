@@ -417,6 +417,10 @@
       SQL
       )
       [ "$attrs" = "t" ] || { echo DRIFT; exit 0; }
+      # The schema privilege lives INSIDE the project database, so it is read there (live E2E L1 finding).
+      schema=$(docker exec {{ postgres_container_name }} psql -U postgres -d {{ postgres_db_name }} -tAc \
+        "SELECT has_schema_privilege('{{ postgres_app_role }}', 'public', 'CREATE')" 2>/dev/null || true)
+      [ "$schema" = "t" ] || { echo DRIFT; exit 0; }
       docker exec -e PGPASSWORD {{ postgres_container_name }} \
         psql -h 127.0.0.1 -U {{ postgres_app_role }} -d {{ postgres_db_name }} -tAc 'SELECT 1' \
         >/dev/null 2>&1 && echo OK || echo DRIFT
@@ -444,6 +448,10 @@
         {{ postgres_app_role_createdb | default(false) | bool | ternary('CREATEDB', 'NOCREATEDB') }}
         NOCREATEROLE PASSWORD '{{ postgres_app_password }}';
       GRANT CONNECT, CREATE, TEMPORARY ON DATABASE {{ postgres_db_name }} TO {{ postgres_app_role }};
+      -- PostgreSQL 15+ gives PUBLIC no CREATE on schema public, and CREATE ON DATABASE only allows CREATE SCHEMA:
+      -- without this the app connects but cannot create its own tables (live E2E L1 finding). Own database only.
+      \connect {{ postgres_db_name }}
+      GRANT USAGE, CREATE ON SCHEMA public TO {{ postgres_app_role }};
       SQL
   register: postgres_app_role_create
   changed_when: true

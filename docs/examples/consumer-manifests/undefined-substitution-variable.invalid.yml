@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 14: undefined-substitution-variable (INVALID)
+# Demonstrates: a ${...} reference must name a defined variable (MC-SUB-03, MC-SUB-04). The
+#   allowed names are slug, platform_domain and expose.host. The validator never leaves the
+#   reference literal and never substitutes an empty string. This file has two failures:
+#     - ${tenant} is not a variable name.
+#     - ${expose.host} is defined only when `expose.enabled` is true, and there is no `expose` block.
+#   ${platform_domain} resolves here because the validator is given a platform domain. Without
+#   --platform-domain or PLATFORM_DOMAIN that reference is undefined too.
+# Expected errors: undefined-substitution-variable.errors.yml
+
+schema_version: 2
+slug: example-undefined
+
+sso:
+  app_registrations:
+    - name: example-undefined-ui
+      app_type: public-spa
+      redirect_uris:
+        - "https://${tenant}.${platform_domain}/oauth/callback"
+        - "https://${expose.host}.${platform_domain}/oauth/callback"

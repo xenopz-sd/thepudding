@@ -1,0 +1,26 @@
+# Expected validation result for duplicate-key.invalid.yml (manifest-v2-contract, MC-OUT-02).
+# Tests match on `code`, `severity` and `path`. `message` and `hint` are illustrative and may change
+# (MC-OUT-03). `path` is the RFC 6901 pointer of the SECOND occurrence of the key.
+
+manifest: duplicate-key.invalid.yml
+invocation:
+  environment: prod
+  platform_domain: platform.example.test
+  projects_dir: an empty directory
+expected:
+  valid: false
+  exit_code: 1
+  errors:
+    - code: duplicate_key
+      severity: error
+      path: /database/tier
+      message: "Key 'tier' is defined more than once in 'database'."
+      hint: remove the repeated entry
+      context: {first: /database/tier}
+    - code: duplicate_key
+      severity: error
+      path: /database
+      message: "Key 'database' is defined more than once at the top level."
+      hint: remove the repeated entry
+      context: {first: /database}
+  warnings: []

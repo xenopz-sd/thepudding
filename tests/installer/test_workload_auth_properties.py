@@ -181,25 +181,24 @@ def test_property4_auto_auth_paths_and_vault_address(cfg):
 
 # =============================================================================
 # Task 1.10 — Property 5
-# Feature: openbao-workload-auth, Property 5: Rendered `agent.hcl` has exactly one
-# template stanza per secret mapping
-# Validates: Requirements 4.2
+# Feature: openbao-workload-auth, Property 5 (amended by the live E2E L1 run): the
+# rendered `agent.hcl` has exactly ONE template stanza for the Rendered_Secret_File,
+# holding one line per secret mapping. Separate stanzas with the same destination
+# overwrite each other in the Agent: only the last mapping survived on a live guest.
+# Validates: Requirements 4.2, 4.9
 # =============================================================================
 @settings(max_examples=200)
 @given(cfg=_config())
-def test_property5_one_template_stanza_per_mapping(cfg):
+def test_property5_one_template_stanza_with_one_line_per_mapping(cfg):
     out = render_agent_hcl(cfg)
-    # exactly len(mappings) template stanzas
-    assert out.count("template {") == len(cfg.secret_mappings)
+    assert out.count("template {") == 1
+    assert out.count(f'destination = "{cfg.rendered_secret_file}"') == 1
+    contents = next(line for line in out.splitlines() if line.lstrip().startswith("contents"))
     for m in cfg.secret_mappings:
-        kv_ref = f'secret/data/{cfg.project_slug}/{m.kv_subpath}'
-        assert kv_ref in out
-        # each stanza emits its env_key into the single rendered file
-        assert f"{m.env_key}={{{{ .Data.data.{m.kv_field} }}}}" in out
-    # all stanzas target the one Rendered_Secret_File destination
-    assert out.count(f'destination = "{cfg.rendered_secret_file}"') == len(
-        cfg.secret_mappings
-    )
+        assert f'secret/data/{cfg.project_slug}/{m.kv_subpath}' in contents
+        assert f"{m.env_key}={{{{ .Data.data.{m.kv_field} }}}}" in contents
+    # one line per mapping: the HCL string carries a newline escape after each
+    assert contents.count("{{ end }}\\n") == len(cfg.secret_mappings)
 
 
 # =============================================================================

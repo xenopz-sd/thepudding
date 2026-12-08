@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+# Registered by the E2E harness (e2e-ai-scenario.md E2E-0, TM-14). It declares only the blocks that derive host-index rows
+# (database, workload) so the slug can later carry them. The agent under test writes the real manifest.
+schema_version: 2
+slug: e2e-notes
+database: {}
+secrets: {}
+workload:
+  enabled: true

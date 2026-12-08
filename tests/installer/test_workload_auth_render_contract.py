@@ -198,8 +198,9 @@ def test_jinja_render_references_exactly_one_kv_path_per_mapping():
             f"expected exactly one reference to {ref!r}, got "
             f"{rendered.count(ref)}"
         )
-    # exactly len(mappings) template stanzas, no more, no fewer.
-    assert rendered.count("template {") == len(ctx["openbao_agent_secret_mappings"])
+    # ONE template stanza for the rendered file (Property 5 amended, live E2E L1: separate stanzas with one
+    # destination overwrote all but the last); every mapping is one line of its contents.
+    assert rendered.count("template {") == 1
     # no OTHER secret/data/<slug>/ path leaked in.
     all_refs = re.findall(rf"secret/data/{re.escape(slug)}/([A-Za-z0-9_-]+)", rendered)
     assert sorted(all_refs) == sorted(
@@ -272,8 +273,8 @@ def test_jinja_and_pure_renderer_agree_on_a_second_independent_fixture():
     assert "tls_skip_verify" not in jinja_out
     assert "tls_skip_verify" not in pure_out
     # three mappings -> three template stanzas in both.
-    assert jinja_out.count("template {") == 3
-    assert pure_out.count("template {") == 3
+    assert jinja_out.count("template {") == 1 and jinja_out.count("{{ end }}\\n") == 3
+    assert pure_out.count("template {") == 1 and pure_out.count("{{ end }}\\n") == 3
 
 
 def test_neither_renderer_emits_a_secret_value():

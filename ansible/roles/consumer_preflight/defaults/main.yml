@@ -10,6 +10,9 @@
 # resolution (design "Components" — the Phase-1 gate invokes these, never
 # reimplements them). Invoked via the venv python by absolute path.
 consumer_manifest_helper: scripts/installer/consumer_manifest.py
+# The dependency closure (pure) and the platform root CA whose presence turns on the conditional edges.
+consumer_closure_helper: scripts/installer/consumer_closure.py
+consumer_root_ca_file: .pki/platform-root-ca.pem
 consumer_registry_helper: scripts/installer/consumer_registry.py
 
 # The cluster-env resolver helper (shared with the svcNN installers). Produces

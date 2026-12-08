@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Consumer manifest validation result",
+  "description": "The JSON document that `consumer_manifest.py --check <path> --format json` writes to stdout (manifest-v2-contract MC-OUT-05). It holds no timestamp, so it is byte-identical for identical input. The `code` enum is the stable error-code catalogue (MC-OUT-03): a released code is never renamed, removed or given another meaning.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["result_schema_version", "valid", "manifest_schema_version", "environment", "errors", "warnings"],
+  "properties": {
+    "result_schema_version": {
+      "description": "Version of this result document.",
+      "const": 1
+    },
+    "valid": {
+      "description": "True when there is no finding with severity `error`.",
+      "type": "boolean"
+    },
+    "manifest_schema_version": {
+      "description": "The manifest schema_version that was applied: the declared value, or 1 when the field is absent. 0 when the document could not be read.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "environment": {
+      "description": "The environment the run evaluated: dev, ci, acc or prod. prod is the default and the strictest.",
+      "type": "string",
+      "minLength": 1
+    },
+    "errors": {
+      "description": "Findings with severity `error`, in source order.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/finding"}
+    },
+    "warnings": {
+      "description": "Findings with severity `warning`, in source order.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/finding"}
+    },
+    "effective": {
+      "description": "The effective manifest. Present only when `valid` is true.",
+      "type": "object"
+    }
+  },
+  "if": {"properties": {"valid": {"const": true}}, "required": ["valid"]},
+  "then": {"required": ["effective"]},
+  "$defs": {
+    "finding": {
+      "description": "One validation finding. Consumers match on `code` and `path` only; `message` and `hint` may change between releases.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "path", "message"],
+      "properties": {
+        "code": {
+          "description": "Stable error code from the catalogue.",
+          "type": "string",
+          "enum": [
+            "file_unreadable", "usage_error", "yaml_syntax", "not_a_mapping", "duplicate_key",
+            "schema_version_missing", "schema_version_unsupported",
+            "unknown_key", "required_missing", "type_mismatch", "enum_violation", "pattern_violation",
+            "range_violation", "length_violation", "duplicate_value",
+            "derived_value_mismatch", "undefined_variable", "substitution_not_allowed",
+            "expose_requires_workload", "workload_requires_secrets", "default_role_not_in_roles",
+            "redirect_uris_required", "redirect_uris_not_applicable", "redirect_uri_invalid",
+            "redirect_uri_insecure_scheme", "auth_method_mismatch", "token_ttl_order",
+            "website_not_in_buckets", "bucket_name_too_long", "roles_not_asserted",
+            "reserved_name", "host_collision", "redirect_host_collision", "quota_exceeded",
+            "dev_flag_denied", "policy_unavailable",
+            "slug_not_registered", "missing_platform_service"
+          ]
+        },
+        "severity": {
+          "description": "`error` makes the manifest invalid. `warning` does not change the exit code.",
+          "type": "string",
+          "enum": ["error", "warning"]
+        },
+        "path": {
+          "description": "RFC 6901 JSON pointer to the offending field. For a missing field, the pointer where it belongs. The empty string means the whole document.",
+          "type": "string"
+        },
+        "message": {
+          "description": "One English sentence. Derived from the manifest and the schema only, at most 200 characters.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "hint": {
+          "description": "An imperative fix. At most 200 characters.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "context": {
+          "description": "Machine-readable details such as allowed, expected, actual, limit, first, variable. String values are at most 200 characters.",
+          "type": "object"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 8: dev-flags
+# Demonstrates: the two flags that widen exposure and are gated by environment policy:
+#   `dev_mode` on an application (allows the http loopback redirect URI below) and
+#   `sso.login_policy.allow_register` (self-registration, which needs the dev mail catcher).
+#   Both are valid when validated with --environment dev. In ci, acc and prod the policy
+#   denies them (see dev-flag-denied-in-prod-policy.invalid.yml). A flag set to false is not a
+#   request and is never denied. `default_role` gives self-registered users a role (XF-09).
+#   http is accepted only for a registration with dev_mode: true in an environment that allows it
+#   (XF-13); loopback hosts are exempt from host collision checks (MC-SEC-03).
+# Expected handoff: dev-flags.handoff.yml
+# Needs: --environment dev and --platform-domain (or PLATFORM_DOMAIN).
+# Placeholders only: the slug is an example, not a registered project.
+
+schema_version: 2
+slug: example-dev
+
+sso:
+  app_registrations:
+    - name: example-dev-ui
+      app_type: public-spa
+      dev_mode: true
+      redirect_uris:
+        - "https://${slug}.${platform_domain}/oauth/callback"
+        - "http://localhost:5173/oauth/callback"
+  login_policy:
+    allow_register: true
+  default_role: member

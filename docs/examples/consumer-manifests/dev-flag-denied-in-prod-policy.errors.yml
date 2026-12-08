@@ -1,0 +1,26 @@
+# Expected validation result for dev-flag-denied-in-prod-policy.invalid.yml (manifest-v2-contract).
+# Tests match on `code`, `severity`, `path` and `context`. `message` and `hint` are illustrative.
+# With --environment dev the same file is valid with no errors.
+
+manifest: dev-flag-denied-in-prod-policy.invalid.yml
+invocation:
+  environment: prod
+  platform_domain: platform.example.test
+  projects_dir: an empty directory
+expected:
+  valid: false
+  exit_code: 3
+  errors:
+    - code: dev_flag_denied
+      severity: error
+      path: /sso/app_registrations/0/dev_mode
+      message: "dev_mode is not allowed in the prod environment."
+      hint: "remove the flag or apply against a dev environment"
+      context: {feature: dev_mode, environment: prod}
+    - code: dev_flag_denied
+      severity: error
+      path: /sso/login_policy/allow_register
+      message: "allow_register is not allowed in the prod environment."
+      hint: "remove the flag or apply against a dev environment"
+      context: {feature: allow_register, environment: prod}
+  warnings: []

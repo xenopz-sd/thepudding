@@ -1,0 +1,28 @@
+---
+# consumer-platform-endpoints.yaml: where the platform-wide services answer, for the handoff `platform` section
+# (consumer-handoff-artifact HO-PLT-01 to HO-PLT-04). Data, not code: the builder holds no address (HT-128).
+# The addresses are the NET-00 results for the shared-services VLAN 20 (requirements/NET-00). Hosts of the form
+# `<name>.<platform domain>` are written with the placeholder {domain}.
+# `node` is the node of consumer-dependency-graph.yaml whose install command the remedy names when the service
+# does not answer; a test keeps the two files in step.
+schema_version: 1
+reverse_proxy:
+  node: SVC-09
+  ingress: {host: 10.0.20.12, port: 443}
+dns:
+  node: SVC-10
+  resolver: {host: 10.0.20.25, port: 53}
+observability:
+  node: SVC-17-18
+  grafana_url: "https://grafana.{domain}"
+  prometheus: {host: 10.0.20.18, port: 9090, scope: internal, protocol: http}
+  loki: {host: 10.0.20.20, port: 3100, scope: internal, protocol: http}
+mail:
+  node: mailcatcher
+  smtp: {host: 10.0.20.21, port: 1025}
+  ui_url: "https://mail.{domain}"
+  environments: [dev]
+pki:
+  node: SVC-08
+  control_node_path: .pki/platform-root-ca.pem
+  guest_path: /usr/local/share/ca-certificates/platform-root-ca.crt

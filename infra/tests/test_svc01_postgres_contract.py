@@ -447,3 +447,15 @@ def test_fail_closed_invariant_assert_present():
     assert "postgres_ssl_enabled" in text, (
         "the fail-closed guard / remedy must reference postgres_ssl_enabled"
     )
+
+
+def test_app_role_may_create_its_tables_in_the_public_schema():
+    """Live E2E L1 finding: on PostgreSQL 15+ PUBLIC has no CREATE on schema public, and CREATE ON DATABASE only allows
+    CREATE SCHEMA. The app role connected but `CREATE TABLE` failed (permission denied for schema public), so no app
+    could run its migrations. The role gets USAGE and CREATE on public INSIDE its own database, and the drift probe
+    checks that privilege there, so an existing database is repaired on the next run."""
+    text = _PG_TASKS.read_text(encoding="utf-8")
+    assert "GRANT USAGE, CREATE ON SCHEMA public TO {{ postgres_app_role }}" in text
+    assert "\\connect {{ postgres_db_name }}" in text
+    assert "has_schema_privilege('{{ postgres_app_role }}', 'public', 'CREATE')" in text
+    assert "ON SCHEMA public TO PUBLIC" not in text, "the grant is to the app role only"

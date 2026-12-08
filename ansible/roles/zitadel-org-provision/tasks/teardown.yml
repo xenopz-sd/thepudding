@@ -1,0 +1,116 @@
+---
+# tasks/teardown.yml — zitadel-org-provision, zop_action=teardown: the reversal of the SSO onboarding (a clean per-slug
+# reset, composed by the consumer clean-slate). Deletes the project's organization (ZITADEL v2 DeleteOrganization:
+# the org with its users, projects, apps and grants) through the helper with the instance provisioning token (already
+# resolved by main.yml), then the org's OIDC client records in OpenBao, then VERIFIES both are gone and gates on no
+# residue. Idempotent: an absent org or record is a no-op. Production path only (the control node through Traefik).
+- name: "ZITADEL-org | Teardown | Refuse the dev/mock guest path (production path only)"
+  ansible.builtin.assert:
+    that:
+      - (zop_zitadel_guest_host | default('') | trim | length) == 0
+    fail_msg: >-
+      The org teardown runs on the production path only (zop_zitadel_guest_host must be empty).
+      Nothing was removed.
+    quiet: true
+- name: "ZITADEL-org | Teardown | Delete the project's organization (idempotent, no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ [zop_venv_python, zop_teardown_helper, '--base-url', zop_base_url]
+         + (['--insecure'] if (zop_base_url_tls_skip_verify | bool) else [])
+         + ['remove-org', '--org', zop_org_name] }}
+  args:
+    chdir: "{{ zop_repo_root }}"
+  environment:
+    ZITADEL_PROVISION_TOKEN: "{{ zop_provision_token }}"
+  register: zop_org_remove
+  changed_when: (zop_org_remove.stdout | default('{}') | from_json).removed | default(false)
+  no_log: true
+- name: "ZITADEL-org | Teardown | List the org's OIDC client records in OpenBao (no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+          zop_openbao_primary_container_name, zop_openbao_bao_bin, 'kv', 'list']
+         + (['-tls-skip-verify'] if (zop_openbao_tls_skip_verify | bool) else [])
+         + ['-format=json', zop_openbao_oidc_dir] }}
+  environment:
+    BAO_TOKEN: "{{ zop_bao_token }}"
+  delegate_to: "{{ zop_openbao_cli_host }}"
+  vars:
+    ansible_connection: "{{ zop_openbao_cli_connection }}"
+    ansible_user: "{{ zop_openbao_cli_user | default('root') }}"
+    ansible_python_interpreter: "{{ zop_openbao_cli_python | default('/usr/bin/python3') }}"
+  register: zop_oidc_list
+  changed_when: false
+  failed_when: zop_oidc_list.rc not in [0, 2]
+  no_log: true
+  when: zop_openbao_addr | length > 0
+- name: "ZITADEL-org | Teardown | Delete each OIDC client record (all versions, no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+          zop_openbao_primary_container_name, zop_openbao_bao_bin, 'kv', 'metadata', 'delete']
+         + (['-tls-skip-verify'] if (zop_openbao_tls_skip_verify | bool) else [])
+         + [zop_openbao_oidc_dir ~ '/' ~ item] }}
+  environment:
+    BAO_TOKEN: "{{ zop_bao_token }}"
+  delegate_to: "{{ zop_openbao_cli_host }}"
+  vars:
+    ansible_connection: "{{ zop_openbao_cli_connection }}"
+    ansible_user: "{{ zop_openbao_cli_user | default('root') }}"
+    ansible_python_interpreter: "{{ zop_openbao_cli_python | default('/usr/bin/python3') }}"
+  loop: >-
+    {{ ((zop_oidc_list.stdout | default('[]', true) | from_json) if (zop_oidc_list.rc | default(2)) == 0 else [])
+       | reject('search', '/$') | list }}
+  register: zop_oidc_delete
+  changed_when: true
+  no_log: true
+  when: zop_openbao_addr | length > 0
+- name: "ZITADEL-org | Teardown | VERIFY — the organization is gone (a second remove finds nothing, no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ [zop_venv_python, zop_teardown_helper, '--base-url', zop_base_url]
+         + (['--insecure'] if (zop_base_url_tls_skip_verify | bool) else [])
+         + ['remove-org', '--org', zop_org_name] }}
+  args:
+    chdir: "{{ zop_repo_root }}"
+  environment:
+    ZITADEL_PROVISION_TOKEN: "{{ zop_provision_token }}"
+  register: zop_org_verify
+  changed_when: false
+  failed_when: false
+  no_log: true
+- name: "ZITADEL-org | Teardown | VERIFY — no OIDC client record is left (no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+          zop_openbao_primary_container_name, zop_openbao_bao_bin, 'kv', 'list']
+         + (['-tls-skip-verify'] if (zop_openbao_tls_skip_verify | bool) else [])
+         + ['-format=json', zop_openbao_oidc_dir] }}
+  environment:
+    BAO_TOKEN: "{{ zop_bao_token }}"
+  delegate_to: "{{ zop_openbao_cli_host }}"
+  vars:
+    ansible_connection: "{{ zop_openbao_cli_connection }}"
+    ansible_user: "{{ zop_openbao_cli_user | default('root') }}"
+    ansible_python_interpreter: "{{ zop_openbao_cli_python | default('/usr/bin/python3') }}"
+  register: zop_oidc_verify
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: zop_openbao_addr | length > 0
+- name: "ZITADEL-org | Teardown | GATE — no residue: the organization and its OIDC client records are absent"
+  ansible.builtin.assert:
+    that:
+      - zop_org_verify.rc == 0
+      - (zop_org_verify.stdout | default('{}') | from_json).already_absent | default(false)
+      - >-
+        (zop_openbao_addr | length == 0)
+        or ((zop_oidc_verify.rc | default(2)) == 2)
+        or ((zop_oidc_verify.stdout | default('[]', true) | from_json | reject('search', '/$') | list | length) == 0)
+    fail_msg: >-
+      SSO teardown left residue for {{ zop_org_name }}: org check rc {{ zop_org_verify.rc | default('?') }}
+      ({{ zop_org_verify.stdout | default('') | truncate(120) }}),
+      OIDC record list rc {{ zop_oidc_verify.rc | default('n/a') }}
+      under {{ zop_openbao_oidc_dir }}. No secret is shown.
+    success_msg: "Organization {{ zop_org_name }} and its OIDC client records removed; no residue."
+    quiet: true

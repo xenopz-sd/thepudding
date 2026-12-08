@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 11: reserved-host (INVALID, policy-class)
+# Demonstrates: a project cannot claim a host label that a platform service uses (MC-SEC-01).
+#   `grafana` serves the observability UI at grafana.<platform_domain>. The reserved list is
+#   operator data in the policy file, not in the manifest. The check applies to the effective
+#   host, so omitting `host` would be rejected too if the slug were a reserved word (MC-SEC-02).
+#   This is a policy-class error, so the validator exits 3 and not 1.
+# Expected errors: reserved-host.errors.yml
+
+schema_version: 2
+slug: example-reserved
+
+secrets: {}
+
+workload:
+  enabled: true
+
+expose:
+  enabled: true
+  host: grafana

@@ -1,0 +1,16 @@
+# Pinned registry fixture for the foundation script tests.
+# The tests read THIS file, never the live infra/platform-foundation/projects.yaml: a registration merge request appends a row
+# to the live registry, and a test pinned to its contents would then fail on every registration (found by the E2E harness, MR !198).
+projects:
+  - slug: dronefleet
+    vlan_id: 100
+    onboarding_date: "2024-06-01"
+    status: active
+  - slug: mlvideo
+    vlan_id: 101
+    onboarding_date: "2024-06-14"
+    status: active
+  - slug: edge-sensors
+    vlan_id: 102
+    onboarding_date: "2024-07-02"
+    status: active

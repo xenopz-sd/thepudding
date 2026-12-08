@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "consumer-plan-result.schema.json",
+  "title": "Consumer plan and status result",
+  "description": "The JSON document `consumer_apply.py plan` and `status` print (manifest-v2-contract MC-LIFE-04, MC-LIFE-05; manifest-apply-entrypoint AP-RD). Read-only: `applied` is always false. Codes, names and counts only.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": ["result_schema_version", "operation", "slug", "environment", "exit_code", "validation", "changes", "orphaned", "blocks", "applied", "warnings", "errors"],
+  "properties": {
+    "result_schema_version": {"const": 1},
+    "operation": {"enum": ["plan", "status"]},
+    "slug": {"type": ["string", "null"], "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$"},
+    "environment": {"enum": ["dev", "ci", "acc", "prod", null]},
+    "exit_code": {"enum": [0, 1, 2, 3, 4, 7, 8, 9]},
+    "validation": {"type": ["object", "null"]},
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "unevaluatedProperties": false,
+        "required": ["block", "resource", "action", "destructive", "path"],
+        "properties": {
+          "block": {"enum": ["database", "sso", "secrets", "object_storage", "workload", "expose"]},
+          "resource": {"type": "string", "maxLength": 200},
+          "action": {"enum": ["create", "update", "none", "reconcile-remove"]},
+          "destructive": {"type": "boolean"},
+          "path": {"type": "string"}
+        },
+        "if": {"properties": {"action": {"const": "reconcile-remove"}}, "required": ["action"]},
+        "then": {"properties": {"destructive": {"const": true}}}
+      }
+    },
+    "orphaned": {
+      "type": "array",
+      "items": {
+        "type": "object", "unevaluatedProperties": false, "required": ["block", "resource"],
+        "properties": {"block": {"enum": ["database", "sso", "secrets", "object_storage", "workload", "expose"]}, "resource": {"type": "string", "maxLength": 200}}
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object", "unevaluatedProperties": false, "required": ["block", "state", "detail"],
+        "properties": {
+          "block": {"enum": ["database", "sso", "secrets", "object_storage", "workload", "expose"]},
+          "state": {"enum": ["converged", "drifted", "absent", "pending", "unknown"]},
+          "detail": {"type": "string", "maxLength": 300}
+        }
+      }
+    },
+    "applied": {"const": false},
+    "warnings": {"type": "array", "items": {"$ref": "#/$defs/problem"}},
+    "errors": {"type": "array", "items": {"$ref": "#/$defs/problem"}}
+  },
+  "$defs": {
+    "problem": {
+      "type": "object", "unevaluatedProperties": false, "required": ["code", "message"],
+      "properties": {
+        "code": {"enum": ["apply_in_progress", "handoff_stale", "missing_platform_service", "platform_service_unreachable", "slug_not_registered",
+                          "slug_path_mismatch", "platform_domain_missing", "platform_domain_invalid", "file_unreadable", "cluster_env_invalid",
+                          "usage_error", "internal_error", "handoff_unreadable"]},
+        "message": {"type": "string", "maxLength": 300},
+        "context": {"type": "object", "additionalProperties": {"type": ["string", "null"]}}
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "shape": "zitadel-org-search",
+  "description": "POST /v2/organizations/_search with a nameQuery (TEXT_QUERY_METHOD_EQUALS), as the consumer_status SSO reader sends it.",
+  "present": {"status": 200, "body_keys": ["details", "result"], "result_count": 1, "result_item_keys": ["details", "id", "name", "primaryDomain", "state"],
+              "classification": "present"},
+  "absent": {"status": 200, "body_keys": ["details"], "result_count": 0, "classification": "absent",
+             "notes": "No `result` key at all when nothing matches (not an empty list)."},
+  "denied": {"status": 401, "body": "{\"code\":16, \"message\":\"Errors.Token.Invalid (AUTH-7fs1e)\"}", "classification": "unknown"},
+  "_provenance": {
+    "captured": "2026-12-02, throwaway cluster (scripts/installer/throwaway-clusters.yml), ZITADEL v4.18.0, read-only, operator provisioning token",
+    "hand_seeded": false,
+    "sanitized": "ids and timestamps removed; only status codes, key names and counts are kept",
+    "notes": "The org `proj-e2e-notes` existed (left by a consumer clean-slate, which does not remove the org); the absent case used a name that never existed. The denied case used an invalid token."
+  }
+}

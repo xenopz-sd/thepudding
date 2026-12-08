@@ -62,12 +62,6 @@
     # from (WS-C6). Absent/unset => the Agent VERIFIES the Primary cert (prod default).
     cluster_env_file: cluster.env
   roles:
-    # Docker CE + Compose plugin install + baseline hardening (ADR-0003). A
-    # freshly-provisioned workload guest boots the stock debian-12 template with
-    # NO Docker, so the openbao-agent docker-compose-app reconcile below cannot
-    # even start without this — every service bootstrap runs `common` first, and
-    # the dedicated-workload-guest topology needs it too. Idempotent
-    # (`state: present`, never `latest`), so a re-run against a converged guest
-    # is a no-op (changed=0). Must run BEFORE hello_workload_deploy.
-    - role: common
+    # The container runtime (`common`) and the credential staging moved to the apply entry point
+    # (manifest-apply-entrypoint AP-RDY-05): the guest is READY before this play runs. Run the consumer apply first.
     - role: hello_workload_deploy

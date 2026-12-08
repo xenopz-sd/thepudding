@@ -1,0 +1,18 @@
+# Golden effective manifest for docs/examples/consumer-manifests/dev-flags.yml (platform domain platform.example.test).
+# Reviewed by hand: derived values, defaults and resolved substitutions. A change here is a contract change.
+schema_version: 2
+slug: example-dev
+sso:
+  app_registrations:
+  - name: example-dev-ui
+    app_type: public-spa
+    dev_mode: true
+    redirect_uris:
+    - https://example-dev.platform.example.test/oauth/callback
+    - http://localhost:5173/oauth/callback
+    auth_method: none
+  login_policy:
+    allow_register: true
+  default_role: member
+  project_role_assertion: true
+  org_name: proj-example-dev

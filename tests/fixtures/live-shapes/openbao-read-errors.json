@@ -1,0 +1,55 @@
+{
+  "shape": "openbao-read-errors",
+  "description": "The stderr of a read-only `bao` read that failed, as consumer_status classifies it (present, absent, unknown).",
+  "permission_denied": {
+    "rc": 2,
+    "stderr_lines": [
+      "Error making API request.",
+      "URL: GET https://127.0.0.1:8200/v1/sys/internal/ui/mounts/secret/{slug}/db",
+      "Code: 403. Errors:",
+      "* permission denied"
+    ],
+    "classification": "unknown"
+  },
+  "policy_permission_denied": {
+    "rc": 2,
+    "stderr_lines": [
+      "Error reading policy named policy-{slug}: Error making API request.",
+      "URL: GET https://127.0.0.1:8200/v1/sys/policies/acl/policy-{slug}",
+      "Code: 403. Errors:",
+      "* permission denied"
+    ],
+    "classification": "unknown"
+  },
+  "not_found": {
+    "rc": 2,
+    "stderr_lines": [
+      "No value found at secret/metadata/{slug}/s3"
+    ],
+    "classification": "absent",
+    "_verified": true
+  },
+  "policy_not_found": {
+    "rc": 2,
+    "stderr_lines": [
+      "No policy named: policy-{slug}"
+    ],
+    "classification": "absent",
+    "_verified": true
+  },
+  "approle_not_found": {
+    "rc": 2,
+    "stderr_lines": [
+      "No value found at auth/approle/role/{slug}-workload"
+    ],
+    "classification": "absent",
+    "_verified": true
+  },
+  "_provenance": {
+    "captured": "2026-12-01, throwaway cluster (endpoint in scripts/installer/throwaway-clusters.yml), read-only reads: kv metadata get, policy read, read auth/approle/role/<name>",
+    "hand_seeded": false,
+    "sanitized": "the slug is replaced by {slug}; no token, no address outside the loopback of the OpenBao container",
+    "notes": "Every read returned 403 permission denied, for present and absent paths alike: the OPENBAO_ADMIN_TOKEN in the operator's cluster env file was not accepted by the running OpenBao. The not_found shape is the KV v2 CLI text from the documentation and is NOT verified live (_verified: false). A denied read must never be classified as absent. Second capture (live E2E L1): with a working token the absent shapes are verified. `policy read` of a missing policy prints `No policy named: <name>`, which the classifier did not match, so the secrets block showed `unknown`.",
+    "captured_absent": "2026-12-01, the same throwaway cluster after a from-scratch rebuild, with a working platform-admin token: kv metadata get, policy read and read auth/approle/role/<name> of a registered slug that has no resources yet"
+  }
+}

@@ -1,0 +1,294 @@
+# Consumer apply — command reference
+
+| | |
+|---|---|
+| **Document type** | Reference (actions, arguments, exit codes, the result document, locking, registration, limits). The walkthrough is the [Consumer Journey](CONSUMER-JOURNEY.md). The agent's task guide is the [AI authoring guide](AI-MANIFEST-AUTHORING.md). |
+| **Audience** | AI agents, app developers and the platform operator who run or review `apply`. |
+| **Authoritative source** | `scripts/installer/consumer-apply-result.schema.json` for the `apply` result (`consumer-plan-result.schema.json` is created with `plan` and `status`). [`.kiro/specs/manifest-apply-entrypoint/requirements.md`](../.kiro/specs/manifest-apply-entrypoint/requirements.md) for everything else, until the code exists. |
+| **Owner** | Platform operator (repository owner). |
+| **Review trigger** | A new action, flag, exit code, error code, probe or dependency node. |
+
+> **`apply`, `plan`, `status`, `register` and `refresh-credential`, from v0.19.0.** The launcher is `scripts/installer/consumer_apply.py`.
+> It is tested offline and was run on a throwaway cluster by the operator and by an AI agent (the end-to-end scenario AT-LV-15). Which live
+> checks ran is in `.kiro/specs/manifest-apply-entrypoint/validation.md` section 6. The older way, running the
+> [orchestrator playbook](CONSUMER-JOURNEY.md#step-5--apply-the-manifest) by hand with `-e` flags, still works; it does not hold the
+> apply lock for its duration. The command:
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/consumer_apply.py apply \
+  --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env cluster.dev.env --format json
+```
+> `plan` and `status` run preflight and the read-only readers of `consumer_status`, never take the lock, never write
+> (`applied: false`), and report a resource they cannot read as `unknown`, never as absent. `status --update-handoff` takes the lock and
+> rewrites only the `expose` status of an existing, non-stale handoff (`handoff_stale`, exit 2, when the manifest changed).
+> The ZITADEL organization is read with one org search (the operator's provisioning token, read from OpenBao) and each declared bucket with `garage bucket info` on an SVC-03 guest. A denied or failed read is `unknown`, never `absent`.
+> `register` opens a merge request from `onboard/<slug>` through the GitLab API (`CI_API_V4_URL`, `CI_PROJECT_ID`, `GITLAB_TOKEN`) and
+> never merges it. **Who may register:** any caller that holds a token able to open a merge request, up to `registration.max_per_day` of
+> the policy file (default 10 per UTC day). Such a caller can use the remaining VLAN space up to that limit. The `registry:gate` CI job
+> checks the merge request and is required. A scheduled job on `main` (`registry:merge`, protected `REGISTRY_MERGE_TOKEN`) merges a request
+> that passes the gate again there; without that schedule a person merges registration requests. The live test AT-LV-08 passed on a throwaway project. Without `--wait`, `register` exits 10 (`registration_pending`).
+> `refresh-credential` mints a new `secret_id` with the project's refresh token only (never `OPENBAO_ADMIN_TOKEN`, which the launcher
+> removes from the child's environment), replaces the staged file on the guest, recreates the platform-owned sidecar and renews the
+> refresh token. Apply creates that token when the `secrets` block is applied, but only if the platform-admin policy carries the two
+> `refresh-*` grants: an OpenBao bootstrapped before slice S16 does not, so apply records `refresh_unavailable` and `refresh-credential`
+> exits 5 with `credential_refresh_unavailable` and an operator remedy. The refresh token sits on the control node beside the AppRole
+> files; under the single-user model the agent can read it.
+> Limits stated plainly: the lock covers one control node only (two control nodes pointing at one cluster are not protected), and under the
+> single-user model the agent runs as the operator's OS user, so it can read the cluster env file; the policy gates are guard rails against bad
+> manifests, not a sandbox against the agent.
+
+## What it is
+
+One command surface turns an approved manifest into a provisioned project and a [handoff file](CONSUMER-HANDOFF-REFERENCE.md), with no human step.
+The launcher is a thin Python wrapper around the one orchestrator playbook
+[`project-consumer-bootstrap.yml`](../ansible/playbooks/project-consumer-bootstrap.yml) ([ADR-0020](../.kiro/decisions/0020-manifest-driven-consumer-onboarding-orchestrator.md)).
+It holds no orchestration logic. It validates offline, takes a lock, runs the playbook with a fixed argument list, reads the result the playbook wrote, prints it,
+and returns the exit code. Everything that provisions stays in the playbook and its roles.
+
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart LR
+  M["manifest + cluster env"] --> V["validate offline"]
+  V -->|exit 1, 2, 3| X1["stop, nothing changed"]
+  V --> L["take the lock"]
+  L -->|exit 6| X2["stop, nothing changed"]
+  L --> R["registry check"]
+  R -->|exit 7| X3["stop: run register"]
+  R --> D["dependency closure and probes"]
+  D -->|exit 4 or 8| X4["stop, handoff written, nothing changed"]
+  D --> A["converge: onboarders, ready guest, route"]
+  A --> H["write the handoff"]
+  H -->|exit 0 or 5| OUT["result printed"]
+```
+
+## Actions
+
+All actions take `--manifest PATH` and `--cluster-env PATH`, and nothing else is required. `--format text|json` defaults to `text`.
+There is no `-e` flag, no environment override and no policy-path override on any action.
+
+| Action | What it does | Mutates | Writes the handoff |
+|---|---|---|---|
+| `apply` | Validates, locks, checks the registry and dependencies, converges every declared block, registers the `expose` route, delivers a ready workload guest, writes the handoff. | yes | yes |
+| `plan` | Validates, reads the current platform state, and lists what `apply` would create, update, remove or leave. Read-only. | no | no |
+| `status` | Reports per block `converged`, `drifted`, `absent`, `pending` or `unknown`. Read-only. Exits 0 whenever it produced a result. | no | no, except `--update-handoff` |
+| `register` | Registers a new slug: opens a merge request with the registry row, the derived host-index rows, the manifest and the `_TEMPLATE/` copy. Does not call Terraform, Proxmox, OpenBao or ZITADEL. | the checkout, after the merge | no |
+| `refresh-credential` | Mints a new `secret_id` for the workload AppRole with a narrow refresh identity, and re-stages it. Does not read the admin token. | yes | rewrites three fields |
+
+<!-- doctest: display-only -->
+```bash
+# <launcher> is: ~/venv/devinfra/bin/python scripts/installer/consumer_apply.py
+<launcher> plan   --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json
+<launcher> apply  --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--lock-timeout 900]
+<launcher> status --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--update-handoff]
+<launcher> register --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> [--wait 1800]
+<launcher> refresh-credential --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file>
+```
+
+The manifest must be at `infra/projects/<slug>/consumer-manifest.yml`. A directory name that differs from `slug` stops with `slug_path_mismatch` (exit 2).
+
+### What is derived, so no `-e` flag is needed
+
+| Today you pass | Derived from |
+|---|---|
+| `-e project_slug=<slug>` | the manifest `slug` |
+| `-e cluster_env_file=<file>` | `--cluster-env`, resolved to an absolute path once |
+| `-e consumer_manifest_path=<path>` | `--manifest` |
+| `-e consumer_platform_domain=<domain>` | `PLATFORM_DOMAIN` in the cluster env file. Absent or invalid is `platform_domain_missing` or `platform_domain_invalid` (exit 2). The placeholder domain is never used. |
+| `-e hello_workload_platform_domain=<domain>` | not needed: apply registers the route and already has the domain |
+| the environment | `PLATFORM_ENVIRONMENT` in the cluster env file, default `prod`. No command-line override. |
+| `-e clean_slate=…` | never. The launcher always passes `clean_slate=false`. |
+
+Apply reads the **effective manifest** (defaults, derivations, substitutions applied once by the validator), not the raw file.
+
+---
+
+## Exit codes
+
+Codes 0 to 3 keep the meaning they have in the validator. The `outcome` string is the stable machine name. The table is read by a test.
+
+| Exit | `outcome` | Meaning | Mutation | Handoff written | Actions |
+|---|---|---|---|---|---|
+| 0 | `succeeded` | Every declared block is `created`, `reused` or `pending`. A `pending` section does not fail a run. | possibly | yes (`apply`) | all |
+| 1 | `invalid_manifest` | At least one non-policy validation error. | no | no | all |
+| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `platform_domain_missing`, `slug_path_mismatch`, `policy_unavailable`, an unknown environment name. | no | no | all |
+| 3 | `policy_denied` | Every validation error is policy-class, or a `register` request is denied by the registration gate. | no | no | all |
+| 4 | `missing_platform_service` | A platform service in the closure is not installed. | no | **yes** | `apply`, `plan` |
+| 5 | `run_failed` | A step failed after mutation could have started. `result.status` is `partial` or `failed`. A host lost over SSH ends the play without its rescue: then there is no new handoff and the error carries `context.reason: host_unreachable`. | possibly | **yes** | `apply`, `refresh-credential` |
+| 6 | `lock_held` | The lock was not obtained (`lock_held` or `lock_timeout`). | no | no | `apply`, `refresh-credential`, `register` |
+| 7 | `slug_not_registered` | The slug is absent from the registry, or `decommissioned`. | no | no | `apply`, `plan`, `status`, `refresh-credential` |
+| 8 | `platform_service_unreachable` | A platform service is installed but a bounded probe failed. `retryable: true`. | no | **yes** | `apply`, `plan` |
+| 9 | `internal_error` | The launcher or the playbook ended without a readable result, or the result failed its own schema. | unknown | best effort | all |
+| 10 | `registration_pending` | `register --wait` ended before the merge request merged, or the checkout is not current. | no (the request exists) | no | `register` |
+
+Exit 3 is used only when **every** error is policy-class. A mix of structure and policy errors exits 1. `status` returns 0 whenever it produced a result
+(drift is data) and returns 1, 2, 3, 7 and 9 for its own failures. When the handoff was written, `result.exit_code` in the file equals the process exit code. A run that is interrupted
+(SIGINT, SIGTERM) forwards the signal to the playbook, keeps the lock until the playbook has exited, and exits 5 if the playbook had passed preflight, otherwise 9.
+The launcher checks in this order: 1, 2, 3, then 6, then 7, then 4, 8, then 5.
+
+## The result
+
+With `--format json` the launcher writes exactly one JSON document to stdout and nothing else. With `--format text` it prints one summary line per section and finding and a last line
+`OUTCOME: <outcome> (exit <n>)`. Both come from the same data. The result contains no secret value, no environment variable and no file content other than the manifest.
+
+<!-- doctest: display-only -->
+```json
+{ "result_schema_version": 1, "action": "apply", "slug": "example", "environment": "dev",
+  "exit_code": 4, "outcome": "missing_platform_service", "mutated": false,
+  "validation": { "valid": true, "errors": [], "warnings": [] },
+  "closure": { "required": ["SVC-03", "SVC-07"],
+               "missing": [ { "service": "SVC-03", "required_by": ["object_storage"],
+                              "remedy": { "kind": "install", "command": "<install command>" } } ] },
+  "result": { "status": "failed", "exit_code": 4, "counts": {"created": 0, "reused": 0, "pending": 0, "failed": 1}, "errors": [] },
+  "handoff": { "path": "infra/projects/example/consumer-handoff.yml", "written": true },
+  "errors": [] }
+```
+
+`result` is the run summary of the handoff verbatim, and is `null` unless `handoff.written` is true. `errors` holds run-level errors that belong to no section. Every error has
+`code`, `message`, `retryable`, `remedy` and `context`, as in the [handoff error object](CONSUMER-HANDOFF-REFERENCE.md#error-object).
+`plan` and `status` use the envelope in the [manifest-v2 design](../.kiro/specs/manifest-v2-contract/design.md): `changes[]` with `{block, resource, action, destructive, path}` and `orphaned[]`
+for `plan`, `blocks[]` with `{block, state, detail}` for `status`.
+
+### Error codes added by apply
+
+| Code | Meaning |
+|---|---|
+| `slug_path_mismatch` | The manifest directory name differs from `slug`. |
+| `platform_domain_missing`, `platform_domain_invalid` | `PLATFORM_DOMAIN` is absent or not a DNS name. |
+| `lock_held`, `lock_timeout` | The lock is held by the same slug (at once), or by another slug past `--lock-timeout`. |
+| `slug_not_registered` | The slug is not in the registry. The remedy is the `register` command. |
+| `platform_service_unreachable` | An installed service did not answer a bounded probe. |
+| `ledger_rows_missing` | Exit 7. The slug is registered but the ledger lacks host-index rows the manifest now needs. The remedy is `register`, which opens a `ledger/<slug>` merge request with only those rows and the manifest. |
+| `registration_pending`, `registration_denied`, `registry_exhausted` | `register` outcomes: not merged yet, denied by the gate or the daily limit, or no VLAN left. |
+| `project_root_missing` | A registered slug has no Terraform root under `infra/projects/<slug>/`. |
+| `checkout_not_current` | The merge request is merged but the local checkout is behind. |
+| `credential_refresh_unavailable` | The refresh identity is absent or denied. The remedy is an operator action. |
+| `internal_error` | No readable result, or a result that failed its schema. |
+
+The validation codes are in the [AI guide](AI-MANIFEST-AUTHORING.md#error-codes-and-how-to-fix-each) and the section-level codes in the
+[handoff reference](CONSUMER-HANDOFF-REFERENCE.md#error-object). Codes are stable once released.
+
+---
+
+## Dependencies fail closed
+
+Apply computes the **closure** of platform services the declared blocks need, before any change, and reports every missing service, not only the first.
+It never installs a missing platform service: there is no flag for it. A missing service gives exit 4 and the exact install command, in install order.
+
+| Class | Meaning | Exit | `retryable` |
+|---|---|---|---|
+| Installed evidence absent | The service was never installed: `missing_platform_service`, `remedy.kind: install`, `remedy.command` is the install command with the real `--cluster-env` path. | 4 | false |
+| Evidence present, probe failed | The service is installed but did not answer (for example OpenBao sealed): `platform_service_unreachable`. | 8 | true |
+| Internal dependency | Something a service installs for itself: the per-project database guest, the project network slice, ZITADEL's backing database. Resolved silently, never an error. | n/a | n/a |
+
+The graph, the install command of each service and its environment filters are in the
+[dependency-graph appendix](../.kiro/specs/manifest-apply-entrypoint/dependency-graph.md) and, once created, `scripts/installer/consumer-dependency-graph.yaml`. A test fails when the two disagree.
+The services that count are the platform foundation, SVC-07 (OpenBao), SVC-09 (Traefik), SVC-06 (ZITADEL) and SVC-03 (Garage). SVC-08, SVC-10, SVC-17/18 and the mail catcher are reported
+in the handoff `platform` section and never fail a run.
+
+Every probe is bounded and read-only, with a per-attempt timeout of 30 s and 5 attempts 3 s apart, and runs only when a declared block needs the service.
+
+| Service | Needed by | Installed evidence | Probe |
+|---|---|---|---|
+| Platform foundation | `database`, `workload`, `expose` | VNet `p20` | Proxmox `GET /version` |
+| SVC-07 OpenBao | `database`, `secrets`, `sso`, `object_storage` | the generated SVC-07 inventory | `bao status`, unsealed |
+| SVC-09 Traefik | `expose`, and `website` buckets | the generated SVC-09 inventory | SSH to the Traefik guest and TCP to port 443 |
+| SVC-06 ZITADEL | `sso` | the generated SVC-06 inventory | `GET https://auth.<platform_domain>/debug/healthz`, 200. The control node must resolve the edge host. |
+| SVC-03 Garage | `object_storage` | the generated SVC-03 inventory | a live read through the channel the bucket onboarder uses |
+
+## The ready guest
+
+When `workload.enabled` is true, apply delivers a **ready workload guest** and stops there. The app belongs to the app developer
+([ADR-0031](../.kiro/decisions/0031-platform-app-boundary-ready-guest-and-handoff.md)). The manifest never describes the app.
+
+| The platform delivers (apply) | The app developer or agent does (after apply, from the handoff) |
+|---|---|
+| A reachable Debian guest on the project VLAN, with the operator's SSH key | Chooses the image, Compose file, build and deploy tool |
+| Docker CE and the Compose plugin | Writes and starts the app's own Compose project |
+| The platform CA in the guest trust store, when a root is published | Mounts the CA bundle into the container and points the runtime at it |
+| The credential directory and the two AppRole files | Never reads these files |
+| An OpenBao agent sidecar that renders every app-readable secret into one file, `secrets.env` | Reads that file as `env_file`, and waits for it |
+| The Traefik route to `<workload address>:<expose.port>` | Makes the app listen on that address and port, not on loopback only, and serve `expose.health_path` |
+| The bridged secret paths and the handoff naming them | Builds the app environment from `app_secret_refs` and `public_env` |
+
+The ready checks and what each proves are in the [handoff reference](CONSUMER-HANDOFF-REFERENCE.md#ready-checks). The sidecar is a separate Compose project on the guest
+(`<slug>-openbao-agent`) so that the platform never needs the app image. The rendered file is
+`/opt/compose/<slug>-openbao-agent/rendered/secrets.env` (seen on the live L1 run).
+
+### `expose` at apply
+
+Apply registers the Traefik route (the file-provider route of [ADR-0018](../.kiro/decisions/0018-traefik-cross-guest-ingress-via-file-provider-static-routes.md)) and probes it once. The `expose`
+section is `pending` while the app does not answer (no response, 404, 502, 503 or 504), and a pending section never changes the exit code. When the app is up, `status` reports `converged`, and
+`status --update-handoff` rewrites only `services.expose`, `generated_at` and the run summary of the existing file (it refuses with `handoff_stale` when `manifest.sha256` no longer matches).
+Without that flag only the next `apply` changes the file. An explicit `expose.enabled: false` removes the route and `plan` shows it as `reconcile-remove`, `destructive: true`.
+
+### `refresh-credential`
+
+<!-- doctest: display-only -->
+```bash
+<launcher> refresh-credential --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file>
+```
+
+It authenticates with the per-slug refresh token (policy `refresh-<slug>`, one `update` on `auth/approle/role/<slug>-workload/secret-id`, created by apply, mode 0600 beside the other credential
+files), never with the admin token. It mints, replaces the guest file atomically, recreates the sidecar, renews the refresh token, and updates only `credential.secret_id.issued_at`, `expires_at`
+and `generated_at`. If the token is absent or denied it exits 5 with `credential_refresh_unavailable` and an operator remedy. Apply itself mints a new `secret_id` only when the guest has no
+staged file, the staged file is older than half of `secret_id_ttl`, or the action is `refresh-credential`. Otherwise the credential is `reused`.
+
+> **Spec conflict, to resolve before implementation.** The handoff design writes `credential.refresh.command` as `<apply-command> refresh-credential --slug <slug>`. The apply requirements
+> give the command line above, which has no `--slug` and takes `--manifest` and `--cluster-env`. This page follows the apply requirements.
+
+---
+
+## Locking
+
+Every mutating action holds one cluster-wide mutation lock, per control node, for its whole run. It is an advisory `flock` held by the launcher, so a crash or `kill -9` leaves no stale lock.
+
+| Caller | Result |
+|---|---|
+| A second caller for the **same** slug | Exits at once with `lock_held` (exit 6). A second apply of one slug is redundant. |
+| A second caller for a **different** slug | Waits up to `--lock-timeout` (default 900 s), then `lock_timeout` (exit 6). |
+| `plan`, `status`, the validator | Take no lock. They warn `apply_in_progress` when the lock is held, because the state they read may be changing. |
+
+`lock_held` and `lock_timeout` carry `context = {holder_slug, holder_action, since}` and nothing else. The lock is taken after offline validation and before the registry is read.
+
+**Limit: one control node.** The lock does not protect two control nodes pointed at one cluster, and there is no cross-node protection except the GitLab HTTP backend's Terraform state lock,
+which applies when the CI variables are set. For OpenBao, ZITADEL, Garage and Proxmox there is none. NFS or a shared home directory for the lock directory is not supported.
+Running the playbook directly (the legacy operator command) stays possible. Preflight then makes one non-blocking attempt on the same lock and fails with `lock_held`, and prints a warning that the direct run does not hold the lock.
+Run the consumer clean-slate only when no apply is running.
+
+## Registration
+
+An unregistered slug stops `apply`, `plan`, `status` and `refresh-credential` with exit 7 before any change. The remedy is `register --wait`.
+
+1. `register` validates the manifest offline, checks the slug against the reserved list, derives the ledger rows, allocates the next VLAN id, and opens one merge request through the GitLab API (it never edits or pushes from your working tree).
+2. The request contains exactly: one appended row in `infra/platform-foundation/projects.yaml`, the derived rows appended to `infra/platform-foundation/host-indices.yaml`, `infra/projects/<slug>/consumer-manifest.yml`, and a byte-for-byte copy of `infra/projects/_TEMPLATE/`.
+3. A CI job merges it without a human only if **all** the gate rules hold: only those paths changed; the two registry files are append-only with exactly one registry row added; the slug is canonical, not reserved and never used before; the VLAN id is unique, greater than every existing one and at most 254; the ledger rows equal the derived rows; the manifest passes the validator with the policy (environment-gated rules are evaluated at apply instead); every `.tf` and `.hcl` file is identical to `_TEMPLATE/`; the request touches neither the policy file, the CI file, the gate's own script nor `_TEMPLATE/`; and the daily limit holds.
+4. With `--wait`, `register` then brings the local checkout current with `git fetch` and `git merge --ff-only`, only while holding the lock and only if the working tree is clean. Otherwise it exits 10 with `checkout_not_current` and the command to run.
+
+**Who may register.** Any caller that holds a token able to open a merge request. The policy of who may register is exactly that token's distribution plus the gate. A caller that holds the token can use the
+whole remaining VLAN space (100 to 254, never reused) up to the daily limit `registration.max_per_day` in the policy file (initial value 10). There is no per-requester limit and no approval step. A slug that is registered and never applied keeps its VLAN id; `status`
+reports `applied: false` for it. The bot credential that merges is a protected CI variable and is never on the control node.
+
+## Idempotency, partial failure and reset
+
+- Applying an unchanged effective manifest to an unchanged platform reports every section `reused`, mints no new `secret_id`, and `plan` afterwards returns only `none`. Never repeated on a re-run: the database credential, the S3 key, and a bridged record that is already correct.
+- A failing step does not roll back earlier steps. The run exits 5 with `result.status` `partial` (or `failed`), later sections are `not_attempted`, and every error names the retry command, which is the same launcher command. A retry is safe at every step.
+- `plan` never runs Terraform. It decides infrastructure resources by read-only reads (create or none), and attribute-level changes where the platform service has a read path. Where there is none, the block is `unknown` with the reason. `plan` does not guess.
+- There is **no destroy action**. The consumer clean-slate stays an operator command, outside the unattended path. After a clean-slate, `apply` works without `register`: the registry row, the ledger rows and the project network slice are kept.
+
+## Trust model
+
+The only required inputs are the manifest and the cluster env file. That file holds the OpenBao admin token and the Proxmox token. **In the first release the agent runs as the operator's own OS user on the control node, so it can read that file.**
+The gates (validator, policy, lock, closure, registration gate) stop mistakes and prompt-injected manifests. **They are guard rails, not a sandbox against an agent that bypasses the launcher.**
+A dedicated OS user with a `sudo` rule for exactly the five actions, or a network service, would give a real boundary and are later options. Auto-installing missing platform services needs that boundary first, plus a policy gate, the lock and install bounds.
+
+## Known limits
+
+- One control node per cluster (see Locking).
+- A non-operator SSH deployer has no defined user or key yet. `services.workload.access.ssh.user` may be `null` with a warning. Under the first release's trust model the deployer is the operator's OS user.
+- `database.engine: mariadb` is rejected for the database bridge until the URL scheme is fixed.
+- The Garage admin port may not be reachable from the control node. Whether the Garage probe works from there is verified in the live check.
+- Concurrent writes to OpenBao, ZITADEL and Garage for different slugs are serialised by the lock because their isolation is not verified.

@@ -1,0 +1,1709 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "consumer-handoff.schema.json",
+  "title": "Consumer handoff artefact",
+  "description": "consumer-handoff.yml: what the manifest apply installed for one project, where it is, and how to consume it. Contains paths, names, ids and endpoints only. It never contains a secret value.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "slug",
+    "vlan_id",
+    "environment",
+    "platform_domain",
+    "manifest",
+    "result",
+    "services",
+    "platform"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Artefact schema version. Independent of the manifest schema_version. Read this first."
+    },
+    "generated_at": {
+      "$ref": "#/$defs/timestamp",
+      "description": "When this file was written (UTC)."
+    },
+    "slug": {
+      "$ref": "#/$defs/slug"
+    },
+    "vlan_id": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 254,
+      "description": "Project VLAN, resolved from the registry."
+    },
+    "environment": {
+      "enum": [
+        "dev",
+        "ci",
+        "acc",
+        "prod"
+      ],
+      "description": "Environment of the cluster that wrote this file."
+    },
+    "platform_domain": {
+      "$ref": "#/$defs/dnsName"
+    },
+    "manifest": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "path",
+        "schema_version",
+        "sha256"
+      ],
+      "description": "The manifest this run applied. Compare sha256 with the file on disk to detect a stale artefact.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_./-]{1,200}$"
+        },
+        "schema_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "status",
+        "exit_code",
+        "counts",
+        "errors"
+      ],
+      "description": "Run summary.",
+      "properties": {
+        "status": {
+          "enum": [
+            "succeeded",
+            "partial",
+            "failed"
+          ],
+          "description": "succeeded: no section failed (pending is allowed). partial: at least one failed and one did not. failed: every declared section failed."
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "Process exit code of the apply."
+        },
+        "counts": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "created",
+            "reused",
+            "pending",
+            "failed"
+          ],
+          "properties": {
+            "created": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "reused": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pending": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/error"
+          },
+          "description": "Run-level errors, for example handoff_write_failed."
+        }
+      }
+    },
+    "services": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "description": "One section per declared manifest block, in the order database, sso, secrets, object_storage, workload, expose.",
+      "properties": {
+        "database": {
+          "$ref": "#/$defs/database"
+        },
+        "sso": {
+          "$ref": "#/$defs/sso"
+        },
+        "secrets": {
+          "$ref": "#/$defs/secrets"
+        },
+        "object_storage": {
+          "$ref": "#/$defs/object_storage"
+        },
+        "workload": {
+          "$ref": "#/$defs/workload"
+        },
+        "expose": {
+          "$ref": "#/$defs/expose"
+        }
+      }
+    },
+    "platform": {
+      "$ref": "#/$defs/platform"
+    }
+  },
+  "$defs": {
+    "slug": {
+      "type": "string",
+      "maxLength": 20,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "Project slug."
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "description": "RFC 3339 UTC timestamp."
+    },
+    "nullableTimestamp": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "dnsName": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+    },
+    "host": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$",
+      "description": "Hostname or IPv4 address."
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "url": {
+      "type": "string",
+      "maxLength": 300,
+      "pattern": "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/%-]*)?$",
+      "description": "URL without userinfo, query or fragment."
+    },
+    "identifier": {
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[A-Za-z0-9_.:@-]+$"
+    },
+    "nullableIdentifier": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 100,
+      "pattern": "^[A-Za-z0-9_.:@-]+$"
+    },
+    "guestPath": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^/[A-Za-z0-9_./-]+$",
+      "not": {
+        "pattern": "\\.\\."
+      }
+    },
+    "pointer": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^(/[A-Za-z0-9_~-]*)*$",
+      "description": "RFC 6901 JSON pointer within the section."
+    },
+    "bucketName": {
+      "type": "string",
+      "pattern": "^proj-[a-z0-9]+(-[a-z0-9]+)*-[a-z0-9]{1,32}$",
+      "maxLength": 63
+    },
+    "endpoint": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "host",
+        "port",
+        "scope",
+        "protocol"
+      ],
+      "properties": {
+        "host": {
+          "$ref": "#/$defs/host"
+        },
+        "port": {
+          "$ref": "#/$defs/port"
+        },
+        "scope": {
+          "enum": [
+            "internal",
+            "edge"
+          ],
+          "description": "internal: reachable on the project or a platform VLAN. edge: through the shared Traefik."
+        },
+        "protocol": {
+          "enum": [
+            "https",
+            "http",
+            "postgresql",
+            "mysql"
+          ]
+        }
+      }
+    },
+    "note": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "id",
+        "text"
+      ],
+      "description": "A consumption note. Match on id, never parse text.",
+      "properties": {
+        "id": {
+          "enum": [
+            "db_credential_not_rotated",
+            "database_url_scheme_unverified",
+            "oidc_browser_reachability",
+            "oidc_server_side_reachability",
+            "roles_claim_unverified_for_user_tokens",
+            "api_app_key_not_stored",
+            "self_registration_needs_mail",
+            "consume_via_rendered_secret_file",
+            "credential_unattended_lifetime",
+            "openbao_tls_posture",
+            "s3_path_style_required",
+            "s3_key_not_rotated_by_apply",
+            "s3_buckets_not_deleted",
+            "s3_edge_tls_trust",
+            "expose_browser_reachability",
+            "expose_redirect_uri_match",
+            "trust_ca_bundle",
+            "dns_not_used_by_containers_in_dev",
+            "no_per_project_scrape_or_log_shipping"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 300
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "fact_unavailable"
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/pointer"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "resource",
+        "action",
+        "destructive"
+      ],
+      "properties": {
+        "resource": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9_./: -]+$"
+        },
+        "action": {
+          "enum": [
+            "create",
+            "update"
+          ]
+        },
+        "destructive": {
+          "type": "boolean",
+          "description": "True only when the update removes or narrows something (sso.roles reconciliation)."
+        }
+      }
+    },
+    "remedy": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "kind",
+        "command",
+        "description"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "retry",
+            "install",
+            "operator",
+            "none"
+          ]
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 400,
+          "pattern": "^[A-Za-z0-9_./<>=:~, -]+$",
+          "description": "Exact command to run. Placeholders in angle brackets only. A comma is allowed because the platform foundation install command carries bootstrap_scope=host,api."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "code",
+        "message",
+        "retryable",
+        "remedy"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "missing_platform_service",
+            "platform_service_unreachable",
+            "provision_failed",
+            "secret_write_failed",
+            "credential_stage_failed",
+            "guest_not_ready",
+            "route_registration_failed",
+            "not_attempted",
+            "handoff_write_failed"
+          ],
+          "description": "Stable error code. Unknown codes added later must be treated as a generic failure using retryable and remedy."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "$ref": "#/$defs/remedy"
+        },
+        "context": {
+          "type": "object",
+          "description": "Non-secret details. Keys depend on the code (see the spec).",
+          "propertyNames": {
+            "enum": [
+              "service",
+              "required_by",
+              "check",
+              "step",
+              "path",
+              "guest",
+              "host",
+              "blocked_by",
+              "reason"
+            ]
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_./:<>@ -]*$"
+          }
+        }
+      }
+    },
+    "waitingFor": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "condition",
+        "observed",
+        "checked_at"
+      ],
+      "properties": {
+        "condition": {
+          "enum": [
+            "app_health"
+          ]
+        },
+        "observed": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "result",
+            "http_status"
+          ],
+          "properties": {
+            "result": {
+              "enum": [
+                "no_response",
+                "no_router_or_path",
+                "backend_not_answering"
+              ]
+            },
+            "http_status": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 100,
+              "maximum": 599
+            }
+          }
+        },
+        "checked_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      }
+    },
+    "secretRef": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "purpose",
+        "path",
+        "field",
+        "app_readable",
+        "state"
+      ],
+      "description": "Where a secret lives. Never its value.",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^secret/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$",
+          "not": {
+            "pattern": "\\.\\."
+          }
+        },
+        "field": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "env": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+          "description": "Suggested environment variable name."
+        },
+        "app_readable": {
+          "type": "boolean",
+          "description": "True when the workload AppRole can read the path."
+        },
+        "state": {
+          "enum": [
+            "present",
+            "absent",
+            "not_verified"
+          ],
+          "description": "Presence from a read-only metadata probe."
+        },
+        "agent_mapping": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "unevaluatedProperties": false,
+          "description": "The openbao-agent mapping needed when this secret is not in the agent's default mapping.",
+          "required": [
+            "kv_subpath",
+            "kv_field",
+            "env_key"
+          ],
+          "properties": {
+            "kv_subpath": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_./-]+$",
+              "not": {
+                "pattern": "\\.\\."
+              }
+            },
+            "kv_field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "env_key": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+            }
+          }
+        }
+      }
+    },
+    "operatorRef": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "path",
+        "fields",
+        "app_readable"
+      ],
+      "description": "A secret the workload cannot read. For operators only; no environment variable is suggested.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^secret/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$",
+          "not": {
+            "pattern": "\\.\\."
+          }
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        "app_readable": {
+          "const": false
+        }
+      }
+    },
+    "publicEnv": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "env",
+        "value"
+      ],
+      "description": "A non-secret configuration value with a suggested environment variable name.",
+      "properties": {
+        "env": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^[A-Za-z0-9:/._~-]*$",
+          "not": {
+            "pattern": "^(postgres(ql)?|mysql|mariadb)://"
+          }
+        }
+      }
+    },
+    "sectionBase": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "created",
+            "reused",
+            "pending",
+            "failed"
+          ]
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/change"
+          },
+          "description": "What this run created or updated in the block."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/warning"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note"
+          }
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        },
+        "waiting_for": {
+          "$ref": "#/$defs/waitingFor"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "error"
+            ]
+          },
+          "else": {
+            "properties": {
+              "error": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "pending"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "waiting_for"
+            ]
+          },
+          "else": {
+            "properties": {
+              "waiting_for": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "reused"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "changes": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "created"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "changes"
+            ],
+            "properties": {
+              "changes": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "database": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/sectionBase"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "engine": {
+          "enum": [
+            "postgres",
+            "mariadb"
+          ]
+        },
+        "tier": {
+          "enum": [
+            "small",
+            "medium"
+          ]
+        },
+        "endpoint": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "database_name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,62}$"
+        },
+        "role_name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,62}$"
+        },
+        "secret_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/secretRef"
+          }
+        },
+        "operator_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operatorRef"
+          }
+        }
+      }
+    },
+    "sso": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/sectionBase"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "issuer": {
+          "$ref": "#/$defs/url"
+        },
+        "discovery_url": {
+          "$ref": "#/$defs/url"
+        },
+        "endpoint": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "org": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "name",
+            "id",
+            "scope"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^proj-[a-z0-9]+(-[a-z0-9]+)*$"
+            },
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9]{1,30}$"
+            },
+            "scope": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^urn:zitadel:iam:org:id:[0-9]{1,30}$",
+              "description": "Scope that makes new users land in this org."
+            }
+          }
+        },
+        "project": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9]{1,30}$"
+            }
+          }
+        },
+        "applications": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "unevaluatedProperties": false,
+            "required": [
+              "name",
+              "app_type",
+              "auth_method",
+              "client_id",
+              "redirect_uris",
+              "has_client_secret"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$"
+              },
+              "app_type": {
+                "enum": [
+                  "public-spa",
+                  "confidential-web",
+                  "api"
+                ]
+              },
+              "auth_method": {
+                "enum": [
+                  "none",
+                  "basic",
+                  "jwt-profile"
+                ]
+              },
+              "client_id": {
+                "$ref": "#/$defs/nullableIdentifier"
+              },
+              "redirect_uris": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/url"
+                }
+              },
+              "has_client_secret": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,200}$"
+          }
+        },
+        "default_role": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9_.:-]{1,200}$"
+        },
+        "project_role_assertion": {
+          "type": "boolean"
+        },
+        "token": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "scopes",
+            "roles_claim"
+          ],
+          "properties": {
+            "scopes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9:_.-]{1,200}$"
+              },
+              "description": "Scopes the app requests, with ids filled in where known."
+            },
+            "roles_claim": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^urn:zitadel:iam:org:project:[0-9]{1,30}:roles$",
+              "description": "Claim holding the roles: an object keyed by role key. Null when project_role_assertion is false or the project id is unknown."
+            }
+          }
+        },
+        "public_env": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/publicEnv"
+          }
+        },
+        "secret_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/secretRef"
+          }
+        },
+        "operator_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operatorRef"
+          }
+        }
+      }
+    },
+    "secrets": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/sectionBase"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "endpoint": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "policy": {
+          "type": "string",
+          "pattern": "^policy-[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "approle": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "mount",
+            "role",
+            "login_path"
+          ],
+          "properties": {
+            "mount": {
+              "const": "approle"
+            },
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*-workload$"
+            },
+            "login_path": {
+              "type": "string",
+              "pattern": "^auth/[a-z0-9_/-]+$"
+            }
+          }
+        },
+        "kv": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "mount",
+            "version",
+            "prefix"
+          ],
+          "properties": {
+            "mount": {
+              "const": "secret"
+            },
+            "version": {
+              "const": 2
+            },
+            "prefix": {
+              "type": "string",
+              "pattern": "^secret/data/[a-z0-9]+(-[a-z0-9]+)*$"
+            }
+          }
+        },
+        "ttl": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "token_ttl_seconds",
+            "token_max_ttl_seconds",
+            "secret_id_ttl_seconds",
+            "secret_id_num_uses"
+          ],
+          "properties": {
+            "token_ttl_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "token_max_ttl_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "secret_id_ttl_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "secret_id_num_uses": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "credential": {
+          "$ref": "#/$defs/credential"
+        },
+        "app_secret_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/secretRef"
+          },
+          "description": "Every app-readable secret of the project, from all sections. Build the environment from this list."
+        }
+      }
+    },
+    "credential": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "mode",
+        "role_id_file",
+        "secret_id_file",
+        "file_mode",
+        "staged",
+        "consumer",
+        "secret_id",
+        "token",
+        "on_expiry",
+        "refresh"
+      ],
+      "description": "How the app's sidecar gets its first credential. Paths and lifetimes only.",
+      "properties": {
+        "mode": {
+          "const": "approle_staged_files"
+        },
+        "role_id_file": {
+          "$ref": "#/$defs/guestPath",
+          "description": "Guest path of the role_id file."
+        },
+        "secret_id_file": {
+          "$ref": "#/$defs/guestPath",
+          "description": "Guest path of the secret_id file."
+        },
+        "file_mode": {
+          "const": "0600"
+        },
+        "staged": {
+          "type": "boolean",
+          "description": "Both files exist on the guest after this run."
+        },
+        "consumer": {
+          "const": "openbao-agent sidecar",
+          "description": "The app never reads these files."
+        },
+        "secret_id": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "ttl_seconds",
+            "num_uses",
+            "issued_at",
+            "expires_at"
+          ],
+          "properties": {
+            "ttl_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "num_uses": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "0 means unlimited within the TTL."
+            },
+            "issued_at": {
+              "$ref": "#/$defs/nullableTimestamp"
+            },
+            "expires_at": {
+              "$ref": "#/$defs/nullableTimestamp"
+            }
+          }
+        },
+        "token": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "ttl_seconds",
+            "max_ttl_seconds"
+          ],
+          "properties": {
+            "ttl_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_ttl_seconds": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "on_expiry": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "symptom",
+            "retry_interval_seconds",
+            "render_timeout_seconds"
+          ],
+          "properties": {
+            "symptom": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "retry_interval_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "render_timeout_seconds": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "refresh": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "mode",
+            "command",
+            "needs_admin_token",
+            "scope",
+            "reload"
+          ],
+          "description": "How to get a new secret_id without a human and without the admin token.",
+          "properties": {
+            "mode": {
+              "const": "command"
+            },
+            "command": {
+              "type": "string",
+              "maxLength": 400,
+              "pattern": "^[A-Za-z0-9_./<>=:~ -]+$"
+            },
+            "needs_admin_token": {
+              "const": false
+            },
+            "scope": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[A-Za-z0-9_./<>=: -]+$",
+              "description": "What the refresh identity may do."
+            },
+            "reload": {
+              "enum": [
+                "sidecar_restart",
+                "file_reread"
+              ],
+              "description": "How the sidecar picks up the new secret_id."
+            }
+          }
+        }
+      }
+    },
+    "object_storage": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/sectionBase"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "endpoints": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "edge",
+            "internal"
+          ],
+          "properties": {
+            "edge": {
+              "$ref": "#/$defs/endpoint"
+            },
+            "internal": {
+              "$ref": "#/$defs/endpoint"
+            }
+          }
+        },
+        "region": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,32}$"
+        },
+        "addressing": {
+          "const": "path"
+        },
+        "key_name": {
+          "type": "string",
+          "pattern": "^proj-[a-z0-9]+(-[a-z0-9]+)*-cikey$"
+        },
+        "buckets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "unevaluatedProperties": false,
+            "required": [
+              "purpose",
+              "name",
+              "website",
+              "website_url"
+            ],
+            "properties": {
+              "purpose": {
+                "type": "string",
+                "pattern": "^[a-z0-9]{1,32}$"
+              },
+              "name": {
+                "$ref": "#/$defs/bucketName"
+              },
+              "website": {
+                "type": "boolean",
+                "description": "True: served publicly and anonymously."
+              },
+              "website_url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300,
+                "pattern": "^https://[a-z0-9.-]+/$"
+              }
+            }
+          }
+        },
+        "public_env": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/publicEnv"
+          }
+        },
+        "secret_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/secretRef"
+          }
+        },
+        "operator_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operatorRef"
+          }
+        }
+      }
+    },
+    "workload": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/sectionBase"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "hostname": {
+          "type": "string",
+          "pattern": "^workload-[0-9]{3}-[0-9]{2}$"
+        },
+        "address": {
+          "$ref": "#/$defs/host"
+        },
+        "tier": {
+          "enum": [
+            "small",
+            "medium"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^proj-[a-z0-9]+(-[a-z0-9]+)*-workload$"
+          }
+        },
+        "vmid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "ready_checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "unevaluatedProperties": false,
+            "required": [
+              "id",
+              "passed"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "passed": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "access": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "ssh"
+          ],
+          "properties": {
+            "ssh": {
+              "type": "object",
+              "unevaluatedProperties": false,
+              "required": [
+                "host",
+                "user"
+              ],
+              "properties": {
+                "host": {
+                  "$ref": "#/$defs/host"
+                },
+                "user": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[a-z_][a-z0-9_-]{0,31}$"
+                }
+              }
+            }
+          }
+        },
+        "stack_dir": {
+          "$ref": "#/$defs/guestPath",
+          "description": "Directory the reference deployer uses. Not mandatory."
+        }
+      }
+    },
+    "expose": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/sectionBase"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "url": {
+          "$ref": "#/$defs/url"
+        },
+        "host": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+        },
+        "endpoint": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "ingress": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "host",
+            "port"
+          ],
+          "properties": {
+            "host": {
+              "$ref": "#/$defs/host"
+            },
+            "port": {
+              "$ref": "#/$defs/port"
+            }
+          }
+        },
+        "backend": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "port",
+            "tls",
+            "health_path"
+          ],
+          "description": "What the app must meet. Not how it is built.",
+          "properties": {
+            "port": {
+              "$ref": "#/$defs/port"
+            },
+            "tls": {
+              "enum": [
+                "terminate",
+                "passthrough"
+              ]
+            },
+            "health_path": {
+              "type": "string",
+              "maxLength": 255,
+              "pattern": "^/[A-Za-z0-9._~/%-]*$"
+            }
+          }
+        },
+        "route": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "registered"
+          ],
+          "properties": {
+            "registered": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "availability": {
+      "enum": [
+        "available",
+        "unavailable",
+        "unknown"
+      ]
+    },
+    "platformBase": {
+      "type": "object",
+      "required": [
+        "availability"
+      ],
+      "properties": {
+        "availability": {
+          "$ref": "#/$defs/availability"
+        },
+        "remedy": {
+          "$ref": "#/$defs/remedy"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "availability": {
+            "const": "unavailable"
+          }
+        },
+        "required": [
+          "availability"
+        ]
+      },
+      "then": {
+        "required": [
+          "remedy"
+        ]
+      }
+    },
+    "platform": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "pki",
+        "reverse_proxy",
+        "dns",
+        "observability",
+        "mail"
+      ],
+      "description": "Platform-wide services, reported and never declared. Availability comes from a read-only probe and never fails a run.",
+      "properties": {
+        "pki": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/platformBase"
+            }
+          ],
+          "unevaluatedProperties": false,
+          "properties": {
+            "trust_mode": {
+              "enum": [
+                "platform_ca",
+                "self_signed_dev"
+              ]
+            },
+            "ca_bundle": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "unevaluatedProperties": false,
+              "required": [
+                "control_node_path",
+                "guest_path"
+              ],
+              "description": "Null when no platform CA is published (self_signed_dev).",
+              "properties": {
+                "control_node_path": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_./-]+$"
+                },
+                "guest_path": {
+                  "$ref": "#/$defs/guestPath"
+                }
+              }
+            }
+          }
+        },
+        "reverse_proxy": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/platformBase"
+            }
+          ],
+          "unevaluatedProperties": false,
+          "properties": {
+            "ingress": {
+              "type": "object",
+              "unevaluatedProperties": false,
+              "required": [
+                "host",
+                "port"
+              ],
+              "properties": {
+                "host": {
+                  "$ref": "#/$defs/host"
+                },
+                "port": {
+                  "$ref": "#/$defs/port"
+                }
+              }
+            },
+            "wildcard": {
+              "type": "string",
+              "pattern": "^\\*\\.[a-z0-9.-]+$"
+            },
+            "tls": {
+              "enum": [
+                "platform_ca",
+                "self_signed_dev"
+              ]
+            }
+          }
+        },
+        "dns": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/platformBase"
+            }
+          ],
+          "unevaluatedProperties": false,
+          "properties": {
+            "resolver": {
+              "type": "object",
+              "unevaluatedProperties": false,
+              "required": [
+                "host",
+                "port"
+              ],
+              "properties": {
+                "host": {
+                  "$ref": "#/$defs/host"
+                },
+                "port": {
+                  "$ref": "#/$defs/port"
+                }
+              }
+            },
+            "zone": {
+              "$ref": "#/$defs/dnsName"
+            }
+          }
+        },
+        "observability": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/platformBase"
+            }
+          ],
+          "unevaluatedProperties": false,
+          "properties": {
+            "grafana": {
+              "type": "object",
+              "unevaluatedProperties": false,
+              "required": [
+                "url"
+              ],
+              "properties": {
+                "url": {
+                  "$ref": "#/$defs/url"
+                }
+              }
+            },
+            "prometheus": {
+              "$ref": "#/$defs/endpoint"
+            },
+            "loki": {
+              "$ref": "#/$defs/endpoint"
+            }
+          }
+        },
+        "mail": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/platformBase"
+            }
+          ],
+          "unevaluatedProperties": false,
+          "properties": {
+            "smtp": {
+              "type": "object",
+              "unevaluatedProperties": false,
+              "required": [
+                "host",
+                "port"
+              ],
+              "properties": {
+                "host": {
+                  "$ref": "#/$defs/host"
+                },
+                "port": {
+                  "$ref": "#/$defs/port"
+                }
+              }
+            },
+            "ui": {
+              "type": "object",
+              "unevaluatedProperties": false,
+              "required": [
+                "url"
+              ],
+              "properties": {
+                "url": {
+                  "$ref": "#/$defs/url"
+                }
+              }
+            },
+            "environments": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "dev",
+                  "ci",
+                  "acc",
+                  "prod"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -219,3 +219,14 @@ openbao_project_jwt_token_renewable: false
 # the stored role reflects it. These are non-secret claim values.
 openbao_project_jwt_bound_ref_type: ""
 openbao_project_jwt_bound_ref: ""
+
+# =============================================================================
+# Teardown (tasks/teardown.yml): the reversal, composed by the consumer clean-slate with `tasks_from: teardown`
+# =============================================================================
+# How the teardown reaches the primary (the offline tests set `local`).
+openbao_teardown_connection: ssh
+# What the onboarding created, how to remove it and how to read it back.
+openbao_project_teardown_objects:
+  - {cmd: [delete], check: [read], target: "auth/{{ openbao_jwt_mount_path }}/role/{{ openbao_project_jwt_role_name }}"}
+  - {cmd: [policy, delete], check: [policy, read], target: "{{ openbao_project_policy_name }}"}
+  - {cmd: [kv, metadata, delete], check: [kv, metadata, get], target: "{{ openbao_kv_mount }}/{{ project_slug }}"}

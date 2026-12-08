@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 15: quota-exceeded (INVALID, policy-class)
+# Demonstrates: the per-manifest limits in the policy file (MC-SEC-05). The initial limits are
+#   10 buckets and a workload token max TTL of 86400 seconds. This file asks for 11 buckets and
+#   172800 seconds, so it has two quota errors. Both are policy-class, so the validator exits 3.
+#   The operator raises a limit in the policy file. A manifest cannot raise its own.
+# Expected errors: quota-exceeded.errors.yml
+
+schema_version: 2
+slug: example-quota
+
+secrets:
+  workload_token_max_ttl: 172800
+
+object_storage:
+  buckets: [b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11]

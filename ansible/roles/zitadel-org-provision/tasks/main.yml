@@ -99,6 +99,20 @@
     quiet: true
   no_log: true
 
+# --- zop_action: provision (default) or teardown (the reversal, composed by the consumer clean-slate) -------
+- name: "ZITADEL-org | Assert the action is known"
+  ansible.builtin.assert:
+    that:
+      - zop_action in ['provision', 'teardown']
+    fail_msg: "zop_action must be 'provision' or 'teardown' (got '{{ zop_action }}')."
+    quiet: true
+- name: "ZITADEL-org | Run the teardown action"
+  ansible.builtin.include_tasks: teardown.yml
+  when: zop_action == 'teardown'
+- name: "ZITADEL-org | End the role after a teardown (nothing is provisioned)"
+  ansible.builtin.meta: end_role
+  when: zop_action == 'teardown'
+
 # --- Build the effective App_Registration list (two-client onboarding) -------
 # (spec: zitadel-spa-pkce-onboarding, design Component 5.)
 # EMPTY list -> synthesize exactly the pre-existing single confidential-web
@@ -384,6 +398,21 @@
   ansible.builtin.debug:
     msg: "ZITADEL_ORG_ID={{ ((zop_app_results | first).stdout | default('{}') | from_json).org.id | default('') }}"
   when: (zop_app_results | default([]) | length) > 0
+# manifest-apply-entrypoint (S9): two more stable markers for the handoff facts, each carrying only
+# non-secret ids (HO-SVC-SSO-02). The project id is digits. A client id is `<digits>@<project name>`.
+- name: "ZITADEL-org | Print the project id marker (non-secret)"
+  ansible.builtin.debug:
+    msg: >-
+      ZITADEL_PROJECT_ID={{ ((zop_app_results | first).stdout | default('{}') | from_json).project.id | default('') }}
+  when: (zop_app_results | default([]) | length) > 0
+- name: "ZITADEL-org | Print each OIDC client id marker (non-secret)"
+  ansible.builtin.debug:
+    msg: >-
+      ZITADEL_APP_CLIENT={{ item.item.name }}|{{
+      (item.stdout | default('{}') | from_json).oidc_app.client_id | default('') }}
+  loop: "{{ zop_app_results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.name | default('<unnamed>') }}"
 # --- Per-app OpenBao capture (unique path, read-back verify, no-secret skip) --
 # (spec: zitadel-spa-pkce-onboarding, design Component 6; R5.1-R5.4.)
 # Each newly-created confidential-web client secret is written to the UNIQUE path
@@ -423,7 +452,7 @@
       {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN=' ~ zop_bao_token,
           zop_openbao_primary_container_name, zop_openbao_bao_bin, 'kv', 'put']
          + (['-tls-skip-verify'] if (zop_openbao_tls_skip_verify | bool) else [])
-         + [zop_openbao_app_secret_path_tmpl | regex_replace('\\{app_name\\}', item.item.name),
+         + [zop_openbao_app_secret_path_tmpl | replace('{app_name}', item.item.name),
             'client_id=' ~ ((item.stdout | default('{}') | from_json).oidc_app.client_id | default('')),
             'client_secret='
               ~ ((item.stdout | default('{}') | from_json).oidc_app.client_secret | default('', true))] }}
@@ -453,7 +482,7 @@
           zop_openbao_primary_container_name, zop_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (zop_openbao_tls_skip_verify | bool) else [])
          + ['-field=client_secret',
-            zop_openbao_app_secret_path_tmpl | regex_replace('\\{app_name\\}', item.item.name)] }}
+            zop_openbao_app_secret_path_tmpl | replace('{app_name}', item.item.name)] }}
   delegate_to: "{{ zop_openbao_cli_host }}"
   vars:
     ansible_connection: ssh
@@ -480,7 +509,7 @@
     fail_msg: >-
       OpenBao read-back MISMATCH for app
       '{{ item.item.item.name }}' at path
-      {{ zop_openbao_app_secret_path_tmpl | regex_replace('\\{app_name\\}', item.item.item.name) }} —
+      {{ zop_openbao_app_secret_path_tmpl | replace('{app_name}', item.item.item.name) }} —
       the value read back does not equal the value written. (No secret value is shown.)
     success_msg: "OpenBao read-back verified for app '{{ item.item.item.name }}' (value not logged)."
     quiet: true

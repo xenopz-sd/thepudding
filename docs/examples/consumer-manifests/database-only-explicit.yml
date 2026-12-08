@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 2b: database-only (explicit)
+# Demonstrates: the `database` block with every field written out. `engine` and `tier` are
+#   real choices (tier medium differs from the default small). `db_name` and `db_role` are
+#   accepted only when they equal the value derived from the slug (the slug with "-" replaced
+#   by "_", and that name plus "_app"); any other value is a derived_value_mismatch error
+#   (MC-DER-02). Setting them adds nothing, so most manifests omit them.
+# Expected handoff: database-only-explicit.handoff.yml
+# Placeholders only: the slug is an example, not a registered project.
+
+schema_version: 2
+slug: example-db-explicit
+
+database:
+  engine: postgres
+  tier: medium
+  db_name: example_db_explicit
+  db_role: example_db_explicit_app

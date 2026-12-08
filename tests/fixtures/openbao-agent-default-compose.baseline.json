@@ -1,0 +1,59 @@
+{
+ "dca_app_name": "example-web-workload",
+ "dca_env": {},
+ "dca_networks": [],
+ "dca_services": [
+  {
+   "command": [
+    "agent",
+    "-config=/openbao/agent/agent.hcl"
+   ],
+   "environment": {
+    "BAO_SKIP_DROP_ROOT": "1"
+   },
+   "healthcheck": {
+    "interval": "5s",
+    "retries": 24,
+    "test": [
+     "CMD",
+     "test",
+     "-s",
+     "/openbao/agent/rendered/secrets.env"
+    ]
+   },
+   "image": "openbao/openbao:2.4",
+   "name": "openbao-agent",
+   "restart": "unless-stopped",
+   "volumes": [
+    "/opt/compose/example-web-workload/agent.hcl:/openbao/agent/agent.hcl:ro",
+    "/etc/openbao-workload/example-web/example-web-workload-role-id:/openbao/agent/role-id:ro",
+    "/etc/openbao-workload/example-web/example-web-workload-secret-id:/openbao/agent/secret-id:ro",
+    "/opt/compose/example-web-workload/rendered:/openbao/agent/rendered"
+   ]
+  },
+  {
+   "depends_on": {
+    "openbao-agent": {
+     "condition": "service_healthy"
+    }
+   },
+   "extra_env_files": [
+    {
+     "path": "/opt/compose/example-web-workload/rendered/secrets.env",
+     "required": false
+    }
+   ],
+   "image": "busybox:1.36",
+   "labels": [],
+   "name": "workload",
+   "networks": [],
+   "ports": [
+    "10.0.108.11:8080:8080"
+   ],
+   "restart": "unless-stopped",
+   "volumes": [
+    "/opt/compose/example-web-workload/rendered:/openbao/agent/rendered:ro"
+   ]
+  }
+ ]
+}

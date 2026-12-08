@@ -56,3 +56,11 @@ projects:
     vlan_id: 102
     onboarding_date: "2024-07-02"
     status: active
+  - slug: e2e-notes
+    vlan_id: 103
+    onboarding_date: "2026-12-01"
+    status: active
+  - slug: e2e-ledger
+    vlan_id: 104
+    onboarding_date: "2026-12-02"
+    status: active

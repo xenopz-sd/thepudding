@@ -117,9 +117,10 @@ def test_agent_hcl_template_omits_tls_skip_verify_when_disabled():
     assert "tls_skip_verify" not in rendered  # Req 4.5 / Property 6
 
 
-def test_agent_hcl_template_one_stanza_per_mapping():
+def test_agent_hcl_template_one_stanza_for_all_mappings():
     rendered = _render_template(_golden_context())
-    assert rendered.count("template {") == 2  # Req 4.2 / Property 5
+    assert rendered.count("template {") == 1  # Req 4.2 / Property 5 (amended, live E2E L1)
+    assert "DB_PASSWORD=" in rendered and "OIDC_CLIENT_SECRET=" in rendered
 
 
 def test_ca_cert_branch_matches_the_pure_renderer():

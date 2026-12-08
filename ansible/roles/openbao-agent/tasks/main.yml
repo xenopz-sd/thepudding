@@ -44,6 +44,7 @@
       sidecar renders secrets for — this role has no default.
     success_msg: "Workload image '{{ workload_image }}' supplied."
     quiet: true
+  when: openbao_agent_workload_enabled | bool
 
 - name: "4 — Assert at least one secret mapping is configured (Req 4.2)"
   ansible.builtin.assert:
@@ -381,6 +382,7 @@
           ~ 'another guest cannot read them).')
       }}
   changed_when: false
+  when: openbao_agent_workload_enabled | bool
 
 # --- Compose the MOCK-EDGE Traefik labels (MOCK-EDGE PATH ONLY) --------------
 # Only meaningful when Traefik's Docker provider is on the SAME daemon (the
@@ -396,7 +398,9 @@
   vars:
     dca_app_name: "{{ project_slug }}-workload"
   changed_when: false
-  when: openbao_agent_mock_edge_network | bool
+  when:
+    - openbao_agent_workload_enabled | bool
+    - openbao_agent_mock_edge_network | bool
 
 - name: "4 — Assemble the FIXED workload wiring (swap-gate UNCHANGED; ingress path-selected)"
   ansible.builtin.set_fact:
@@ -478,6 +482,7 @@
       volumes: >-
         {{ [openbao_agent_host_rendered_dir ~ ':' ~ openbao_agent_rendered_dir ~ ':ro']
            + openbao_agent_workload_volumes }}
+  when: openbao_agent_workload_enabled | bool
 
 - name: "4 — Assemble the OPTIONAL, ADDITIVE non-secret workload fields (present only when set)"
   ansible.builtin.set_fact:
@@ -500,6 +505,7 @@
                    if (openbao_agent_workload_environment | length > 0) else {})
          | combine({'healthcheck': openbao_agent_workload_healthcheck}
                    if (openbao_agent_workload_healthcheck | length > 0) else {}) }}
+  when: openbao_agent_workload_enabled | bool
 
 - name: "4 — Compose the final workload service dict (base ∪ optional ∪ fixed wiring)"
   ansible.builtin.set_fact:
@@ -515,6 +521,7 @@
           'restart': 'unless-stopped'}
          | combine(openbao_agent_workload_service_optional)
          | combine(openbao_agent_workload_service_wiring) }}
+  when: openbao_agent_workload_enabled | bool
 
 # --- Render + delegate the workload Route_Fragment (REAL PATH, Req 2.2) ------
 # Consume the reusable traefik_route role to drop <stack>-route.yml onto the
@@ -541,8 +548,51 @@
     # Delegate target = the Traefik_Guest (ADR-0015, 10.0.20.12). NO
     # serversTransport vars: the cleartext HTTP hop has no backend cert to verify.
     traefik_guest_host: "{{ openbao_agent_traefik_guest_host }}"
-  when: not (openbao_agent_mock_edge_network | bool)
+  when:
+    - openbao_agent_workload_enabled | bool
+    - not (openbao_agent_mock_edge_network | bool)
 
+- name: "4 — Assemble the openbao-agent sidecar service (always present)"
+  ansible.builtin.set_fact:
+    openbao_agent_sidecar_service:
+      name: openbao-agent
+      image: "{{ openbao_agent_image }}"
+      command: ["agent", "-config={{ openbao_agent_config_path }}"]
+      restart: "unless-stopped"
+      # Keep the sidecar running as root (defect G). The openbao image
+      # entrypoint normalizes `agent -config=...` to a `bao` subcommand and
+      # su-exec's it to the non-root `openbao` user unless BAO_SKIP_DROP_ROOT
+      # is set. A dropped-root sidecar cannot read its OWN root-owned mounts:
+      # agent.hcl (0640 root:root — carries no secret) AND, critically, the
+      # role-id/secret-id (0600 root:root). Those cred files are DELIBERATELY
+      # 0600 on the host (never world-readable — integration-boundaries §2 /
+      # security-standards); loosening them to be readable by a non-root uid
+      # would widen secret exposure and is the WRONG fix. Matching the
+      # PRIMARY's root posture (it runs uid=0 too) lets the sidecar read the
+      # 0600 files WITHOUT touching their host perms. This is the image's own
+      # documented knob — the least-surprising mechanism.
+      environment:
+        BAO_SKIP_DROP_ROOT: "1"
+      # agent.hcl + role-id/secret-id mounted READ-ONLY; the rendered dir is
+      # read-write so the Agent can write the Rendered_Secret_File into it.
+      volumes:
+        - "{{ openbao_agent_config_host_path }}:{{ openbao_agent_config_path }}:ro"
+        - "{{ openbao_agent_role_id_host_path }}:{{ openbao_agent_role_id_path }}:ro"
+        - "{{ openbao_agent_secret_id_host_path }}:{{ openbao_agent_secret_id_path }}:ro"
+        - "{{ openbao_agent_host_rendered_dir }}:{{ openbao_agent_rendered_dir }}"
+      # Healthy ONLY once the non-empty Rendered_Secret_File exists (Req 6.5).
+      # retries = render_timeout / interval so the healthcheck keeps failing
+      # until at most render_timeout has elapsed, then the dependent workload
+      # is never released (fail-closed).
+      healthcheck:
+        test: ["CMD", "test", "-s", "{{ openbao_agent_rendered_secret_file }}"]
+        interval: "{{ openbao_agent_healthcheck_interval }}s"
+        retries: >-
+          {{ ((openbao_agent_render_timeout | int)
+              // (openbao_agent_healthcheck_interval | int)) | int }}
+      # NO published host port — the Agent speaks only to the Primary over
+      # VLAN 20 and writes a local file (Req 4.3).
+  changed_when: false
 - name: "4 — Deploy the Agent sidecar + workload Compose stack (swap-gate, Req 4.3/7.5)"
   ansible.builtin.include_role:
     name: docker-compose-app
@@ -553,53 +603,10 @@
     # wins over the caller's default — so the concrete value MUST be set here.
     # Same expression as this role's default (defaults/main.yml); project_slug
     # is asserted in scope at the top of this tasks file.
-    dca_app_name: "{{ project_slug }}-workload"
-    dca_services:
-      # --- the openbao-agent sidecar (NO host port; RSF-presence healthcheck) --
-      - name: openbao-agent
-        image: "{{ openbao_agent_image }}"
-        command: ["agent", "-config={{ openbao_agent_config_path }}"]
-        restart: "unless-stopped"
-        # Keep the sidecar running as root (defect G). The openbao image
-        # entrypoint normalizes `agent -config=...` to a `bao` subcommand and
-        # su-exec's it to the non-root `openbao` user unless BAO_SKIP_DROP_ROOT
-        # is set. A dropped-root sidecar cannot read its OWN root-owned mounts:
-        # agent.hcl (0640 root:root — carries no secret) AND, critically, the
-        # role-id/secret-id (0600 root:root). Those cred files are DELIBERATELY
-        # 0600 on the host (never world-readable — integration-boundaries §2 /
-        # security-standards); loosening them to be readable by a non-root uid
-        # would widen secret exposure and is the WRONG fix. Matching the
-        # PRIMARY's root posture (it runs uid=0 too) lets the sidecar read the
-        # 0600 files WITHOUT touching their host perms. This is the image's own
-        # documented knob — the least-surprising mechanism.
-        environment:
-          BAO_SKIP_DROP_ROOT: "1"
-        # agent.hcl + role-id/secret-id mounted READ-ONLY; the rendered dir is
-        # read-write so the Agent can write the Rendered_Secret_File into it.
-        volumes:
-          - "{{ openbao_agent_config_host_path }}:{{ openbao_agent_config_path }}:ro"
-          - "{{ openbao_agent_role_id_host_path }}:{{ openbao_agent_role_id_path }}:ro"
-          - "{{ openbao_agent_secret_id_host_path }}:{{ openbao_agent_secret_id_path }}:ro"
-          - "{{ openbao_agent_host_rendered_dir }}:{{ openbao_agent_rendered_dir }}"
-        # Healthy ONLY once the non-empty Rendered_Secret_File exists (Req 6.5).
-        # retries = render_timeout / interval so the healthcheck keeps failing
-        # until at most render_timeout has elapsed, then the dependent workload
-        # is never released (fail-closed).
-        healthcheck:
-          test: ["CMD", "test", "-s", "{{ openbao_agent_rendered_secret_file }}"]
-          interval: "{{ openbao_agent_healthcheck_interval }}s"
-          retries: >-
-            {{ ((openbao_agent_render_timeout | int)
-                // (openbao_agent_healthcheck_interval | int)) | int }}
-        # NO published host port — the Agent speaks only to the Primary over
-        # VLAN 20 and writes a local file (Req 4.3).
-      # --- the workload (Traefik-only ingress; gated on the Agent) ------------
-      # The workload service dict, pre-assembled in the set_fact tasks above as
-      # base ∪ OPTIONAL non-secret fields ∪ FIXED swap-gate/Traefik/no-ports
-      # wiring. A caller that passes no optional fields is byte-identical to
-      # before; a reference workload (hello_workload, task 4.2) gets its mounted
-      # entrypoint command/volumes/env/healthcheck threaded in.
-      - "{{ openbao_agent_workload_service }}"
+    dca_app_name: "{{ project_slug ~ ('-workload' if (openbao_agent_workload_enabled | bool) else '-openbao-agent') }}"
+    dca_services: >-
+      {{ [openbao_agent_sidecar_service]
+         + ([openbao_agent_workload_service] if (openbao_agent_workload_enabled | bool) else []) }}
     # Edge-network dependency — PATH-SELECTED on openbao_agent_mock_edge_network
     # (ADR-0018). REAL path (default): NO external `edge` dependency (the
     # file-provider route handles cross-guest ingress; a dedicated workload guest
@@ -631,3 +638,9 @@
       fail-closed: a sealed/unreachable Primary leaves the Agent unhealthy and
       the workload never starts. agent.hcl render:
       {{ 'changed' if openbao_agent_config_render.changed else 'unchanged (changed=0)' }}.
+
+# Run the queued "Recreate openbao-agent sidecar" NOW (live E2E L1 finding). A handler otherwise runs at the end of
+# the play, after a later role in the same play (consumer_ready_guest) has already checked the STALE render, failed,
+# and stopped the play, so the recreate never ran and the next apply had to repair it.
+- name: "4 — Apply a queued sidecar recreate before any later check reads the render"
+  ansible.builtin.meta: flush_handlers

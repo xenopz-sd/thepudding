@@ -32,6 +32,7 @@ proposal file for an operator to review and commit.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from typing import Any
 
@@ -120,6 +121,44 @@ def _render_rows_yaml(vlan_id: int, rows: list[dict[str, Any]]) -> str:
             lines.append(f"{prefix}{k}: {v}")
             first = False
     return "\n".join(lines) + "\n"
+
+
+_TOP_LEVEL_KEY = re.compile(r"^(?!- |-$)[^\s#]")  # a column-0 "- " item belongs to the block above
+
+
+def extend_ledger_text(text: str, vlan_id: int, rows: list[dict[str, Any]]) -> str:
+    """The ledger text with ``rows`` added under ``vlan_id``, every other line kept byte for byte (item 3: the ledger merge request).
+
+    A VLAN without a block gets the rendered block appended at the end. An existing block gets the rows inserted after its last
+    data line, at that block's own list indentation, so its comments and style stay. The result is re-parsed: only these rows may
+    have been added, otherwise ``ValueError``.
+    """
+    if not rows:
+        return text
+    before = (yaml.safe_load(text) or {}) if text.strip() else {}
+    lines = text.splitlines(keepends=True)
+    header = re.compile(rf"^{int(vlan_id)}:\s*(#.*)?$")
+    start = next((i for i, line in enumerate(lines) if header.match(line.rstrip("\n"))), None)
+    if start is None:
+        prefix = text if (not text or text.endswith("\n")) else text + "\n"
+        result = prefix + _render_rows_yaml(vlan_id, rows)
+    else:
+        end = next((j for j in range(start + 1, len(lines)) if _TOP_LEVEL_KEY.match(lines[j])), len(lines))
+        data = [k for k in range(start + 1, end) if lines[k].strip() and not lines[k].lstrip().startswith("#")]
+        last = data[-1] if data else start
+        item = next((re.match(r"^(\s*)- ", lines[k]) for k in data if re.match(r"^(\s*)- ", lines[k])), None)
+        indent = item.group(1) if item else ""
+        body = yaml.safe_dump(rows, sort_keys=False, default_flow_style=False)
+        block = [indent + line + "\n" for line in body.splitlines()]
+        if not lines[last].endswith("\n"):
+            lines[last] += "\n"
+        result = "".join(lines[: last + 1] + block + lines[last + 1:])
+    after = yaml.safe_load(result) or {}
+    expected = dict(before)
+    expected[int(vlan_id)] = list(before.get(int(vlan_id)) or []) + list(rows)
+    if after != expected:
+        raise ValueError(f"the ledger text for VLAN {vlan_id} could not be extended without changing other rows")
+    return result
 
 
 def _build_parser() -> argparse.ArgumentParser:

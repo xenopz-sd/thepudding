@@ -24,7 +24,12 @@ from __future__ import annotations
 
 import json
 
+from pathlib import Path
+
 from registry_status import compute_vlan_status, main
+
+#: A pinned copy of the registry. Never the live projects.yaml: a registration appends to it.
+_FIXTURE = str(Path(__file__).resolve().parent / "fixtures" / "projects-baseline.yaml")
 
 
 def _registry(rows: list[dict]) -> dict:
@@ -95,10 +100,10 @@ def test_empty_registry_yields_empty_sets() -> None:
 def test_cli_emits_valid_json_from_real_registry(capsys) -> None:
     """The CLI prints valid JSON with exactly the two contract keys.
 
-    Uses the real committed registry (three active rows: VLANs 100/101/102).
+    Uses the pinned registry fixture (three active rows: VLANs 100/101/102).
     Validates: Requirements 6.1, 6.6.
     """
-    exit_code = main(["--json"])
+    exit_code = main(["--json", "--registry", _FIXTURE])
     assert exit_code == 0
     out = capsys.readouterr().out
     payload = json.loads(out)
@@ -112,7 +117,7 @@ def test_cli_emits_valid_json_from_real_registry(capsys) -> None:
 def test_cli_out_file_matches_stdout(tmp_path, capsys) -> None:
     """``--out`` writes the same JSON payload it prints to stdout."""
     out_path = tmp_path / "vlan-status.json"
-    exit_code = main(["--json", "--out", str(out_path)])
+    exit_code = main(["--json", "--registry", _FIXTURE, "--out", str(out_path)])
     assert exit_code == 0
     stdout_payload = json.loads(capsys.readouterr().out)
     file_payload = json.loads(out_path.read_text(encoding="utf-8"))
@@ -137,7 +142,7 @@ def test_cli_ansible_vars_names_keys_after_the_role_inputs(tmp_path, capsys) -> 
     saw an empty active set.
     """
     out_path = tmp_path / "vlan-status.json"
-    exit_code = main(["--json", "--ansible-vars", "--out", str(out_path)])
+    exit_code = main(["--json", "--registry", _FIXTURE, "--ansible-vars", "--out", str(out_path)])
     assert exit_code == 0
     payload = json.loads(out_path.read_text(encoding="utf-8"))
     assert payload == {
@@ -149,5 +154,5 @@ def test_cli_ansible_vars_names_keys_after_the_role_inputs(tmp_path, capsys) -> 
 
 def test_cli_default_keys_unchanged_without_ansible_vars(capsys) -> None:
     """Without ``--ansible-vars`` the payload keeps the keys platform_gateway parses."""
-    assert main(["--json"]) == 0
+    assert main(["--json", "--registry", _FIXTURE]) == 0
     assert sorted(json.loads(capsys.readouterr().out)) == ["active_vlan_ids", "decommissioned_vlan_ids"]

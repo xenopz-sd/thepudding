@@ -1,0 +1,18 @@
+# Expected validation result for expose-without-workload.invalid.yml (manifest-v2-contract).
+# Tests match on `code`, `severity` and `path`. `message` and `hint` are illustrative.
+
+manifest: expose-without-workload.invalid.yml
+invocation:
+  environment: prod
+  platform_domain: platform.example.test
+  projects_dir: an empty directory
+expected:
+  valid: false
+  exit_code: 1
+  errors:
+    - code: expose_requires_workload
+      severity: error
+      path: /expose/enabled
+      message: "expose.enabled is true but no workload is enabled to receive the traffic."
+      hint: "set workload.enabled: true or expose.enabled: false"
+  warnings: []

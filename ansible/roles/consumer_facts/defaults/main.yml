@@ -1,0 +1,15 @@
+---
+# defaults/main.yml: consumer_facts (manifest-apply-entrypoint AP-PART-01, AP-PART-02, AP-PART-04).
+# Records which steps of the apply path passed and writes the facts file for the launcher.
+# The facts file carries ids, states and booleans only (HO-SEC-04). No secret is ever recorded here.
+# Path of the facts file. Empty means "do not write" (an ordinary operator run of the playbook).
+# The launcher (slice S13) passes a temporary file in its state directory.
+consumer_facts_out: ""
+# The helper that builds and writes the facts file.
+consumer_facts_script: "{{ consumer_repo_root }}/scripts/installer/consumer_apply_resources.py"
+# The phase that failed (preflight, provision, bootstrap or handoff). Empty on a successful run.
+consumer_facts_failed_phase: ""
+# Step recorder inputs (tasks/step.yml).
+consumer_step_id: ""
+consumer_step_changed: false
+consumer_step_state: done

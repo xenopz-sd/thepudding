@@ -1,0 +1,71 @@
+---
+# tasks/teardown.yml — openbao_workload_approle: the reversal of the workload credential (a clean per-slug reset,
+# composed by the consumer clean-slate with `tasks_from: teardown`). Deletes the Workload_AppRole
+# auth/<approle mount>/role/<slug>-workload, which also invalidates every secret_id it issued; the shared approle/
+# mount stays (platform state).
+# The control-node credential files are removed by the clean-slate itself. Verifies and gates on no residue; a denied
+# read is NOT absent.
+- name: "Teardown | Assert project_slug is a plain slug"
+  ansible.builtin.assert:
+    that:
+      - project_slug is defined
+      - project_slug is match('^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$')
+    fail_msg: "project_slug must be a plain slug. Nothing was removed."
+    quiet: true
+- name: "Teardown | Resolve the platform-admin token (never committed, no_log)"
+  ansible.builtin.set_fact:
+    openbao_admin_token: >-
+      {{ openbao_admin_token_value
+         | default(lookup('ansible.builtin.env', openbao_admin_token_env_var, default=''), true) }}
+  no_log: true
+  changed_when: false
+- name: "Teardown | Assert the platform-admin token was supplied (fail closed)"
+  ansible.builtin.assert:
+    that:
+      - openbao_admin_token | length > 0
+    fail_msg: "No platform-admin token ({{ openbao_admin_token_env_var }}). Nothing was removed."
+    quiet: true
+  no_log: true
+- name: "Teardown | Delete the Workload_AppRole (and with it every secret_id it issued, no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_TOKEN', openbao_primary_container_name, openbao_bao_bin, 'delete']
+         + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else []) + [openbao_workload_role_path] }}
+  environment:
+    BAO_TOKEN: "{{ openbao_admin_token }}"
+  delegate_to: >-
+    {{ openbao_workload_delegate_host if (openbao_workload_delegate_host | trim | length > 0) else inventory_hostname }}
+  vars:
+    ansible_connection: "{{ openbao_teardown_connection }}"
+    ansible_user: "{{ openbao_workload_delegate_user }}"
+    ansible_python_interpreter: "{{ openbao_workload_delegate_python }}"
+  register: openbao_workload_teardown
+  changed_when: true
+  no_log: true
+- name: "Teardown | VERIFY — read the Workload_AppRole back (read-only, no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_TOKEN', openbao_primary_container_name, openbao_bao_bin, 'read']
+         + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else []) + [openbao_workload_role_path] }}
+  environment:
+    BAO_TOKEN: "{{ openbao_admin_token }}"
+  delegate_to: >-
+    {{ openbao_workload_delegate_host if (openbao_workload_delegate_host | trim | length > 0) else inventory_hostname }}
+  vars:
+    ansible_connection: "{{ openbao_teardown_connection }}"
+    ansible_user: "{{ openbao_workload_delegate_user }}"
+    ansible_python_interpreter: "{{ openbao_workload_delegate_python }}"
+  register: openbao_workload_teardown_verify
+  changed_when: false
+  failed_when: false
+  no_log: true
+- name: "Teardown | GATE — no residue: the Workload_AppRole is absent (a denied read fails closed)"
+  ansible.builtin.assert:
+    that:
+      - openbao_workload_teardown_verify.rc != 0
+      - "openbao_workload_teardown_verify.stderr is not search('(?i)permission denied|code: 403')"
+    fail_msg: >-
+      The Workload_AppRole {{ openbao_workload_role_path }} is still readable or could not be verified.
+      No secret is shown.
+    success_msg: "Workload_AppRole of '{{ project_slug }}' removed; no residue."
+    quiet: true

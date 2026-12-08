@@ -67,83 +67,59 @@
   run_once: true
   register: hello_workload_manifest_stat
 
-- name: "Hello-workload | Validate the consumer manifest (consumer_manifest.py --check)"
+- name: "Hello-workload | Validate the consumer manifest (consumer_manifest.py --check, effective manifest)"
   ansible.builtin.command:
     argv:
       - "{{ lookup('ansible.builtin.env', 'HOME') }}/venv/devinfra/bin/python"
       - "{{ playbook_dir | dirname | dirname }}/scripts/installer/consumer_manifest.py"
       - --check
       - "{{ hello_workload_manifest_path }}"
+      - --format
+      - json
+      # The cluster env file names the environment and the platform domain (manifest-v2-contract).
+      - --cluster-env-file
+      - "{{ hello_workload_cluster_env_path }}"
   delegate_to: localhost
   run_once: true
   register: hello_workload_manifest_check
   changed_when: false
   failed_when: false
   when: hello_workload_manifest_stat.stat.exists
-
+- name: "Hello-workload | Read the validation result"
+  ansible.builtin.set_fact:
+    hello_workload_manifest_result: >-
+      {{ ((hello_workload_manifest_check.stdout | default('', true) | trim) or '{}') | from_json }}
+  when: hello_workload_manifest_stat.stat.exists
 - name: "Hello-workload | Fail closed on an invalid consumer manifest"
   ansible.builtin.assert:
     that:
       - hello_workload_manifest_check.rc == 0
+      - hello_workload_manifest_result.valid | default(false)
     fail_msg: >-
       The consumer manifest {{ hello_workload_manifest_path }} is invalid, so the
       published route cannot be derived (nothing was changed):
-      {{ (hello_workload_manifest_check.stderr | default('') | trim)
-         or (hello_workload_manifest_check.stdout | default('') | trim) }}
+      {% for finding in (hello_workload_manifest_result.errors | default([])) %}
+      {{ finding.code }} {{ finding.path }}: {{ finding.message }}
+      {% endfor %}
+      {{ hello_workload_manifest_check.stderr | default('') | trim }}
     quiet: true
   when: hello_workload_manifest_stat.stat.exists
-
-- name: "Hello-workload | Load the consumer manifest"
+- name: "Hello-workload | Load the effective consumer manifest"
   ansible.builtin.set_fact:
     hello_workload_manifest: >-
-      {{ (lookup('ansible.builtin.file', hello_workload_manifest_path) | from_yaml)
+      {{ hello_workload_manifest_result.effective
          if hello_workload_manifest_stat.stat.exists else {} }}
-
 - name: "Hello-workload | Decide whether the workload is published (expose.enabled)"
   ansible.builtin.set_fact:
     hello_workload_expose_enabled: >-
       {{ ((hello_workload_manifest.expose | default({})).enabled | default(false)) | bool }}
 
-- name: "Hello-workload | Read PLATFORM_DOMAIN from the cluster env file (control node)"
-  ansible.builtin.command:
-    argv:
-      - "{{ lookup('ansible.builtin.env', 'HOME') }}/venv/devinfra/bin/python"
-      - "{{ playbook_dir | dirname | dirname }}/scripts/installer/cluster_env.py"
-      - --env-file
-      - "{{ hello_workload_cluster_env_path }}"
-      - --platform-domain
-  delegate_to: localhost
-  run_once: true
-  register: hello_workload_platform_domain_lookup
-  changed_when: false
-  # rc 2 = env file missing: the placeholder default stays.
-  failed_when: hello_workload_platform_domain_lookup.rc not in [0, 2]
-  when: hello_workload_expose_enabled | bool
-
-- name: "Hello-workload | Use PLATFORM_DOMAIN as the platform domain (an explicit -e still wins)"
+# manifest-apply-entrypoint S11 (AP-EXP-01, AP-EXP-02): the route is registered and probed by apply, its only writer.
+# This reference deployer keeps only what the app needs: the port the workload listens on.
+- name: "Hello-workload | Use expose.port as the workload port (the route itself is the platform's)"
   ansible.builtin.set_fact:
-    hello_workload_platform_domain: "{{ hello_workload_platform_domain_lookup.stdout | trim }}"
-  when:
-    - hello_workload_expose_enabled | bool
-    - hello_workload_platform_domain_lookup.rc == 0
-    - (hello_workload_platform_domain_lookup.stdout | trim | length) > 0
-
-- name: "Hello-workload | Derive the published route from expose (host.platform-domain, port)"
-  ansible.builtin.set_fact:
-    openbao_agent_workload_host_rule: "{{ hello_workload_manifest.expose.host ~ '.' ~ hello_workload_platform_domain }}"
     openbao_agent_workload_http_port: "{{ hello_workload_manifest.expose.port | default(8080) }}"
-    openbao_agent_traefik_route_enabled: true
   when: hello_workload_expose_enabled | bool
-
-- name: "Hello-workload | INFO — published route decision"
-  ansible.builtin.debug:
-    msg: >-
-      {{ ('INFO: expose enabled — route https://' ~ openbao_agent_workload_host_rule
-          ~ ' -> port ' ~ openbao_agent_workload_http_port ~ ', checked at '
-          ~ (hello_workload_manifest.expose.health_path | default('/')) ~ ' after deploy.')
-         if (hello_workload_expose_enabled | bool)
-         else 'INFO: expose not enabled in the manifest — the openbao-agent route defaults are used.' }}
-
 # ============================================================================
 # STEP 1 — Stage the reference entrypoint onto the target host (service-owned)
 # ============================================================================
@@ -169,91 +145,34 @@
     mode: "0755"
 
 # ============================================================================
-# STEP 2 — Stage the workload AppRole creds onto the GUEST (BEFORE the agent)
+# STEP 2 — Require the credential that apply staged (manifest-apply-entrypoint AP-RDY-05, AP-CRED-01)
 # ============================================================================
-# (fix-workload-guest-creds-staging) The openbao-agent sidecar (composed in
-# STEP 3) bind-mounts role-id/secret-id READ-ONLY from host paths ON THIS GUEST
-# (openbao_agent_role_id_host_path / openbao_agent_secret_id_host_path). The
-# control-plane openbao_workload_approle role (consumer_bootstrap STEP 3) minted
-# those creds and handed them to the CONTROL NODE
-# (hello_workload_creds_src_dir = consumer_workload_creds_dir =
-# $HOME/.openbao-workload/<slug>), NOT this guest. On a dedicated workload guest
-# the two are different hosts, so without this step the mount sources are absent,
-# Docker auto-creates empty DIRECTORIES at them, and the Agent reads a directory
-# where a file must be ("read /openbao/agent/role-id: is a directory") ->
-# AppRole auto-auth crash-loops -> the workload never becomes healthy.
-#
-# This step COPIES the 0600 creds from the control node onto this guest at
-# EXACTLY the two paths openbao-agent mounts (0600 root:root, parent dir 0700
-# root:root). `ansible.builtin.copy` reads the local src on the control node and
-# writes it to the remote guest over the Ansible SSH connection — the secret_id
-# value never touches a repo file or stdout (no_log on that task). It adds NO
-# agent/auth logic: it only places the files the EXISTING openbao-agent mounts
-# expect. Fail-closed if the source creds are absent (clear remedy).
-
-- name: "Hello-workload | Assert the workload AppRole creds exist on the control node (fail-closed)"
+# The platform now stages the AppRole role_id and secret_id on the guest (the apply entry point, role
+# consumer_ready_guest, mode 0700 directory and 0600 files). This reference deployer no longer copies them from the
+# control node: it only checks that they are there, at EXACTLY the two paths the openbao-agent mounts below, and
+# fails closed with the remedy when they are not. It never reads their content.
+- name: "Hello-workload | Stat the credential files that apply staged on the guest"
   ansible.builtin.stat:
     path: "{{ item }}"
   loop:
-    - "{{ hello_workload_role_id_src_path }}"
-    - "{{ hello_workload_secret_id_src_path }}"
+    - "{{ hello_workload_role_id_dest_path }}"
+    - "{{ hello_workload_secret_id_dest_path }}"
   loop_control:
     label: "{{ item }}"
-  delegate_to: localhost
-  run_once: true
-  register: hello_workload_cred_src_stat
-
-- name: "Hello-workload | Fail closed if the workload AppRole creds were never handed off"
+  register: hello_workload_cred_staged_stat
+- name: "Hello-workload | Fail closed if the guest is not ready (the credential was never staged)"
   ansible.builtin.assert:
     that:
-      - hello_workload_cred_src_stat.results | selectattr('stat.exists') | list | length
-        == hello_workload_cred_src_stat.results | length
+      - hello_workload_cred_staged_stat.results | selectattr('stat.exists') | list | length
+        == hello_workload_cred_staged_stat.results | length
     fail_msg: >-
-      The workload AppRole role_id/secret_id were not found on the control node at
-      {{ hello_workload_creds_src_dir }} (expected
-      {{ project_slug }}-workload-role-id and {{ project_slug }}-workload-secret-id).
-      Nothing can be staged onto the workload guest. REMEDY: run the consumer
-      bootstrap for '{{ project_slug }}' first to mint + hand off the workload
-      AppRole (it writes the 0600 creds to that dir), then re-run this deploy. If
-      the handoff used a different dir, override hello_workload_creds_src_dir.
-    success_msg: >-
-      Workload AppRole creds present on the control node — staging them onto the
-      guest for project '{{ project_slug }}'.
+      The workload AppRole role_id and secret_id are not staged on this guest at
+      {{ hello_workload_role_id_dest_path | dirname }} (expected {{ project_slug }}-workload-role-id and
+      {{ project_slug }}-workload-secret-id). The platform stages them when the guest is made ready. REMEDY: run the
+      consumer apply for '{{ project_slug }}' first (it installs the container runtime, stages the credential and
+      starts the sidecar), then run this deploy again.
+    success_msg: "The credential is staged on the guest for project '{{ project_slug }}'."
     quiet: true
-  delegate_to: localhost
-  run_once: true
-
-- name: "Hello-workload | Ensure the guest cred dir exists (service-owned, 0700 root:root)"
-  ansible.builtin.file:
-    # The dest-path vars are THIS role's own defaults (in scope here, at STEP 2,
-    # unlike the openbao_agent_* defaults which enter scope only at the STEP 3
-    # include). Same canonical value; threaded INTO openbao-agent at STEP 3.
-    path: "{{ hello_workload_role_id_dest_path | dirname }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0700"
-
-- name: "Hello-workload | Stage the role_id onto the guest (0600 root:root, non-secret)"
-  ansible.builtin.copy:
-    src: "{{ hello_workload_role_id_src_path }}"
-    dest: "{{ hello_workload_role_id_dest_path }}"
-    owner: root
-    group: root
-    mode: "0600"
-
-- name: "Hello-workload | Stage the secret_id onto the guest (0600 root:root, sensitive)"
-  ansible.builtin.copy:
-    src: "{{ hello_workload_secret_id_src_path }}"
-    dest: "{{ hello_workload_secret_id_dest_path }}"
-    owner: root
-    group: root
-    mode: "0600"
-  # The secret_id is sensitive: the value crosses control-node -> guest over SSH
-  # only, and the task output is suppressed by DEFAULT (openbao_no_log resolves to
-  # true unless the dev-only expose opt-in is set). NEVER committed/templated/echoed.
-  no_log: "{{ openbao_no_log }}"
-
 # ============================================================================
 # STEP 3 — Stand up the Agent sidecar + reference workload via openbao-agent
 # ============================================================================
@@ -309,6 +228,8 @@
     # Dev TLS posture (WS-C6): the resolved explicit-opt-in verdict (default FALSE =
     # verify). Never a committed production default (platform-runtime-patterns P4).
     openbao_primary_tls_skip_verify: "{{ hello_workload_tls_self_signed }}"
+    # AP-EXP-02: the route has ONE writer, the apply entry point. This deploy never writes the Traefik fragment.
+    openbao_agent_traefik_route_enabled: false
 
 - name: "Hello-workload | INFO — reference workload stood up via openbao-agent (secret by name only)"
   ansible.builtin.debug:
@@ -319,56 +240,3 @@
       into the Rendered_Secret_File and read at container start; /healthz returns
       200 only once it is present (swap-gate observable at the workload layer).
       No new agent wiring; no secret value shown.
-
-# ============================================================================
-# STEP 4 — End-to-end route check through Traefik (expose only)
-# ============================================================================
-# fix-consumer-expose-route-and-gateway-docs: this deploy step renders the route,
-# so it is the one place the route can be proven (onboarding runs before it and
-# no longer probes; operator decision Q1). Sent from the control node to the
-# Traefik ingress with Host = the published FQDN, for expose.health_path
-# (default "/"). No response (-1) = the ingress is unreachable; 404 = no router
-# for that host, or the workload does not serve that path; 502-504 = the router
-# exists but the backend is not answering. Read-only, carries no credential.
-- name: "Hello-workload | Probe the published route through Traefik (bounded)"
-  ansible.builtin.uri:
-    url: >-
-      https://{{ hello_workload_traefik_ingress_host }}{{
-      hello_workload_manifest.expose.health_path | default('/') }}
-    method: GET
-    headers:
-      Host: "{{ openbao_agent_workload_host_rule }}"
-    validate_certs: "{{ hello_workload_route_validate_certs | bool }}"
-    follow_redirects: none
-    status_code: [-1, 100, 101, 200, 201, 202, 204, 301, 302, 303, 304, 307, 308,
-                  400, 401, 403, 404, 405, 500, 502, 503, 504]
-    timeout: 10
-  delegate_to: localhost
-  register: hello_workload_route_probe
-  until: (hello_workload_route_probe.status | default(-1) | int) not in [-1, 404, 502, 503, 504]
-  retries: "{{ hello_workload_route_check_retries }}"
-  delay: "{{ hello_workload_route_check_delay }}"
-  failed_when: false
-  changed_when: false
-  when: hello_workload_expose_enabled | bool
-
-- name: "Hello-workload | Fail closed if the published route is not served end to end"
-  ansible.builtin.assert:
-    that:
-      - "(hello_workload_route_probe.status | default(-1) | int) != -1"
-      - "(hello_workload_route_probe.status | default(-1) | int) != 404"
-      - "(hello_workload_route_probe.status | default(-1) | int) not in [502, 503, 504]"
-    fail_msg: >-
-      The published route https://{{ openbao_agent_workload_host_rule }}{{
-      hello_workload_manifest.expose.health_path | default('/') }} (health_path) is
-      not served end to end through Traefik ({{ hello_workload_traefik_ingress_host }}):
-      HTTP status {{ hello_workload_route_probe.status | default(-1) }}. -1 = the
-      ingress is unreachable from this machine; 404 = Traefik has no router for that
-      host, or the workload does not serve that path (set expose.health_path to a
-      path it serves); 502-504 = the workload backend (port
-      {{ openbao_agent_workload_http_port }}) is not answering.
-    success_msg: >-
-      Published route served end to end through Traefik (HTTP status {{
-      hello_workload_route_probe.status | default(-1) }} at {{
-      hello_workload_manifest.expose.health_path | default('/') }}).
-  when: hello_workload_expose_enabled | bool

@@ -1,0 +1,136 @@
+---
+# write.yml: build and write infra/projects/<slug>/consumer-handoff.yml, and print its banner
+# (manifest-apply-entrypoint AP-PART-01, consumer-handoff-artifact HO-FILE-03, HO-FILE-10).
+# Called at the end of a successful apply and from the phase `rescue` blocks of project-consumer-bootstrap.yml, so a run
+# that stopped half way still leaves a file that says what is done and what was not attempted (HO-STAT-05, HO-STAT-07).
+#
+# The task collects NAMES, PATHS, IDS, ADDRESSES and TIMESTAMPS into a run record. It reads no secret value and
+# passes none. consumer_handoff_facts.py derives the artefact from the record, validates it against the schema, writes
+# it atomically (mode 0644) and prints the banner from the file. Variables:
+#   consumer_handoff_exit_code     0 for a clean run, 5 for a run that failed part way (the launcher recomputes it, S13)
+#   consumer_handoff_failed_phase  the phase that failed, empty on success
+#   consumer_handoff_write_strict  true: a write failure fails the run (handoff_write_failed); false: warn only
+- name: "Handoff write | Stat the manifest for its SHA-256"
+  ansible.builtin.stat:
+    path: "{{ consumer_repo_root }}/{{ consumer_manifest_path }}"
+    checksum_algorithm: sha256
+  register: consumer_handoff_manifest_stat
+- name: "Handoff write | Stat the control-node secret_id file (its modification time is the issue time)"
+  ansible.builtin.stat:
+    path: "{{ consumer_workload_creds_dir }}/{{ project_slug }}-workload-secret-id"
+  register: consumer_handoff_secret_stat
+  when: consumer_manifest.secrets is defined
+- name: "Handoff write | Read the object-storage inventory for the internal address"
+  ansible.builtin.set_fact:
+    consumer_handoff_s3_host: >-
+      {{ ((lookup('ansible.builtin.file', consumer_repo_root ~ '/' ~ consumer_svc03_inventory, errors='ignore')
+           | default('{}', true) | from_yaml).all.children.garage.hosts.values() | list
+          | first).ansible_host | default('') }}
+  changed_when: false
+  when: consumer_manifest.object_storage is defined
+- name: "Handoff write | Check whether the platform root is published"
+  ansible.builtin.stat:
+    path: "{{ consumer_repo_root }}/.pki/platform-root-ca.pem"
+  register: consumer_handoff_root_stat
+- name: "Handoff write | Probe the platform-wide services (read-only, bounded, never fails the run)"
+  ansible.builtin.command:
+    argv: >-
+      {{ [consumer_venv_python, consumer_repo_root ~ '/scripts/installer/consumer_handoff_facts.py', 'probes',
+          '--environment', consumer_manifest_result.environment | default('prod'),
+          '--timeout', consumer_handoff_probe_timeout | string]
+         + (['--root-published'] if consumer_handoff_root_stat.stat.exists else [])
+         + (['--endpoints', consumer_handoff_endpoints_file]
+            if (consumer_handoff_endpoints_file | default('')) | length > 0 else []) }}
+  register: consumer_handoff_probes_run
+  changed_when: false
+  failed_when: false
+- name: "Handoff write | Assemble the run record (names, paths, ids, addresses, timestamps)"
+  vars:
+    hw_secret_mtime: "{{ (consumer_handoff_secret_stat.stat.mtime | default(0)) | int }}"
+    hw_ttl: "{{ (consumer_manifest.secrets.secret_id_ttl | default(0)) | int }}"
+    hw_wl: "{{ consumer_workload_enabled | default(false) | bool }}"
+    hw_vlan: "{{ consumer_vlan_id | default('') | string }}"
+  ansible.builtin.set_fact:
+    consumer_handoff_record:
+      slug: "{{ project_slug }}"
+      vlan_id: "{{ hw_vlan | int if hw_vlan is match('^[0-9]+$') else 0 }}"
+      environment: "{{ consumer_manifest_result.environment | default('prod') }}"
+      platform_domain: "{{ consumer_platform_domain }}"
+      manifest:
+        path: "{{ consumer_manifest_path }}"
+        schema_version: "{{ consumer_manifest_result.manifest_schema_version | default(1) }}"
+        sha256: "{{ consumer_handoff_manifest_stat.stat.checksum | default('0' * 64) }}"
+      effective: "{{ consumer_manifest }}"
+      recorded: "{{ consumer_apply_recorded | default({}) }}"
+      failed_phase: "{{ consumer_handoff_failed_phase | default('') }}"
+      exit_code: "{{ consumer_handoff_exit_code | default(0) | int }}"
+      cluster_env_file: "{{ cluster_env_file }}"
+      retry_command: "{{ consumer_retry_command | default('') }}"
+      platform_probes: >-
+        {{ (consumer_handoff_probes_run.stdout | default('{}', true) | from_json)
+           if consumer_handoff_probes_run.rc == 0 else {} }}
+      root_published: "{{ consumer_handoff_root_stat.stat.exists }}"
+      ready: "{{ consumer_ready_result | default({}) }}"
+      expose: "{{ consumer_expose_result | default({}) }}"
+      captured:
+        db_host: "{{ consumer_db_guest_ip | default(none) }}"
+        sso_org_id: "{{ consumer_sso_org_id | default('') or none }}"
+        sso_project_id: "{{ consumer_sso_project_id | default('') or none }}"
+        sso_client_ids: "{{ consumer_sso_client_ids | default({}) }}"
+        openbao_host: "{{ consumer_openbao_primary_host }}"
+        secret_id_issued_at: >-
+          {{ ('%Y-%m-%dT%H:%M:%SZ' | strftime(hw_secret_mtime | int, utc=true))
+             if (hw_secret_mtime | int) > 0 else none }}
+        secret_id_expires_at: >-
+          {{ ('%Y-%m-%dT%H:%M:%SZ' | strftime((hw_secret_mtime | int) + (hw_ttl | int), utc=true))
+             if (hw_secret_mtime | int) > 0 else none }}
+        s3_host: "{{ consumer_handoff_s3_host | default(none) }}"
+        workload_hostname: "{{ 'workload-' ~ hw_vlan ~ '-01' }}"
+        workload_address: "{{ consumer_workload_guest_ip | default(none) }}"
+        workload_vmid: "{{ (hw_vlan | int) * 1000 + 1 }}"
+        # From the fact consumer_expose publishes; its role default is private to the include.
+        ingress_host: "{{ (consumer_expose_result | default({})).ingress_host | default(none) }}"
+  changed_when: false
+- name: "Handoff write | Build, validate and write the handoff file, then print its banner"
+  ansible.builtin.command:
+    argv:
+      - "{{ consumer_venv_python }}"
+      - "{{ consumer_repo_root }}/scripts/installer/consumer_handoff_facts.py"
+      - write
+      - --stdin
+      - --out
+      - "{{ consumer_repo_root }}/infra/projects/{{ project_slug }}/consumer-handoff.yml"
+      - --generated-at
+      - "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+    stdin: "{{ consumer_handoff_record | to_json }}"
+  register: consumer_handoff_write_run
+  changed_when: consumer_handoff_write_run.rc == 0
+  failed_when: false
+- name: "Handoff write | The completion banner (rendered from the file)"
+  ansible.builtin.debug:
+    msg: "{{ consumer_handoff_write_run.stdout_lines }}"
+  when: consumer_handoff_write_run.rc == 0
+- name: "Handoff write | WARN — the handoff file was not written"
+  ansible.builtin.debug:
+    msg: >-
+      WARN: handoff_write_failed (rc {{ consumer_handoff_write_run.rc }}):
+      {{ consumer_handoff_write_run.stderr | default('') | trim }}
+  when:
+    - consumer_handoff_write_run.rc != 0
+    - not (consumer_handoff_write_strict | default(true) | bool)
+- name: "Handoff write | Fail with handoff_write_failed when a clean run could not write its file"
+  ansible.builtin.fail:
+    msg: >-
+      handoff_write_failed: {{ consumer_handoff_write_run.stderr | default('') | trim }}
+      The run itself finished; run apply again to write the file.
+  when:
+    - consumer_handoff_write_run.rc != 0
+    - consumer_handoff_write_strict | default(true) | bool
+- name: "Handoff write | Record step handoff_write"
+  ansible.builtin.include_role:
+    name: consumer_facts
+    tasks_from: step
+  vars:
+    consumer_step_id: handoff_write
+    consumer_step_changed: "{{ consumer_handoff_write_run.rc == 0 }}"
+  when: consumer_handoff_write_run.rc == 0

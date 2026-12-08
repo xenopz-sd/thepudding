@@ -1,0 +1,186 @@
+# Dependency graph of the released platform services (manifest-apply-entrypoint AP-DEP-01).
+#
+# Read by scripts/installer/consumer_closure.py and, later, by consumer_preflight. The human-readable
+# appendix is .kiro/specs/manifest-apply-entrypoint/dependency-graph.md; a test fails when the two
+# disagree on edges, strengths, statuses or install playbooks.
+#
+# Fields
+#   kind        platform     a service a project needs installed; a missing one stops apply (fail closed)
+#               report_only  installed on the platform, never a manifest dependency; reported in the handoff
+#               internal     resolved silently by apply or by a service's own installer; never an error
+#   blocks      the manifest blocks that need this node ("object_storage.website" is the website sub-block)
+#   requires    edges to other nodes. strength hard = always; conditional = followed only when `on_in`
+#               names the environment (the posture of the install command) and `when` holds.
+#               `edge` is the id in the appendix, `status` its verification state there (V verified, U unverified).
+#               An edge whose own condition is unverified is recorded with on_in: [] so it is never followed:
+#               apply must not fail a project on a guess.
+#   when        root_ca_present: followed only when .pki/platform-root-ca.pem exists on the control node.
+#   evidence    installed_evidence: the file-mediated proof of installation (integration-boundaries.md §4).
+#   probe       what proves the service answers. status existing = a probe that exists today, proposed = new.
+#   install     the install command: playbook, extra variables. A variable applies in the listed
+#               `environments` (all when absent) and, with `when`, only when the root CA is present or absent.
+#               <address> is a placeholder the operator fills; it is never guessed.
+#
+# Closure does not follow edges OUT of an internal node: what a block needs from the platform is
+# declared on the block (the `blocks` lists below).
+schema_version: 1
+
+command_prefix: "~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml"
+
+nodes:
+  platform-foundation:
+    title: Platform foundation (SDN VNet p20, gateway, PVE token)
+    kind: platform
+    blocks:
+      - {block: database, strength: hard}
+      - {block: workload, strength: hard}
+    requires: []
+    evidence:
+      type: api
+      check: VNet p20 present in GET /cluster/sdn/vnets
+    probe: {id: pve_version, class: api, status: proposed}
+    install:
+      playbook: platform-bootstrap.yml
+      extra_vars:
+        - {value: "bootstrap_scope=host,api"}
+        - {value: "bootstrap_pve_identity=true"}
+
+  SVC-07:
+    title: SVC-07 OpenBao
+    kind: platform
+    blocks:
+      - {block: database, strength: hard}
+      - {block: secrets, strength: hard}
+      - {block: sso, strength: conditional, on_in: [dev, acc, prod], note: "the org provisioner reads the provision token from OpenBao unless ZITADEL_PROVISION_TOKEN is set"}
+      - {block: object_storage, strength: hard}
+    requires:
+      - {node: platform-foundation, strength: hard, edge: E1, status: V}
+      - {node: SVC-08, strength: conditional, on_in: [dev, acc, prod], when: root_ca_present, edge: E18, status: V}
+      - {node: SVC-09, strength: conditional, on_in: [], edge: E19, status: V, note: "svc07_health_check_via_traefik is false by default"}
+    evidence: {type: file, path: ansible/inventory/svc-07-secrets-manager.generated.yml}
+    probe: {id: openbao_status, class: ssh_command, status: existing}
+    install: {playbook: svc-07-bootstrap.yml, extra_vars: []}
+
+  SVC-10:
+    title: SVC-10 internal DNS
+    kind: report_only
+    blocks: []
+    requires:
+      - {node: platform-foundation, strength: hard, edge: E2, status: V}
+      - {node: SVC-07, strength: hard, edge: E9, status: V}
+    evidence: {type: file, path: ansible/inventory/svc-10-internal-dns.generated.yml}
+    probe: {id: svc10_health, class: ssh_command, status: existing}
+    install: {playbook: svc-10-bootstrap.yml, extra_vars: []}
+
+  SVC-08:
+    title: SVC-08 internal PKI
+    kind: report_only
+    blocks: []
+    requires:
+      - {node: SVC-07, strength: hard, edge: E11, status: V}
+      - {node: SVC-10, strength: hard, edge: E12, status: V}
+    evidence: {type: file, path: ansible/inventory/svc-08-internal-pki.generated.yml}
+    probe: {id: root_ca_file, class: local_file, status: existing}
+    install: {playbook: svc-08-bootstrap.yml, extra_vars: []}
+
+  SVC-09:
+    title: SVC-09 Traefik reverse proxy
+    kind: platform
+    blocks:
+      - {block: expose, strength: hard}
+      - {block: object_storage.website, strength: hard}
+    requires:
+      - {node: platform-foundation, strength: hard, edge: E3, status: V}
+      - {node: SVC-08, strength: conditional, on_in: [dev, acc, prod], when: root_ca_present, edge: E16, status: V}
+      - {node: SVC-10, strength: conditional, on_in: [dev, acc, prod], when: root_ca_present, edge: E16, status: V}
+      - {node: SVC-07, strength: conditional, on_in: [dev, acc, prod], when: root_ca_present, edge: E16, status: V}
+      - {node: SVC-06, strength: conditional, on_in: [], edge: E17, status: "V (assert), U (that SVC-06 must be installed)", note: "unverified: only an address is asserted, so this edge is never followed"}
+    evidence: {type: file, path: ansible/inventory/svc-09-reverse-proxy.generated.yml}
+    probe: {id: traefik_tcp_443, class: tcp, status: proposed}
+    install:
+      playbook: svc-09-bootstrap.yml
+      extra_vars:
+        - {value: "traefik_dashboard_auth_disabled=true", environments: [dev]}
+        - {value: "traefik_tls_self_signed=true", environments: [dev], when: root_ca_absent}
+        - {value: "traefik_dashboard_forward_auth_address=<address>", environments: [acc, prod]}
+
+  SVC-06:
+    title: SVC-06 ZITADEL identity provider
+    kind: platform
+    blocks:
+      - {block: sso, strength: hard}
+    requires:
+      - {node: platform-foundation, strength: hard, edge: E4, status: V}
+      - {node: SVC-07, strength: hard, edge: E13, status: V}
+      - {node: SVC-09, strength: conditional, on_in: [acc, prod], edge: E14, status: "V (route), U (failure mode)", note: "dev uses zitadel_mock_edge_network, which replaces the route with local labels"}
+      - {node: SVC-01, strength: hard, edge: E25, status: V, note: "the backing database shared-zitadel, a child svc-01-bootstrap run resolved by SVC-06 itself"}
+    evidence: {type: file, path: ansible/inventory/svc-06-identity-provider.generated.yml}
+    probe: {id: zitadel_healthz, class: http, status: existing}
+    install:
+      playbook: svc-06-bootstrap.yml
+      extra_vars:
+        - {value: "svc06_zitadel_vmid=1103"}
+        - {value: "zitadel_tls_self_signed=true", environments: [dev]}
+        - {value: "zitadel_mock_edge_network=true", environments: [dev]}
+
+  SVC-03:
+    title: SVC-03 Garage object storage
+    kind: platform
+    blocks:
+      - {block: object_storage, strength: hard}
+    requires:
+      - {node: platform-foundation, strength: hard, edge: E5, status: V}
+      - {node: SVC-07, strength: hard, edge: E10, status: V}
+      - {node: SVC-09, strength: conditional, on_in: [dev, acc, prod], edge: E15, status: "V (route), U (failure mode)", note: "svc03_traefik_route_enabled is true by default"}
+    evidence: {type: file, path: ansible/inventory/svc-03-object-storage.generated.yml}
+    probe: {id: garage_health, class: http, status: existing}
+    install: {playbook: svc-03-bootstrap.yml, extra_vars: []}
+
+  SVC-17-18:
+    title: SVC-17/18 observability
+    kind: report_only
+    blocks: []
+    requires:
+      - {node: platform-foundation, strength: hard, edge: E6, status: V}
+      - {node: SVC-07, strength: conditional, on_in: [dev, acc, prod], edge: E21, status: V}
+      - {node: SVC-09, strength: conditional, on_in: [dev, acc, prod], edge: E22, status: "V (route), U (failure mode)"}
+      - {node: SVC-08, strength: conditional, on_in: [dev, acc, prod], when: root_ca_present, edge: E23, status: V}
+    evidence: {type: file, path: ansible/inventory/svc-17-18-observability.generated.yml}
+    probe: {id: svc_17_18_health, class: http, status: existing}
+    install:
+      playbook: svc-17-18-bootstrap.yml
+      extra_vars:
+        - {value: "obs_tls_self_signed=true", environments: [dev], when: root_ca_absent}
+
+  mailcatcher:
+    title: Dev mail catcher
+    kind: report_only
+    blocks: []
+    requires:
+      - {node: platform-foundation, strength: hard, edge: E7, status: V}
+      - {node: SVC-09, strength: conditional, on_in: [dev, acc, prod], edge: E24, status: "V (route), U (failure mode)"}
+    evidence: {type: file, path: ansible/inventory/mailcatcher.generated.yml}
+    probe: {id: mailcatcher_smtp_banner, class: tcp, status: existing}
+    install: {playbook: mailcatcher-bootstrap.yml, extra_vars: []}
+
+  SVC-01:
+    title: SVC-01 per-project SQL database guest
+    kind: internal
+    blocks:
+      - {block: database, strength: hard}
+    requires:
+      - {node: platform-foundation, strength: hard, edge: E8, status: V}
+      - {node: SVC-07, strength: conditional, on_in: [dev, acc, prod], edge: E20, status: V}
+
+  project-network-slice:
+    title: Project network slice and gateway (auto-created by apply)
+    kind: internal
+    blocks:
+      - {block: database, strength: hard}
+      - {block: workload, strength: hard}
+    requires: []
+
+# Edges that exist in the appendix but are not install dependencies.
+outside_graph:
+  - {edge: E26, from: zitadel-smtp, to: mailcatcher, note: "only the separate play zitadel-smtp.yml with zitadel_smtp_dev_catcher=true"}
+  - {edge: E27, from: SVC-08, to: platform-foundation, note: "none found: svc08_preflight runs only the VLAN 20 route check"}

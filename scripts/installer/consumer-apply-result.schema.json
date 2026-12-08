@@ -1,0 +1,377 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "consumer-apply-result.schema.json",
+  "title": "Consumer apply result",
+  "description": "The one JSON document `consumer_apply.py <action> --format json` prints (manifest-apply-entrypoint AP-RES-01 to AP-RES-04). It carries codes, names, counts and paths only: no secret, no environment variable, no file content.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": [
+    "result_schema_version",
+    "action",
+    "slug",
+    "environment",
+    "exit_code",
+    "outcome",
+    "mutated",
+    "validation",
+    "closure",
+    "result",
+    "handoff",
+    "errors"
+  ],
+  "properties": {
+    "result_schema_version": {
+      "const": 1
+    },
+    "action": {
+      "enum": [
+        "apply",
+        "register",
+        "refresh-credential"
+      ],
+      "description": "The other actions (plan, status, register, refresh-credential) add their own values with their slices."
+    },
+    "slug": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$"
+    },
+    "environment": {
+      "enum": [
+        "dev",
+        "ci",
+        "acc",
+        "prod",
+        null
+      ]
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "succeeded",
+        "invalid_manifest",
+        "cannot_run",
+        "policy_denied",
+        "missing_platform_service",
+        "run_failed",
+        "lock_held",
+        "slug_not_registered",
+        "platform_service_unreachable",
+        "internal_error",
+        "registration_pending"
+      ]
+    },
+    "mutated": {
+      "type": "boolean",
+      "description": "True when a step that changes something was recorded. False for exit 1, 2, 3, 4, 6, 7, 8."
+    },
+    "validation": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "unevaluatedProperties": false,
+      "required": [
+        "valid",
+        "errors",
+        "warnings"
+      ],
+      "properties": {
+        "valid": {
+          "type": "boolean"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finding"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finding"
+          }
+        }
+      }
+    },
+    "closure": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "unevaluatedProperties": false,
+      "required": [
+        "required",
+        "missing",
+        "unreachable"
+      ],
+      "properties": {
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/closureEntry"
+          }
+        },
+        "unreachable": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/closureEntry"
+          }
+        }
+      }
+    },
+    "result": {
+      "description": "The run summary of the handoff, verbatim (HO-TOP-02). Null unless the handoff was written by this run.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "handoff": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "path",
+        "written"
+      ],
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "written": {
+          "type": "boolean"
+        }
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/error"
+      },
+      "description": "Run-level errors that belong to no section."
+    },
+    "registration": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "unevaluatedProperties": false,
+      "description": "register only: the slug, the allocated VLAN id and the merge request. Null for the other actions.",
+      "properties": {
+        "slug": {
+          "type": "string"
+        },
+        "vlan_id": {
+          "type": "integer"
+        },
+        "merge_request": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "merged": {
+          "type": "boolean"
+        },
+        "already_registered": {
+          "type": "boolean"
+        },
+        "ledger_rows_added": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "register on a registered slug: the host-index rows the ledger merge request adds (0: none were missing)."
+        },
+        "checkout_current": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 400
+        }
+      },
+      "additionalProperties": true
+    },
+    "remedy": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "kind",
+        "command",
+        "description"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "retry",
+            "install",
+            "operator",
+            "register",
+            "none"
+          ]
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 400
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        }
+      }
+    },
+    "closureEntry": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "service",
+        "required_by",
+        "remedy"
+      ],
+      "properties": {
+        "service": {
+          "type": "string"
+        },
+        "required_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remedy": {
+          "$ref": "#/$defs/remedy"
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "code",
+        "message",
+        "retryable",
+        "remedy",
+        "context"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "lock_held",
+            "lock_timeout",
+            "slug_not_registered",
+            "slug_path_mismatch",
+            "platform_domain_missing",
+            "platform_domain_invalid",
+            "file_unreadable",
+            "usage_error",
+            "cluster_env_invalid",
+            "policy_unavailable",
+            "internal_error",
+            "run_failed",
+            "missing_platform_service",
+            "platform_service_unreachable",
+            "handoff_write_failed",
+            "playbook_interrupted",
+            "registration_denied",
+            "registry_exhausted",
+            "checkout_not_current",
+            "gitlab_unavailable",
+            "registration_pending",
+            "credential_refresh_unavailable",
+            "ledger_rows_missing"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "remedy": {
+          "$ref": "#/$defs/remedy"
+        },
+        "context": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "holder_slug",
+              "holder_action",
+              "since",
+              "service",
+              "required_by",
+              "check",
+              "step",
+              "path",
+              "reason",
+              "key",
+              "merge_request",
+              "vlan_id",
+              "slug",
+              "limit",
+              "attempts",
+              "missing",
+              "status"
+            ]
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "array",
+              "null"
+            ],
+            "maxLength": 200
+          }
+        }
+      }
+    }
+  }
+}

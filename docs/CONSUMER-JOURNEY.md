@@ -1,31 +1,69 @@
-# Consumer Journey Runbook — from a declared manifest to a wired application
+# Consumer Journey Runbook — from a manifest to a running application
 
-This runbook walks the **end-to-end application-onboarding journey**: declare a
-Consumer_Manifest, run the one orchestrator, obtain a wired database + SSO +
-secrets, and have the application's workload consume them. It is **distinct from
-the per-service install runbooks** — those (e.g.
-[`infra/projects/<slug>/INSTALL-RUNBOOK.md`](../infra/projects/dronefleet/INSTALL-RUNBOOK.md))
-cover standing up one service from nothing and testing it; this runbook is the
-consumer's story across all the services a project consumes at once.
+| | |
+|---|---|
+| **Document type** | How-to guide: the end-to-end walkthrough from the consumer's side. Field facts are in the [manifest reference](CONSUMER-MANIFEST-REFERENCE.md), commands and exit codes in the [apply reference](CONSUMER-APPLY-REFERENCE.md), the handoff file in the [handoff reference](CONSUMER-HANDOFF-REFERENCE.md). |
+| **Audience** | A project team (the *consumer*) and the platform operator. An AI agent should use the [AI authoring guide](AI-MANIFEST-AUTHORING.md), which is this journey written for an agent. |
+| **Owner** | Platform operator (repository owner). |
+| **Review trigger** | A change to the apply flow, the handoff, the ready guest or a consumed service. |
 
-- **Spec:** [`.kiro/specs/project-consumer-onboarding/`](../.kiro/specs/project-consumer-onboarding/)
-- **ADRs:** [ADR-0019](../.kiro/decisions/0019-per-project-svc01-consumer-root-pattern.md), [ADR-0020](../.kiro/decisions/0020-manifest-driven-consumer-onboarding-orchestrator.md)
-- **Manifest reference:** [`CONSUMER-MANIFEST-REFERENCE.md`](CONSUMER-MANIFEST-REFERENCE.md)
+This is **distinct from the per-service install runbooks**. Those (for example
+[`infra/projects/dronefleet/INSTALL-RUNBOOK.md`](../infra/projects/dronefleet/INSTALL-RUNBOOK.md)) stand up one service from nothing and test it.
+This runbook is the consumer's story across all the services a project consumes at once:
+**declare, validate, register, plan, apply, read the handoff, deploy the app.**
 
-> **Placeholders only.** No example below contains a real credential or
-> hostname. The DB password and the OIDC client secret are **OpenBao-mediated**:
-> generated at provision, written to OpenBao under the project's path, and
-> **never echoed** to stdout or committed. The application fetches them at
-> container-start via its own OpenBao Agent/AppRole — never from a repo.
+- **Specs:** [`project-consumer-onboarding`](../.kiro/specs/project-consumer-onboarding/) (today's flow), [`manifest-v2-contract`](../.kiro/specs/manifest-v2-contract/), [`consumer-handoff-artifact`](../.kiro/specs/consumer-handoff-artifact/), [`manifest-apply-entrypoint`](../.kiro/specs/manifest-apply-entrypoint/)
+- **ADRs:** [0019](../.kiro/decisions/0019-per-project-svc01-consumer-root-pattern.md), [0020](../.kiro/decisions/0020-manifest-driven-consumer-onboarding-orchestrator.md), [0030](../.kiro/decisions/0030-consumer-manifest-is-the-platform-contract.md), [0031](../.kiro/decisions/0031-platform-app-boundary-ready-guest-and-handoff.md), [0032](../.kiro/decisions/0032-fail-closed-platform-dependencies.md), [0033](../.kiro/decisions/0033-handoff-artefact-contract.md)
 
-> **Doctest tiers.** Offline preflight carries `<!-- doctest: offline -->`;
-> provisioning/bootstrap/test commands carry `<!-- doctest: requires-infra -->`
-> (they need a live cluster). Tier rules:
+> **Two flows, one journey.** The flow in this runbook has two forms.
+>
+> - **v0.18.0 (still works):** declare a v1 manifest, run the orchestrator playbook with `-e` flags, read a printed banner, and deploy the workload with a separate playbook.
+>   Three steps are manual: reserve the slug, reserve host indices, copy `infra/projects/_TEMPLATE/`.
+> - **From v0.19.0:** a v2 manifest, `register`, `plan`, one `apply` command, a machine-readable
+>   [handoff file](CONSUMER-HANDOFF-REFERENCE.md), and a ready workload guest. The v2 commands below need a cluster, so the documentation checks do not run them.
+>
+> Each step shows the v2 form first and keeps the v0.18.0 form underneath.
+
+> **Placeholders only.** No example contains a real credential or hostname. The DB password, the S3 secret key and the OIDC client secret are
+> **OpenBao-mediated**: generated at provision, written to OpenBao under the project's path, and **never echoed** to stdout, written to the
+> handoff file or committed. The application fetches them through its own OpenBao agent sidecar, never from a repo.
+
+> **Doctest tiers.** Offline commands carry `<!-- doctest: offline -->`, commands that need a live cluster carry `<!-- doctest: requires-infra -->`,
+> commands that do not run yet (v2) or only illustrate carry `<!-- doctest: display-only -->`. Rules:
 > [`documentation-testing.md`](../.kiro/steering/documentation-testing.md).
 
 ---
 
 ## The journey at a glance
+
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart LR
+  M["1 declare<br/>consumer-manifest.yml"] --> V["2 validate<br/>offline, all errors"]
+  V --> R["3 register the slug<br/>(once)"]
+  R --> P["4 plan<br/>read-only"]
+  P --> A["5 apply<br/>one command"]
+  A --> H["6 read the handoff<br/>consumer-handoff.yml"]
+  H --> D["7 deploy the app<br/>on the ready guest"]
+  D --> S["status<br/>pending becomes converged"]
+  A -.->|"exit 4 or 8: a platform service is missing or silent"| OP["operator installs it,<br/>then apply again"]
+```
+
+What the platform does and what you do:
+
+| The platform (apply) | You, from the handoff |
+|---|---|
+| Provisions the database, ZITADEL org and apps, OpenBao policy and AppRole, buckets, the workload guest | Chooses and builds the app |
+| Bridges every secret the app needs to a path its role can read | Builds the app environment from `app_secret_refs` |
+| Stages the first credential and runs the OpenBao agent sidecar | Reads the rendered `secrets.env`, never the credential files |
+| Registers the Traefik route and reports `expose` as `pending` | Makes the app listen on `expose.backend.port` and serve the health path |
+
+### What gets wired
+
+The services a manifest wires and how the app reaches them. This holds for both flows.
 
 ```mermaid
 ---
@@ -65,17 +103,19 @@ graph TD
 
 ## Step 0 — Before you start: who does what, and what must exist
 
-**Who does what.** A project team (the *consumer*) declares what it needs; the **platform operator** of the cluster
-runs the orchestrator, because the run needs the cluster's Proxmox token and the OpenBao platform-admin token.
-If you run your own cluster with this repository, you are both.
+**Who does what.** A project team (the *consumer*) declares what it needs. The **platform operator** installs the shared services
+once. In the first release the run still needs the cluster's Proxmox token and the OpenBao admin token, and the agent or developer who
+runs `apply` does so as the operator's own OS user (see the [trust model](CONSUMER-APPLY-REFERENCE.md#trust-model)). If you run your own
+cluster with this repository, you are both.
 
-| Step | Who | Where |
+| Step | v0.18.0 | v0.19.0 |
 |---|---|---|
-| Reserve a project slug and VLAN | consumer asks, operator merges | a merge request appending the slug to [`infra/platform-foundation/projects.yaml`](../infra/platform-foundation/projects.yaml), created by `onboard_project.py` (see the [foundation README](../infra/platform-foundation/README.md#onboarding-a-new-project)); the VLAN ID is assigned sequentially and never reused |
-| Reserve host indices on the project VLAN | operator | a row per guest in [`infra/platform-foundation/host-indices.yaml`](../infra/platform-foundation/host-indices.yaml) (ADR-0015): the DB is index 0, the workload guest index 1 |
-| Create the project directory | consumer or operator | copy `infra/projects/_TEMPLATE/` to `infra/projects/<slug>/` and write `consumer-manifest.yml` there (Step 1) |
-| Run the orchestrator | operator | Step 2 |
-| Consume the result | consumer | Steps 3 and 4, plus the SSO notes below |
+| Reserve a project slug and VLAN | a merge request appending the slug to [`infra/platform-foundation/projects.yaml`](../infra/platform-foundation/projects.yaml), created by `onboard_project.py` (see the [foundation README](../infra/platform-foundation/README.md#onboarding-a-new-project)); the operator merges. The VLAN ID is assigned sequentially and never reused. | `register --wait`: one merge request, checked by the `registry:gate` CI job; merged with no human when the operator has set up the scheduled `registry:merge` job, otherwise by a person. |
+| Reserve host indices on the project VLAN | operator: a row per guest in [`infra/platform-foundation/host-indices.yaml`](../infra/platform-foundation/host-indices.yaml) (ADR-0015): the DB is index 0, the workload guest index 1 | derived and part of the same merge request |
+| Create the project directory | copy `infra/projects/_TEMPLATE/` to `infra/projects/<slug>/` and write `consumer-manifest.yml` there | the `_TEMPLATE/` copy is part of the same merge request |
+| Install the platform services the manifest needs | operator, once, each by its own runbook | operator, once. Apply checks and names what is missing. |
+| Run the orchestrator | operator: the playbook with `-e` flags (Step 5) | `apply`, with two arguments |
+| Consume the result | consumer: Steps 6 and 7, plus the SSO notes below | consumer: the handoff file |
 
 **Services that must already be running** (each installed by its own runbook, see the
 [README index](../README.md#whats-in-the-box)): the platform prerequisites, SVC-07 OpenBao, SVC-09 Traefik, SVC-06
@@ -92,6 +132,7 @@ preflight probes OpenBao and ZITADEL and stops, naming the missing one, before i
 | `PROXMOX_HOST_LAN_IP`, `ADMIN_SOURCE_CIDR` | converging the host gateway for the project VLAN (WS-C44); `-e consumer_proxmox_host=<ip>` overrides the host |
 | `OPENBAO_ADMIN_TOKEN` | the OpenBao writes (written there by SVC-07's bootstrap; the shell environment takes precedence, WS-C45) |
 | `OPENBAO_TLS_SELF_SIGNED` | dev clusters whose OpenBao serves the self-signed mock certificate |
+| `PLATFORM_ENVIRONMENT` | **From v0.19.0:** `dev`, `ci`, `acc` or `prod`. Absent means `prod`, the strictest. It decides whether `dev_mode` and `allow_register` are accepted and which limits apply. Set `dev` on a dev cluster. |
 | `PLATFORM_DOMAIN` | the platform domain for the ZITADEL issuer and the `expose` hosts (`-e consumer_platform_domain=…` overrides it); the zone SVC-10 serves |
 
 **Guest VMIDs** are computed as `vlan_id * 1000 + host_index` (ADR-0022): on VLAN 101 the DB (index 0) is
@@ -103,13 +144,44 @@ it.
 
 ## Step 1 — Declare the Consumer_Manifest
 
-A project declares the catalog services it consumes in one per-project file,
-`infra/projects/<slug>/consumer-manifest.yml`. The full field schema and the
-enumerated consumable set (`database` / `sso` / `secrets` / the optional
-`workload` guest) are in the
-[manifest-format reference](CONSUMER-MANIFEST-REFERENCE.md). All service blocks
-are optional; only `slug` is mandatory. `vlan_id` is **never** declared here — it
-is resolved from the Registry (Req 2.3).
+A project declares the catalog services it consumes in one per-project file, `infra/projects/<slug>/consumer-manifest.yml`.
+Only `slug` is mandatory, every block is optional, and `vlan_id` is never declared. The fields, defaults and rules are in the
+[manifest reference](CONSUMER-MANIFEST-REFERENCE.md). The manifest says **what** the project needs and never how the app is built.
+
+**From v0.19.0.** Write the least you need. The names the platform can derive (`db_name`, `org_name`, `policy`, the host, the TTLs) are left out:
+
+<!-- doctest: display-only -->
+```yaml
+# infra/projects/<slug>/consumer-manifest.yml  (placeholders only)
+schema_version: 2
+slug: <slug>
+
+database: {}                     # postgres, small
+
+sso:
+  app_registrations:
+    - name: <slug>-web
+      app_type: confidential-web
+      redirect_uris: ["https://${expose.host}.${platform_domain}/auth/callback"]
+  roles: [editor, reader]
+  default_role: reader
+
+secrets: {}                      # needed by the workload
+
+object_storage:
+  buckets: [attachments]         # -> bucket proj-<slug>-attachments
+
+workload:
+  enabled: true                  # a ready guest
+
+expose:
+  enabled: true                  # https://<slug>.<platform-domain>
+  port: 8080
+  health_path: /healthz
+```
+
+**Today (v1).** Every derivable field and the four TTLs are required, and `schema_version` is not accepted:
+
 
 ```yaml
 # infra/projects/<slug>/consumer-manifest.yml  (placeholders only)
@@ -146,7 +218,31 @@ workload:                 # OPTIONAL — provision a guest to run the app on (§
   count: 1                # >=1 (default 1); >1 reserved for a later increment
 ```
 
-Validate it offline before any mutation (fails naming the first offending field):
+> **Prerequisite today:** the slug must already be in the Registry ([`infra/platform-foundation/projects.yaml`](../infra/platform-foundation/projects.yaml))
+> and its host-index ledger row present. Onboard the slug via the onboarding script and merge-request flow first (Step 3). The orchestrator halts at
+> preflight if the slug is absent, directing you there (Req 2.2).
+
+---
+
+## Step 2 — Validate offline, before anything changes
+
+The validator is offline and side-effect-free. It reads the manifest (and, in v2, the schema, the policy file and the sibling manifests) and writes nothing.
+
+**From v0.19.0.** It reports **all** errors in one run, each with a stable `code`, a JSON-pointer `path`, a `hint` and machine-readable `context`. With
+`--cluster-env-file` it takes the environment and the platform domain from the cluster env file, so you never type either:
+
+<!-- doctest: display-only -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
+  --check infra/projects/<slug>/consumer-manifest.yml \
+  --format json --cluster-env-file <cluster-env-file>
+```
+
+Exit 0 is valid, 1 is a structure or rule error, 2 means it could not run, 3 means a policy denial (a reserved name, a collision, a quota, a flag that the environment denies).
+The codes and what to do about each are in the [AI guide](AI-MANIFEST-AUTHORING.md#error-codes-and-how-to-fix-each). Worked examples with their expected errors are in
+[`docs/examples/consumer-manifests/`](examples/consumer-manifests/README.md).
+
+**Today (v1).** It names the first offending field (Req 1.6) or the offending, duplicate or unknown service entry (Req 1.7), and exits 0 or 1:
 
 <!-- doctest: offline -->
 <!-- cwd: . -->
@@ -155,15 +251,66 @@ Validate it offline before any mutation (fails naming the first offending field)
   --check infra/projects/dronefleet/consumer-manifest.yml
 ```
 
-> **Prerequisite:** the slug must already be in the Registry
-> ([`infra/platform-foundation/projects.yaml`](../infra/platform-foundation/projects.yaml))
-> and its host-index ledger row present. Onboard the slug via the onboarding
-> script + MR flow first; the orchestrator halts at preflight if the slug is
-> absent, directing you there (Req 2.2).
+---
+
+## Step 3 — Register the slug (once per project)
+
+**From v0.19.0.** `register` opens one merge request that carries the registry row, the derived host-index rows, your manifest and a copy of `infra/projects/_TEMPLATE/`.
+A CI job merges it without a human if every gate rule holds, and `--wait` then brings your checkout current. No cluster credential is needed for this step.
+
+<!-- doctest: display-only -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/consumer_apply.py register \
+  --manifest infra/projects/<slug>/consumer-manifest.yml \
+  --cluster-env <cluster-env-file> --wait 1800
+```
+
+Exit 3 means the gate or the daily limit denied it, 10 means it is not merged yet or the checkout is behind (follow the command in the error). Who may register, and the gate rules, are in the
+[apply reference](CONSUMER-APPLY-REFERENCE.md#registration). If you skip this step, `apply` stops with exit 7 and prints this command.
+
+**Today.** The three manual steps of Step 0: the onboarding merge request (`onboard_project.py`), the host-index rows, and the `_TEMPLATE/` copy. The dry run is in
+[docs/TESTING.md](TESTING.md#project-onboarding-dry-run-vs-real).
 
 ---
 
-## Step 2 — Run the orchestrator (one Ansible command)
+## Step 4 — Plan (from v0.19.0)
+
+`plan` validates, checks the registry and the dependencies, reads the current platform state and shows what `apply` would do. It writes nothing: not the registry, OpenBao, ZITADEL, Garage, Proxmox or the handoff, and it does not run Terraform.
+
+<!-- doctest: display-only -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/consumer_apply.py plan \
+  --manifest infra/projects/<slug>/consumer-manifest.yml \
+  --cluster-env <cluster-env-file> --format json
+```
+
+Read `changes[]`: each has `block`, `resource`, `action` (`create`, `update`, `none`, `reconcile-remove`), `destructive` and `path`. Two things are destructive: an `sso.roles` list that removes the
+roles it leaves out, and an explicit `expose.enabled: false`. `orphaned[]` lists platform resources of this slug that the manifest no longer mentions. Apply never deletes them. A service that is missing or silent is an
+**error** (exit 4 or 8) and not a partial plan. A block that has no read-only path is `unknown` with the reason. `plan` on an applied, unchanged manifest returns only `none`.
+
+---
+
+## Step 5 — Apply the manifest
+
+**From v0.19.0.** One command, two required arguments. No `-e` flag, no second command to publish a route:
+
+<!-- doctest: display-only -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/consumer_apply.py apply \
+  --manifest infra/projects/<slug>/consumer-manifest.yml \
+  --cluster-env <cluster-env-file> --format json
+```
+
+It validates, takes the lock, checks the slug is registered, computes the **dependency closure** and probes it, then runs the orchestrator, registers the `expose` route, delivers the ready workload guest and writes the
+[handoff file](CONSUMER-HANDOFF-REFERENCE.md). The exit code tells you what happened. 0 means go to Step 6. 1, 2 and 3 mean fix the manifest or input and go back to Step 2. 4 and 8 mean a platform service is missing or silent, so the operator must act (apply never installs one) and you apply again. 5 is a failed step that is safe to retry. 6 and 7 mean wait for the lock or register the slug (Step 3). The full table, the result document and the lock rules are in the [apply reference](CONSUMER-APPLY-REFERENCE.md#exit-codes). Apply **converges up**: it creates and updates, and never deletes what you removed from the manifest. Run it again after any edit; an unchanged manifest reports every section `reused`.
+
+**Today, a missing platform service stops the playbook before anything changes.** Preflight computes the platform services the declared blocks need
+(the graph is `scripts/installer/consumer-dependency-graph.yaml`) and checks each one. A service that is **not installed** is reported as
+`missing_platform_service` with the exact install command, and **every** missing service is listed in install order, so you can run the commands in
+sequence. A service that is installed and **does not answer** (for example a sealed OpenBao) is `platform_service_unreachable`. A missing service wins over
+an unreachable one. Run the printed command, which uses your own cluster env file path, then run the playbook again. Apply never installs a service for you.
+
+**Today.** The orchestrator playbook, run by the operator:
 
 One sanctioned entry point performs the declared onboarding under the 4-phase
 installer contract, **composing** the existing per-service onboarders (it never
@@ -202,6 +349,7 @@ The four phases:
 **Re-runs are safe** (Req 6): a converged re-run changes nothing except a fresh, TTL-bounded workload
 Secret_ID (minted on every run by design); a re-run after a partial failure completes only the remainder.
 `ansible-playbook --check` is **not** supported for this orchestrator (WS-C43): use a plain re-run.
+From v0.19.0 a new `secret_id` is minted only when the guest has none, the staged one is older than half its TTL, or you run `refresh-credential`, so an unchanged re-run changes nothing.
 
 **Degraded mode** (Req 9): if OpenBao is sealed, ZITADEL is down, or the DB guest
 is unreachable, the run halts non-zero naming the dependency with no partial
@@ -210,7 +358,34 @@ automated path, then re-run.
 
 ---
 
-## Step 3 — What you get (wired services)
+## Step 6 — Read the handoff
+
+**From v0.19.0.** Apply writes `infra/projects/<slug>/consumer-handoff.yml`, also when it stops for a missing or unreachable platform service (exit 4 and 8): a versioned YAML file with the status of each block, the endpoints, the secret **paths** (never values) with suggested
+environment variable names, the first-credential contract, and consumption notes. It is git-ignored, classified Internal, and written even when the run stopped part way. Read the file, not the banner. Read `schema_version` first. The
+complete field list is in the [handoff reference](CONSUMER-HANDOFF-REFERENCE.md), and a reader snippet is in the [AI guide](AI-MANIFEST-AUTHORING.md#read-the-handoff).
+
+An excerpt (placeholders only). `expose` is `pending`: the route exists and the app does not answer yet. That is normal and does not fail the run:
+
+<!-- doctest: display-only -->
+```yaml
+schema_version: 1
+slug: example-web
+environment: dev
+platform_domain: platform.example.test
+result: {status: succeeded, exit_code: 0, counts: {created: 3, reused: 0, pending: 1, failed: 0}, errors: []}
+services:
+  workload:
+    status: created
+    ready: true
+    address: 10.0.108.11
+  expose:
+    status: pending
+    waiting_for: {condition: app_health, observed: {result: backend_not_answering, http_status: 502}, checked_at: "2026-01-01T00:00:00Z"}
+    url: https://example-shop.platform.example.test
+    backend: {port: 8080, tls: terminate, health_path: /healthz}
+```
+
+**Today.** The completion summary printed by the `consumer_handoff` role is the only output. It names each item by path and never by value:
 
 | Service | What the orchestrator wired | Where the secret lives |
 |---|---|---|
@@ -230,7 +405,29 @@ summary names each by **path**, never by value.
 
 ---
 
-## Step 4 — The application workload consumes them
+## Step 7 — Deploy the application
+
+**From v0.19.0.** The platform stops at a **ready guest**: Docker and the Compose plugin are installed, the credential files are staged, the OpenBao agent sidecar runs and renders every secret the app may read into one
+environment file, and the Traefik route points at `<guest address>:<expose.port>`. You deploy the app. The table of who does what is in the
+[apply reference](CONSUMER-APPLY-REFERENCE.md#the-ready-guest). In short:
+
+1. Read the handoff (Step 6) and build the app environment from `services.secrets.app_secret_refs` and the `public_env` values.
+2. Write and start **your own** Compose project on the guest (`services.workload.access.ssh`). It reads the rendered `secrets.env` as its `env_file` and waits for the file, mounts the platform CA bundle if it verifies platform TLS, listens on
+   `0.0.0.0:<expose.backend.port>` and serves `expose.backend.health_path`.
+3. Use the OIDC scopes in `services.sso.token.scopes` and make the callback path equal the path in `redirect_uris`.
+4. Run `status`. When the app answers, `expose` turns from `pending` to `converged`. `status --update-handoff` rewrites that one section of the file.
+
+<!-- doctest: display-only -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/consumer_apply.py status \
+  --manifest infra/projects/<slug>/consumer-manifest.yml \
+  --cluster-env <cluster-env-file> --format json --update-handoff
+```
+
+The first `secret_id` the sidecar uses expires after `secrets.secret_id_ttl`. A long-running app needs `refresh-credential` before `expires_at`
+(see [the first credential](CONSUMER-HANDOFF-REFERENCE.md#the-first-credential)). It needs no human and no admin token.
+
+**Today.** The application deploys as a Docker Compose stack with the reference deployer (see [The last mile](#the-last-mile--where-your-workload-runs-b)). The text below describes it:
 
 The application deploys as a Docker Compose stack, reverse-proxied by Traefik
 (no directly-exposed host port for HTTP/HTTPS). At container start its **OpenBao
@@ -250,6 +447,62 @@ The application then:
 The workload never holds a plaintext secret in a repo and never reaches another
 project's VLAN — cross-project data flow, if ever needed, goes only via a
 shared-services-VLAN service (`integration-boundaries.md` §6).
+
+---
+
+## Provision-then-test: from an empty cluster to a working app
+
+This is the walkthrough for the consumer path. It follows [`documentation-testing.md`](../.kiro/steering/documentation-testing.md): (a) stand up the live dependencies from nothing, (b) run the apply, then (c) test what you built, with the
+test inputs taken from the instance just created. The per-service walkthroughs stay in each service's install runbook. Today's flow, with its live tests, is Parts 1 to 5 of the
+[`dronefleet` install runbook](../infra/projects/dronefleet/INSTALL-RUNBOOK.md) and is `requires-infra`.
+
+> **Throwaway cluster only.** Everything below creates real infrastructure. Run it on a throwaway Proxmox cluster that is listed in `scripts/installer/throwaway-clusters.yml` and armed by a human for the run
+> (the Agent Live-Test Authorization rules in [`testing-strategy.md`](../.kiro/steering/testing-strategy.md)). Never on a shared, acceptance or production cluster.
+> **From v0.19.0.** The commands that use `consumer_apply.py` need a cluster, so the documentation checks do not run them.
+
+**(a) Stand up the platform from nothing.** Follow the dependency-ordered
+[all-services walkthrough](TESTING.md#deploy-every-implemented-service-from-scratch-all-services-walkthrough) (platform foundation, SVC-07, SVC-10, SVC-08, SVC-09, SVC-06, SVC-03, and the mail catcher only if you
+test self-registration). It carries the `requires-infra` commands and the health gate of each service. Set `PLATFORM_ENVIRONMENT=dev` and `PLATFORM_DOMAIN` in the cluster env file for a dev cluster, and install the
+split-DNS and self-signed trust recipe on the machine that runs the checks ([browser reachability](#browser-reachability-recipe-dev-only)).
+
+**(b) Offline preflight, then apply.** The preflight needs no cluster. It carries the `offline` tier when it runs today (v1). The v2 form is `display-only`:
+
+<!-- doctest: offline -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
+  --check infra/projects/dronefleet/consumer-manifest.yml
+```
+
+<!-- doctest: display-only -->
+```bash
+L="$HOME/venv/devinfra/bin/python scripts/installer/consumer_apply.py"
+M="--manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json"
+$L register $M --wait 1800      # once per project
+$L plan $M                     # read-only; expect only 'create' actions on a first run
+$L apply $M                    # exit 0, expose is 'pending'
+```
+
+**(c) Test what you built.** Read the endpoint and ids **from the handoff you just produced**, not from a pre-existing instance. Then deploy your app (Step 7) and check each block from outside the guest:
+
+<!-- doctest: display-only -->
+```bash
+# 1. the platform view: every block converged (expose becomes converged once the app answers)
+$L status $M
+
+# 2. the exposed URL answers through Traefik. <expose.url> and <expose.backend.health_path> come from the handoff.
+#    Use --cacert with the CA bundle named in platform.pki.ca_bundle.control_node_path, or -k only in dev.
+curl --cacert .pki/platform-root-ca.pem "<expose.url><expose.backend.health_path>"      # expect 200
+
+# 3. idempotency: apply again. Expect exit 0, every section 'reused', and an empty plan.
+$L apply $M
+$L plan $M
+```
+
+Database, bucket and sign-in checks are the application's own endpoints (the app reads `DATABASE_URL`, writes an object, and signs a user in). The live acceptance tests that prove each block against a real cluster are specified in the
+[apply test matrix](../.kiro/specs/manifest-apply-entrypoint/test-matrix.md) and the end-to-end AI scenario, [`e2e-ai-scenario.md`](../.kiro/specs/manifest-apply-entrypoint/e2e-ai-scenario.md). They are
+`requires_infra`, not written yet, and tracked as deferred in the specs' `validation.md`. Tear down with the consumer clean-slate ([Reset](#reset)); `apply` works again afterwards without `register`.
+
 
 ---
 
@@ -318,6 +571,10 @@ prerequisites the `openbao-agent` role (and the swap-gate) depend on:
   sidecar + app container). A dedicated workload guest (topology 1) and the DB
   guest (topology 2) get Docker CE + the Compose plugin from the `common` role
   (ADR-0003); a bring-your-own host (topology 3) must provide them itself.
+  **Since slice S11 the consumer bootstrap also registers the published route (`expose`) and probes it once; the deploy step no longer does.**
+  **Since slice S10 the consumer bootstrap makes a dedicated workload guest ready** (the `common` role, the staged AppRole
+  files, the sidecar). `hello-workload-deploy.yml` no longer installs Docker or copies the credential: run the bootstrap
+  first. On the DB guest or a bring-your-own host you must still run `common` and stage the credential yourself.
 - **Reachability to the OpenBao Primary `10.0.20.10`.** The Agent sidecar logs in
   with the `<slug>-workload` AppRole and renders the secret from the Primary at
   container start; the host must reach it on the shared-services VLAN via the
@@ -541,7 +798,7 @@ configuration. If a run could not determine it, the line says so; the platform o
 
 **Self-registration also needs two switches.**
 1. The org's login policy must allow it. Set `sso.login_policy.allow_register: true` in your manifest (see the
-   [manifest reference](CONSUMER-MANIFEST-REFERENCE.md#schema-field-table)); omitted means the policy is left untouched.
+   [manifest reference](CONSUMER-MANIFEST-REFERENCE.md#part-b--field-reference-v2)); omitted means the policy is left untouched.
 2. New users must be able to receive their verification mail. In **dev** the platform provides a shared mail catcher that
    captures it (operator runbook: [`infra/projects/mailcatcher/INSTALL-RUNBOOK.md`](../infra/projects/mailcatcher/INSTALL-RUNBOOK.md));
    in production a real SMTP provider is required.

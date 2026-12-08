@@ -1,0 +1,9 @@
+# Golden effective manifest for docs/examples/consumer-manifests/database-only.yml (platform domain platform.example.test).
+# Reviewed by hand: derived values, defaults and resolved substitutions. A change here is a contract change.
+schema_version: 2
+slug: example-db
+database:
+  engine: postgres
+  tier: small
+  db_name: example_db
+  db_role: example_db_app

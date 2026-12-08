@@ -22,13 +22,7 @@ auto_auth {
 }
 
 template {
-  contents    = "{{ with secret \"secret/data/demo-slug/db\" }}DB_PASSWORD={{ .Data.data.password }}{{ end }}"
-  destination = "/openbao/agent/rendered/secrets.env"
-  perms       = "0600"
-}
-
-template {
-  contents    = "{{ with secret \"secret/data/demo-slug/oidc\" }}OIDC_CLIENT_SECRET={{ .Data.data.client_secret }}{{ end }}"
+  contents    = "{{ with secret \"secret/data/demo-slug/db\" }}DB_PASSWORD={{ .Data.data.password }}{{ end }}\n{{ with secret \"secret/data/demo-slug/oidc\" }}OIDC_CLIENT_SECRET={{ .Data.data.client_secret }}{{ end }}\n"
   destination = "/openbao/agent/rendered/secrets.env"
   perms       = "0600"
 }

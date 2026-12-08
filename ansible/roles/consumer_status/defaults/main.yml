@@ -1,0 +1,19 @@
+---
+# defaults/main.yml: consumer_status (manifest-apply-entrypoint AP-RD-01 to AP-RD-03, AP-IDEM-03). No secret here.
+# Where the observed document is written (the launcher reads it, then deletes it). Empty means do not write.
+consumer_observed_out: ""
+# OpenBao reads go to the primary the same way consumer_bootstrap reaches it.
+consumer_status_container: openbao-openbao-1
+consumer_status_connection: ssh
+consumer_status_traefik_guest_host: "10.0.20.12"
+consumer_status_traefik_dir: /etc/traefik/dynamic
+consumer_status_ingress_host: "10.0.20.12"
+consumer_status_probe_scheme: https
+consumer_status_probe_timeout: 10
+# sso reader: the operator's provisioning token (OpenBao, read by name) and the issuer the search goes to.
+consumer_status_zitadel_token_path: secret/proj-shared-zitadel/zitadel
+consumer_status_zitadel_token_field: provision_token
+consumer_status_zitadel_base: "https://auth.{{ consumer_platform_domain }}"
+# object_storage reader: the SVC-03 inventory (its first garage host answers `bucket info`) and the container.
+consumer_status_svc03_inventory: ansible/inventory/svc-03-object-storage.generated.yml
+consumer_status_garage_container: garage-garage-1

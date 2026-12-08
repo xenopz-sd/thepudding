@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 10: unknown-top-level-key (INVALID)
+# Demonstrates: the top-level key set is closed (MC-CAN-02, XF-01). `monitoring` looks plausible
+#   but is not a block: observability is a platform-wide service that the handoff reports and the
+#   manifest does not declare (MC-PLT-01). The same rule rejects an unknown key inside any block
+#   (XF-02). One error per unknown key. Its contents are not examined.
+# Expected errors: unknown-top-level-key.errors.yml
+# Today (v1 validator): rejected too, naming `monitoring` (the first unknown key in sorted order),
+#   as plain text and without a code or a path. `schema_version` would be unknown to it as well.
+
+schema_version: 2
+slug: example-unknown
+
+monitoring:
+  scrape: true

@@ -1,0 +1,15 @@
+{
+  "shape": "garage-bucket-info",
+  "description": "`docker exec garage-garage-1 /garage bucket info <name>` on an SVC-03 guest, as the consumer_status bucket reader runs it.",
+  "present": {"rc": 0, "stdout_lines": ["==== BUCKET INFORMATION ====", "Bucket:          <id>", "Size:            16 B (16 B)", "Objects:         1"],
+              "classification": "present"},
+  "absent": {"rc": 1, "stderr_lines": ["<ts>  INFO garage_net::netapp: Connected to 10.0.20.22:3901, negotiating handshake...",
+                                       "Error: GetBucketInfo returned NoSuchBucket (404): Bucket not found: proj-{slug}-attachments"],
+             "classification": "absent"},
+  "_provenance": {
+    "captured": "present 2026-12-01 (live E2E L1), absent 2026-12-02; throwaway cluster, Garage v2.5.0, read-only",
+    "hand_seeded": false,
+    "sanitized": "the bucket id and timestamps replaced; the slug replaced by {slug}",
+    "notes": "The CLI logs INFO lines to stderr before the error; the classifier must match the error line, not the first line. An ssh failure (rc 255) or any other text is unknown."
+  }
+}

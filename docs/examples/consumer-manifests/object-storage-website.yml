@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 5b: object-storage-website (website buckets)
+# Demonstrates: `object_storage.website`, the subset of `buckets` served as a public static website.
+#   Every purpose in `website` must also be in `buckets` (XF-25). The website bucket answers
+#   anonymous reads at https://proj-example-site-docs.web.<platform_domain>/, so this is the
+#   one manifest field that publishes data. The handoff says which buckets are public.
+#   `assets` stays private. The initial policy allows `website` in every environment, and an
+#   operator may gate it (MC-SEC-06).
+# Expected handoff: object-storage-website.handoff.yml
+# Placeholders only: the slug is an example, not a registered project.
+
+schema_version: 2
+slug: example-site
+
+object_storage:
+  buckets:
+    - assets
+    - docs
+  website:
+    - docs

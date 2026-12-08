@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "consumer-apply-resources.schema.json",
+  "title": "Consumer apply step and resource catalogue",
+  "description": "Validates scripts/installer/consumer-apply-resources.yaml (manifest-apply-entrypoint AP-PART-02, AP-CS-04).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "steps", "resources"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "phase", "sections", "applies_when", "implemented", "mutates"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "phase": {"enum": ["provision", "bootstrap", "handoff"]},
+          "sections": {"type": "array", "uniqueItems": true, "items": {"enum": ["database", "sso", "secrets", "object_storage", "workload", "expose"]}},
+          "applies_when": {"type": "array", "uniqueItems": true, "items": {"enum": ["database", "sso", "secrets", "object_storage", "workload", "expose"]}},
+          "implemented": {"type": "boolean"},
+          "since": {"type": "string", "pattern": "^S[0-9]+$"},
+          "mutates": {"type": "string", "minLength": 1}
+        },
+        "if": {"properties": {"implemented": {"const": false}}, "required": ["implemented"]},
+        "then": {"required": ["since"]}
+      }
+    },
+    "resources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "created_by", "where", "teardown"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "created_by": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "where": {"type": "string", "minLength": 1},
+          "teardown": {
+            "type": "object",
+            "required": ["kind"],
+            "oneOf": [
+              {"properties": {"kind": {"const": "role"}, "task": {"type": "string", "minLength": 3}}, "required": ["kind", "task"], "additionalProperties": false},
+              {"properties": {"kind": {"const": "guest"}}, "required": ["kind"], "additionalProperties": false},
+              {"properties": {"kind": {"const": "none-by-design"}, "reason": {"type": "string", "minLength": 3}}, "required": ["kind", "reason"], "additionalProperties": false}
+            ]
+          }
+        }
+      }
+    }
+  }
+}

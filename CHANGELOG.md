@@ -7,6 +7,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] — 2026-12-08
+A consumer project is now one manifest and one command. The v2 manifest contract, the apply entry point
+`scripts/installer/consumer_apply.py` (`register`, `plan`, `apply`, `status`, `refresh-credential`), the machine-readable handoff file
+and the registration gate let an AI agent write a manifest, apply it and deploy its app without a human. An AI agent given only the
+AI guide and the manifest schema did the whole scenario on a throwaway cluster (AT-LV-15), and the registration gate passed its live
+merge test on a throwaway GitLab project (AT-LV-08). Many other live rows are only partly covered and six were not run (AT-LV-03, 04,
+05, 07, 14; HT-LV-PLT): see section 6 of `.kiro/specs/manifest-apply-entrypoint/validation.md` and section 7 of
+`.kiro/specs/consumer-handoff-artifact/validation.md`.
+
+### Upgrade notes
+- **The validator rejects manifests it accepted before**, with or without `schema_version` (`infra/projects/dronefleet/consumer-manifest.yml` stays
+  valid). Check each project manifest with `consumer_manifest.py --check` before the next apply. New error codes: `unknown_key` (inside any block),
+  `duplicate_key` (any depth), `pattern_violation`, `duplicate_value`, `type_mismatch` (a float for an integer), `expose_requires_workload`,
+  `redirect_uris_required`, `redirect_uris_not_applicable`, `redirect_uri_invalid`, `redirect_uri_insecure_scheme`, `auth_method_mismatch`,
+  `token_ttl_order`, `derived_value_mismatch` (including `secret/<slug>` for `secrets.path`), `reserved_name`, `host_collision`,
+  `redirect_host_collision`, `quota_exceeded`, `dev_flag_denied`, `policy_unavailable`; v2 only: `workload_requires_secrets` and the warning
+  `roles_not_asserted`. The numeric and length rules that already existed now report `range_violation` and `length_violation`. Limits and reserved names: [manifest reference, Part C](docs/CONSUMER-MANIFEST-REFERENCE.md#part-c--policy-reserved-names-quotas-environment-gating).
+- **New cluster env key `PLATFORM_ENVIRONMENT`** (`dev`, `ci`, `acc`, `prod`; absent means `prod`). A cluster that applies manifests with
+  `dev_mode` or `allow_register` must set `dev`, otherwise they fail with `dev_flag_denied`.
+- **Re-apply the OpenBao platform-admin policy** on an OpenBao bootstrapped before this release. The template gains two grants,
+  `auth/token/roles/refresh-*` and `auth/token/create/refresh-*` (no `sudo`). Until then apply reports `refresh_unavailable` and
+  `refresh-credential` exits 5 `credential_refresh_unavailable`.
+- **`hello-workload-deploy.yml` no longer runs `common`, copies the credential, writes the route or probes it.** Apply does all four. Run `apply`
+  (or the orchestrator playbook) before the deploy; the deploy fails with the remedy when the credential is not staged.
+- **Unattended registration needs setup on the GitLab project:** a pipeline schedule on `main` and a protected, masked CI/CD variable
+  `REGISTRY_MERGE_TOKEN` holding a bot token that can merge; `onboard/*` and `ledger/*` stay unprotected. Without it the required `registry:gate`
+  job still checks each registration and a person merges it.
+- **New git-ignored paths:** `infra/projects/*/consumer-handoff.yml` and `.apply-state/`. `jsonschema` is a declared requirement (`requirements.txt`).
+- **Behaviour changes on apply:** a `confidential-web` apply writes `secret/data/<slug>/oidc/<app>`, an `object_storage` apply writes
+  `secret/data/<slug>/s3`, a second apply no longer mints a new `secret_id` while the staged one is younger than half its TTL, and the consumer
+  clean-slate removes the project org, its OIDC records and every OpenBao record of the slug, so the next apply creates a new org and new client ids.
+
+### Added
+- **Manifest v2** (`scripts/installer/consumer_manifest.py`, `consumer-manifest.schema.json`, `consumer-validation-result.schema.json`): every error in one
+  run with a stable code and a JSON pointer, `--format json`, derived defaults, `${slug}`, `${platform_domain}` and `${expose.host}`, cross-field rules,
+  and the policy file `infra/platform-foundation/consumer-policy.yaml` (exit 3 for a policy denial; `--environment`, `--policy`, `--projects-dir`,
+  `--cluster-env-file`). The roles read the effective manifest.
+- **The apply entry point** `consumer_apply.py`: one command with no `-e` flag, eleven exit codes (0 to 10) and one result document
+  (`consumer-apply-result.schema.json`); a per-slug `flock` lock (`consumer_apply_lock.py`); the dependency closure (`consumer-dependency-graph.yaml`,
+  `consumer_closure.py`) that stops before any change with `missing_platform_service` and the exact install command, or `platform_service_unreachable`.
+- **`plan` and `status`** (`consumer_plan.py`, `consumer-plan-result.schema.json`): read-only, no lock, one state per block (`converged`, `drifted`, `absent`,
+  `pending`, `unknown`), `orphaned` records; the ZITADEL org and the Garage buckets are read; `status --update-handoff` rewrites only the `expose` status.
+- **The handoff file** `infra/projects/<slug>/consumer-handoff.yml` (`consumer-handoff.schema.json`, `consumer_handoff.py`, `consumer_handoff_facts.py`):
+  written atomically after every run, also for exit 4 and 8, with the status of each block, endpoints, secret paths (never values) and the `platform` section.
+- **The ready guest** (`consumer-workload-ready.yml`, role `consumer_ready_guest`): `common`, the staged AppRole files, an OpenBao agent sidecar that renders
+  every mapped secret into `secrets.env`, and the ready checks. **`expose` at apply** (role `consumer_expose`): apply is the only writer of the route and probes it once.
+- **`register`** (`consumer_register.py`): allocates the next VLAN id and opens one merge request with the registry row, the host-index rows, the manifest and
+  the `_TEMPLATE/` copy; re-allocates when a concurrent registration wins; enforces `registration.max_per_day`; fast-forwards a clean checkout after the merge.
+  On a registered slug whose manifest needs host-index rows the ledger lacks, it opens a `ledger/<slug>` merge request with only those rows
+  (`registration.ledger_rows_added`); apply exits 7 `ledger_rows_missing` until it merges.
+- **The registration gate** (`consumer_registry_gate.py`, CI job `registry:gate`, required): nine rules for `onboard/*`, its own rules for `ledger/*`, checked
+  against the merge of the request into the current target. The scheduled job `registry:merge` (`scripts/ci/registry_merge.py`) re-runs the gate from
+  `main`'s own code and merges with the gated sha; the merge token never reaches a merge-request pipeline.
+- **`refresh-credential`** (security change): a per-slug refresh policy, token role and periodic token let the action mint and stage a new `secret_id`
+  without the admin token. Clean-slate revokes them.
+- **Clean per-slug reset:** teardowns for `zitadel-org-provision`, `openbao_project_onboard` and `openbao_workload_approle`, composed by the consumer
+  clean-slate with an OpenBao residue gate (about 75 s, no platform rebuild).
+- **The end-to-end AI scenario harness** (`tests/e2e/`): the sample app, `e2e_run.py` driving a `kiro-cli` agent fixed to one model, the agent guard and
+  transcript audit, the headless-browser sign-in, the secret scan and the `e2e-result.json` schema. Three counted runs with `claude-sonnet-5.5`
+  passed (one after a reviewed audit false positive), and two more after the per-slug reset.
+
+### Changed
+- `onboard_project.py` no longer accepts a slug that ends in a newline.
+- A converged re-apply reports every block `reused`. An unreachable host is a retryable `run_failed` (exit 5, `context.reason: host_unreachable`).
+- `--format json` writes only the result document to stdout; the playbook stream goes to stderr.
+- The registry tests no longer pin the live `projects.yaml`, so a registration merge request can pass CI.
+
+### Fixed
+Found by the live runs (L1 to L6):
+- Each `confidential-web` client secret went to the literal path `.../oidc/{app_name}`; the handoff now carries the live ZITADEL client id (bare digits).
+- The OpenBao agent kept only the last mapped secret in `secrets.env`; the `agent_rendered` check passed on an empty file.
+- A new guest did not trust the platform root before the ready check.
+- The route writer, its check and the clean-slate route removal ran on the control node instead of the Traefik guest.
+- A project's app role could not create tables (`USAGE, CREATE` on `public`, PostgreSQL 15+).
+- `registry:merge` never merged (the list endpoint has no `head_pipeline`); scheduled pipelines ran every test suite; the gate refused any branch made
+  from an older `main`; `register --wait` never brought a clean checkout current because the untracked manifest blocked the fast-forward.
+
+### Documentation
+- **New:** the [AI manifest authoring guide](docs/AI-MANIFEST-AUTHORING.md) (an agent's only context), the [consumer apply reference](docs/CONSUMER-APPLY-REFERENCE.md),
+  the [consumer handoff reference](docs/CONSUMER-HANDOFF-REFERENCE.md) and [worked manifest examples](docs/examples/consumer-manifests/README.md) with expected handoffs and errors.
+- **Rewritten:** the [manifest reference](docs/CONSUMER-MANIFEST-REFERENCE.md) around v2, and the [consumer journey](docs/CONSUMER-JOURNEY.md) as declare, validate,
+  register, plan, apply, read the handoff, deploy. The v1 form stays documented.
+- `register --wait` is documented as 1800 s; a registration that loses a VLAN race needs a second pipeline and may exit 10, and running it again finishes it.
+
+### Decisions
+- ADR-0030 (the consumer manifest is the platform contract), ADR-0032 (fail-closed platform dependencies) and ADR-0033 (handoff artefact contract): Accepted.
+- ADR-0031 (platform and app boundary) and ADR-0034 (the apply entry point and lock): still Proposed.
+
+### Known limitations
+- The agent runs as the operator's OS user, so the gates are guard rails, not a sandbox. Under that model the agent can read the cluster env file.
+- Apply never installs a missing platform service. Prune is not specified: apply converges up and never deletes.
+- `database.engine: mariadb` is refused at apply (the credential bridge would hand out a `postgresql://` URL).
+- Live rows not run: a missing service per dependency (AT-LV-03), an installed but silent service (AT-LV-04, no sanctioned fault), concurrent applies and
+  `kill -9` (AT-LV-05), a host collision at apply (AT-LV-07), MariaDB (AT-LV-14), the `platform` section per service (HT-LV-PLT). A re-apply shows
+  `changed=3` in the play recap, not `changed=0`.
+- The agent token on GitLab can approve merge requests; that grants nothing while no approval is required.
+
 ## [0.18.0] — 2026-11-25
 A maintenance release from live acceptance on a throwaway cluster. A route check stops installers early when the
 control node cannot reach a platform VLAN the right way. Each SVC-01 instance keeps its own generated inventory.
@@ -1598,7 +1695,8 @@ foundation**, validated from-scratch on the live cluster.
   Terraform `bpg/proxmox` + Ansible; SDN VLAN-per-project addressing; offline
   test suite made offline-by-construction).
 
-[Unreleased]: https://git.xenopz.com/xenopzsd_internal/devinfra/-/compare/v0.18.0...HEAD
+[Unreleased]: https://git.xenopz.com/xenopzsd_internal/devinfra/-/compare/v0.19.0...HEAD
+[0.19.0]: https://git.xenopz.com/xenopzsd_internal/devinfra/-/compare/v0.18.0...v0.19.0
 [0.18.0]: https://git.xenopz.com/xenopzsd_internal/devinfra/-/compare/v0.17.0...v0.18.0
 [0.17.0]: https://git.xenopz.com/xenopzsd_internal/devinfra/-/compare/v0.16.0...v0.17.0
 [0.16.0]: https://git.xenopz.com/xenopzsd_internal/devinfra/-/compare/v0.15.0...v0.16.0

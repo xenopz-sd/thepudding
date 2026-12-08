@@ -180,10 +180,15 @@ openbao_agent_healthcheck_interval: 5
 # The workload container image (REQUIRED, no default — the caller supplies it).
 # workload_image: "<registry>/<image>:<tag>"   # REQUIRED.
 
+# Whether the stack carries the workload service (default true: today's behaviour, byte for byte). When false
+# the stack is the sidecar only (manifest-apply-entrypoint [PD-4 P-B]): project `<slug>-openbao-agent`, no
+# workload service, no route, no `workload_image`. The platform delivers the sidecar; the app developer
+# deploys the app (AP-RDY-01).
+openbao_agent_workload_enabled: true
 # The Compose stack/project name passed to docker-compose-app. Also the stack
 # dir name under /opt/compose. Keyed to the slug + -workload so it is distinct
 # from any other stack on the host.
-dca_app_name: "{{ project_slug }}-workload"
+dca_app_name: "{{ project_slug ~ ('-workload' if (openbao_agent_workload_enabled | bool) else '-openbao-agent') }}"
 
 # The internal workload container name within the stack.
 openbao_agent_workload_service_name: "workload"

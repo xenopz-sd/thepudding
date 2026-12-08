@@ -85,47 +85,52 @@ def _route_fact_task(tasks: list[dict]) -> dict | None:
 
 
 # --------------------------------------------------------------------------- #
-# Defect 1 — the deploy step derives the route from the manifest's expose block.
+# Defect 1 — the route is derived from the manifest's expose block.
+# manifest-apply-entrypoint S11 (AP-EXP-01, AP-EXP-02): the derivation moved from the reference deployer to the apply
+# entry point's `consumer_expose` role, which is the route's only writer. These tests follow it there.
 # --------------------------------------------------------------------------- #
-def test_deploy_step_sets_route_inputs_from_expose_before_the_agent_include():
-    tasks = _tasks(_DEPLOY_TASKS)
-    task = _route_fact_task(tasks)
-    assert task is not None, "hello_workload_deploy must set openbao_agent_workload_host_rule from expose"
-    sf = task["ansible.builtin.set_fact"]
-    for key in _ROUTE_KEYS:
-        assert key in sf, f"the expose route fact task must set {key}"
-    assert "expose" in str(task.get("when", "")), "the route facts must be gated on expose.enabled"
-    assert tasks.index(task) < _index(tasks, _is_agent_include), (
-        "the route facts must be set BEFORE openbao-agent renders the route"
-    )
-
-
-def test_deploy_step_route_host_renders_expose_host_dot_platform_domain():
-    task = _route_fact_task(_tasks(_DEPLOY_TASKS))
-    assert task is not None
-    sf = task["ansible.builtin.set_fact"]
+_EXPOSE_TASKS = _REPO_ROOT / "ansible" / "roles" / "consumer_expose" / "tasks" / "main.yml"
+_EXPOSE_DEFAULTS = _REPO_ROOT / "ansible" / "roles" / "consumer_expose" / "defaults" / "main.yml"
+def _traefik_route_include(tasks: list[dict], state: str) -> dict:
+    for t in tasks:
+        inc = t.get("ansible.builtin.include_role") or {}
+        if inc.get("name") == "traefik_route" and str((t.get("vars") or {}).get("traefik_route_state")) == state:
+            return t
+    raise AssertionError(f"no traefik_route include with state {state}")
+def test_apply_registers_the_route_from_expose():
+    tasks = _tasks(_EXPOSE_TASKS)
+    include = _traefik_route_include(tasks, "present")
+    v = include["vars"]
+    for key in ("route_name", "route_host_rule", "route_backend_url", "route_entrypoint", "route_tls", "traefik_guest_host"):
+        assert key in v, key
+    assert "register" in str(include.get("when", ""))
+def test_apply_route_host_renders_expose_host_dot_platform_domain():
+    v = _traefik_route_include(_tasks(_EXPOSE_TASKS), "present")["vars"]
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
     ctx = {
-        "hello_workload_manifest": {"expose": {"enabled": True, "host": "moto", "port": 9000}},
-        "hello_workload_platform_domain": "lab.example.test",
+        "consumer_manifest": {"expose": {"enabled": True, "host": "moto", "port": 9000}},
+        "consumer_platform_domain": "lab.example.test",
+        "consumer_workload_guest_ip": "10.0.108.11",
+        "project_slug": "x",
+        "consumer_expose_route_name": "x-workload",
+        "consumer_expose_entrypoint": "websecure",
+        "consumer_expose_traefik_guest_host": "10.0.20.12",
     }
-    host = env.from_string(str(sf["openbao_agent_workload_host_rule"])).render(ctx).strip()
-    port = env.from_string(str(sf["openbao_agent_workload_http_port"])).render(ctx).strip()
-    assert host == "moto.lab.example.test"
-    assert port == "9000"
-    ctx["hello_workload_manifest"] = {"expose": {"enabled": True, "host": "moto"}}
-    assert env.from_string(str(sf["openbao_agent_workload_http_port"])).render(ctx).strip() == "8080"
-
-
-def test_deploy_step_without_expose_passes_no_route_overrides_to_the_agent():
-    """Preservation 3.1: without expose the agent keeps its own route defaults."""
+    render = lambda key: env.from_string(str(v[key])).render(ctx).strip()  # noqa: E731
+    assert render("route_host_rule") == "moto.lab.example.test"
+    assert render("route_backend_url") == "http://10.0.108.11:9000"
+    assert render("route_name") == "x-workload" and render("route_entrypoint") == "websecure"
+    assert v["route_tls"] is True
+def test_deploy_step_keeps_only_the_port_and_never_writes_the_route():
     tasks = _tasks(_DEPLOY_TASKS)
+    assert _route_fact_task(tasks) is None, "the deployer no longer derives the route host"
+    port_tasks = [t for t in tasks if "openbao_agent_workload_http_port" in str(t.get("ansible.builtin.set_fact", ""))]
+    assert port_tasks and "expose" in str(port_tasks[0].get("when", ""))
     include = tasks[_index(tasks, _is_agent_include)]
     inc_vars = include.get("vars", {}) or {}
-    for key in _ROUTE_KEYS + ("openbao_agent_mock_edge_network",):
+    assert inc_vars["openbao_agent_traefik_route_enabled"] is False, "AP-EXP-02: one writer"
+    for key in ("openbao_agent_workload_host_rule", "openbao_agent_mock_edge_network"):
         assert key not in inc_vars, f"the agent include must not hard-code {key}"
-
-
 def test_deploy_step_validates_the_manifest_on_the_control_node_fail_closed():
     tasks = _tasks(_DEPLOY_TASKS)
     checks = [
@@ -135,49 +140,35 @@ def test_deploy_step_validates_the_manifest_on_the_control_node_fail_closed():
     ]
     assert checks, "the deploy step must validate the manifest with consumer_manifest.py --check"
     assert checks[0].get("delegate_to") == "localhost", "the manifest is validated on the control node"
-    assert tasks.index(checks[0]) < tasks.index(_route_fact_task(tasks))
-
-
-def test_deploy_step_resolves_platform_domain_from_the_cluster_env_file():
-    tasks = _tasks(_DEPLOY_TASKS)
-    lookups = [
-        t for t in tasks
-        if "cluster_env.py" in str(t.get("ansible.builtin.command", ""))
-        and "--platform-domain" in str(t.get("ansible.builtin.command", ""))
-    ]
-    assert lookups, "the deploy step must read PLATFORM_DOMAIN via cluster_env.py --platform-domain"
-    assert lookups[0].get("delegate_to") == "localhost"
-    defaults = yaml.safe_load(_DEPLOY_DEFAULTS.read_text(encoding="utf-8"))
-    assert defaults["hello_workload_platform_domain"] == "platform.example.test"
-
-
+def test_the_platform_domain_is_resolved_once_by_the_orchestrator():
+    play = yaml.safe_load((_REPO_ROOT / "ansible" / "playbooks" / "project-consumer-bootstrap.yml").read_text(encoding="utf-8"))[0]
+    first = play["tasks"][0]
+    assert first["ansible.builtin.import_role"]["name"] == "platform_domain"
+    assert first["vars"]["platform_domain_var"] == "consumer_platform_domain"
+    assert "consumer_platform_domain" in _EXPOSE_TASKS.read_text(encoding="utf-8")
+    assert "cluster_env.py" not in _DEPLOY_TASKS.read_text(encoding="utf-8")
 # --------------------------------------------------------------------------- #
-# Defect 2 — the route check lives in the deploy step and probes expose.health_path.
+# Defect 2 — the route check probes expose.health_path once, at apply.
 # --------------------------------------------------------------------------- #
-def test_deploy_step_checks_the_route_after_deploy_against_the_health_path():
-    tasks = _tasks(_DEPLOY_TASKS)
+def test_apply_probes_the_route_once_against_the_health_path():  # AT-P04
+    tasks = _tasks(_EXPOSE_TASKS)
     probes = [t for t in tasks if "ansible.builtin.uri" in t]
-    assert probes, "the deploy step must probe the exposed route through Traefik"
+    assert len(probes) == 1, "one probe"
     probe = probes[0]
     uri = probe["ansible.builtin.uri"]
-    assert "hello_workload_traefik_ingress_host" in str(uri["url"])
-    assert "health_path" in str(uri["url"]), "the probe must request expose.health_path"
-    assert "openbao_agent_workload_host_rule" in str(uri.get("headers", {}).get("Host", ""))
-    assert "expose" in str(probe.get("when", ""))
-    assert tasks.index(probe) > _index(tasks, _is_agent_include), "the probe must run after deploy"
-    asserts = [
-        t for t in tasks
-        if "ansible.builtin.assert" in t and "hello_workload_route_probe" in str(t["ansible.builtin.assert"])
-    ]
-    assert asserts, "a fail-closed assert on the probe result is required"
-    that = " ".join(map(str, asserts[0]["ansible.builtin.assert"]["that"]))
-    for code in ("-1", "404", "502", "503", "504"):
-        assert code in that, f"the route assert must treat {code} as failure"
-    msg = str(asserts[0]["ansible.builtin.assert"].get("fail_msg", ""))
-    for needle in ("openbao_agent_workload_host_rule", "health_path", "status"):
-        assert needle in msg, f"the failure message must name the {needle}"
-
-
+    assert "consumer_expose_ingress_host" in str(uri["url"]) and "health_path" in str(uri["url"])
+    assert "expose.host" in str(uri.get("headers", {}).get("Host", ""))
+    assert "register" in str(probe.get("when", ""))
+    assert "until" not in probe and "retries" not in probe, "no retry loop: the app is normally not deployed yet"
+    assert "consumer_expose_probe_timeout" in str(uri["timeout"])
+    defaults = yaml.safe_load(_EXPOSE_DEFAULTS.read_text(encoding="utf-8"))
+    assert defaults["consumer_expose_probe_timeout"] == 10
+    assert defaults["consumer_expose_pending_statuses"] == [-1, 404, 502, 503, 504]
+    assert probe.get("failed_when") is False, "a missing app never fails the run (pending)"
+    assert tasks.index(probe) > _index(tasks, lambda t: (t.get("ansible.builtin.include_role") or {}).get("name") == "traefik_route")
+def test_the_deployer_has_no_route_probe_any_more():
+    tasks = _tasks(_DEPLOY_TASKS)
+    assert not [t for t in tasks if "ansible.builtin.uri" in t]
 def test_onboarding_handoff_no_longer_probes_the_route():
     """Operator decision Q1: the deploy step is the only owner of the route check."""
     tasks = _tasks(_HANDOFF_TASKS)
@@ -197,20 +188,20 @@ def test_onboarding_provision_carries_no_dead_route_facts():
 
 @pytest.mark.parametrize("path", ["/", "/cgi-bin/healthz", "/health?x=1"])
 def test_expose_health_path_valid(path):
-    m = {"slug": "moto", "expose": {"enabled": True, "host": "moto", "health_path": path}}
+    m = {"slug": "moto", "workload": {"enabled": True}, "expose": {"enabled": True, "host": "moto", "health_path": path}}
     assert cm.validate_manifest(m) is m
 
 
 @pytest.mark.parametrize("path", ["healthz", "/a b", "", 7, "/" + "a" * 255])
 def test_expose_health_path_invalid(path):
-    m = {"slug": "moto", "expose": {"enabled": True, "host": "moto", "health_path": path}}
+    m = {"slug": "moto", "workload": {"enabled": True}, "expose": {"enabled": True, "host": "moto", "health_path": path}}
     with pytest.raises(cm.ManifestValidationError, match="expose.health_path"):
         cm.validate_manifest(m)
 
 
 def test_expose_without_health_path_still_valid():
     """Preservation 3.4 + operator decision Q2 (optional, default /)."""
-    m = {"slug": "moto", "expose": {"enabled": True, "host": "moto", "port": 8080}}
+    m = {"slug": "moto", "workload": {"enabled": True}, "expose": {"enabled": True, "host": "moto", "port": 8080}}
     assert cm.validate_manifest(m) is m
 
 

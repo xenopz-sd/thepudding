@@ -192,3 +192,14 @@ openbao_workload_secret_id_file: >-
 openbao_gitlab_api_url: ""
 openbao_gitlab_project_id: ""
 openbao_gitlab_token_env_var: "CI_JOB_TOKEN"
+# Whether this run mints a new Secret_ID (manifest-apply-entrypoint AP-CRED-02). Default true: today's
+# behaviour, a fresh
+# Secret_ID on every run. The apply entry point sets it false when the staged credential is still fresh, so a second
+# apply changes nothing. When false the Role_ID is still read and written (it is not a secret) and the Secret_ID file
+# is left as it is.
+openbao_workload_approle_mint_secret_id: true
+
+# Teardown (tasks/teardown.yml): the reversal, composed by the consumer clean-slate with `tasks_from: teardown`.
+# How the teardown reaches the primary (the offline tests set `local`), and the role it deletes.
+openbao_teardown_connection: ssh
+openbao_workload_role_path: "auth/{{ openbao_approle_mount_path }}/role/{{ openbao_workload_role_name }}"

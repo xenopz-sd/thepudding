@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 5a: object-storage (private buckets)
+# Demonstrates: the `object_storage` block with two private buckets. Each purpose becomes the
+#   bucket proj-example-files-<purpose> and one scoped key serves them all. A purpose is
+#   lowercase letters and digits only (no hyphen), so bucket names cannot collide between
+#   projects (XF-24). Compare object-storage-website.yml.
+# Expected handoff: object-storage.handoff.yml
+# Placeholders only: the slug is an example, not a registered project.
+
+schema_version: 2
+slug: example-files
+
+object_storage:
+  buckets:
+    - uploads
+    - exports

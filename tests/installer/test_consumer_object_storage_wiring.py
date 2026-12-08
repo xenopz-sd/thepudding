@@ -41,11 +41,16 @@ def _when(t: dict) -> list[str]:
 
 
 def test_preflight_fails_closed_without_svc03():
-    t = _named("consumer_preflight", "Preflight | Fail closed when object_storage is declared")
-    assert _GATE in _when(t)
-    assert "svc-03-bootstrap.yml" in t["ansible.builtin.assert"]["fail_msg"]
+    # manifest-apply-entrypoint S6 (AP-DEP-02, AP-DEP-07): the early SVC-03 stat and assert became the dependency
+    # closure, which reports EVERY missing platform service with its install command, SVC-03 included. The
+    # evidence file and the install playbook now live in the graph (one place), and the closure assert fails closed.
+    t = _named("consumer_preflight", "Preflight | Halt fail-closed on a missing or unreachable platform service")
+    assert "missing_platform_service" in t["ansible.builtin.assert"]["fail_msg"]
     d = yaml.safe_load((_ROLES / "consumer_preflight" / "defaults" / "main.yml").read_text())
     assert d["consumer_svc03_inventory"] == "ansible/inventory/svc-03-object-storage.generated.yml"
+    graph = yaml.safe_load((_ROLES.parents[1] / "scripts" / "installer" / "consumer-dependency-graph.yaml").read_text())
+    assert graph["nodes"]["SVC-03"]["evidence"]["path"] == d["consumer_svc03_inventory"]
+    assert graph["nodes"]["SVC-03"]["install"]["playbook"] == "svc-03-bootstrap.yml"
 
 
 def test_bootstrap_composes_the_svc03_onboarder_gated_with_token_in_env():

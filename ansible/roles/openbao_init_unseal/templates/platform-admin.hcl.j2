@@ -106,6 +106,15 @@ path "auth/token/roles/pki-issue" {
 path "auth/token/create/pki-issue" {
   capabilities = ["update"]
 }
+# manifest-apply-entrypoint AP-CRED-03 (ADR-0031 OD-5 R1): the per-project credential-refresh token role and its periodic
+# orphan token. Only roles and tokens named refresh-*; no sudo. The role allows only the refresh-<slug> policy, which can do
+# one thing: update auth/approle/role/<slug>-workload/secret-id.
+path "auth/token/roles/refresh-*" {
+  capabilities = ["create", "read", "update", "delete"]
+}
+path "auth/token/create/refresh-*" {
+  capabilities = ["update"]
+}
 # Manage audit devices (task 7.2 enables the file audit device fail-closed).
 path "sys/audit" {
   capabilities = ["read", "list", "sudo"]

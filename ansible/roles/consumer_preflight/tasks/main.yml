@@ -19,6 +19,39 @@
 # mutation at all and never prompts.
 
 # === 1. project_slug is the per-instance identity ===========================
+# AP-LOCK-08: a direct run of the playbook (not through consumer_apply.py) keeps working, but it does not hold the
+# apply lock for its duration. One non-blocking attempt on the same lock: fail with lock_held when another apply
+# holds it.
+- name: "Preflight | Direct run: one non-blocking attempt on the apply lock (best effort)"
+  ansible.builtin.command:
+    argv:
+      - "{{ consumer_venv_python }}"
+      - "{{ consumer_repo_root }}/scripts/installer/consumer_apply_lock.py"
+      - check
+      - --state-dir
+      - "{{ consumer_repo_root }}/.apply-state"
+  register: consumer_direct_lock_check
+  changed_when: false
+  failed_when: false
+  when: not (consumer_via_launcher | default(false) | bool)
+- name: "Preflight | Direct run: stop with lock_held when another apply holds the lock"
+  ansible.builtin.assert:
+    that:
+      - "(consumer_direct_lock_check.rc | default(0)) == 0"
+    fail_msg: >-
+      lock_held: another consumer apply holds the lock ({{ consumer_direct_lock_check.stdout | default('') | trim }}).
+      Wait for it to finish, or use scripts/installer/consumer_apply.py, which waits. Nothing was provisioned.
+    quiet: true
+  when:
+    - not (consumer_via_launcher | default(false) | bool)
+    - (consumer_action | default('apply')) == 'apply'
+- name: "Preflight | Direct run: this playbook run does not hold the apply lock for its duration"
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: running the playbook directly does not hold the apply lock while it runs. Use
+      scripts/installer/consumer_apply.py apply to serialise runs on this control node
+      (it does not protect two control nodes).
+  when: not (consumer_via_launcher | default(false) | bool)
 - name: "Preflight | Assert project_slug is supplied"
   ansible.builtin.assert:
     that:
@@ -258,44 +291,55 @@
     success_msg: "Consumer_Manifest present at '{{ consumer_manifest_path }}'."
     quiet: true
 
-# Compose the pure validator (consumer_manifest.py --check). A non-zero exit is a
-# schema rejection naming the FIRST offending field / service entry on stderr
-# (Req 1.6, 1.7); failed_when:false lets us surface that message explicitly in
-# the assert below rather than a bare "non-zero return code". This is offline,
-# side-effect-free (reads the file only), so it leaves zero provisioning effect.
-- name: "Preflight | Validate the Consumer_Manifest schema (compose consumer_manifest.py)"
+# Compose the pure validator (consumer_manifest.py --check --format json). It reports EVERY finding
+# as one JSON document on stdout, and the effective manifest (defaults, derived values and
+# substituted references applied once) when the manifest is valid (MC-DER-07, MC-SUB-07). This is
+# offline and side-effect-free (reads the manifest, the policy and the sibling manifests), so it
+# leaves zero provisioning effect. failed_when:false lets the assert below surface the findings
+# instead of a bare "non-zero return code".
+- name: "Preflight | Validate the Consumer_Manifest (compose consumer_manifest.py, JSON result)"
   ansible.builtin.command:
     argv:
       - "{{ consumer_venv_python }}"
       - "{{ consumer_manifest_helper }}"
       - --check
       - "{{ consumer_manifest_path }}"
+      - --format
+      - json
+      # The cluster env file names the environment (PLATFORM_ENVIRONMENT, default prod) the consumer
+      # policy evaluates, and the platform domain. Only those two keys are read; the file is passed by path.
+      - --cluster-env-file
+      - "{{ cluster_env_file }}"
   args:
     chdir: "{{ consumer_repo_root }}"
   register: consumer_manifest_check
   changed_when: false
   failed_when: false
-
-- name: "Preflight | Reject an invalid Consumer_Manifest naming the offender (Req 1.6/1.7)"
+- name: "Preflight | Read the validation result"
+  ansible.builtin.set_fact:
+    consumer_manifest_result: "{{ (consumer_manifest_check.stdout | default('', true) | trim or '{}') | from_json }}"
+  changed_when: false
+- name: "Preflight | Reject an invalid Consumer_Manifest naming every offender (Req 1.6/1.7)"
   ansible.builtin.assert:
     that:
       - "consumer_manifest_check.rc == 0"
+      - "consumer_manifest_result.valid | default(false)"
     fail_msg: >-
-      The Consumer_Manifest '{{ consumer_manifest_path }}' failed schema
-      validation: {{ consumer_manifest_check.stderr | default('see the validator
-      output above') | trim }}. Nothing was provisioned.
-    success_msg: "Consumer_Manifest satisfies the schema."
+      The Consumer_Manifest '{{ consumer_manifest_path }}' failed validation (exit {{ consumer_manifest_check.rc }}).
+      {% for finding in (consumer_manifest_result.errors | default([])) %}
+      {{ finding.code }} {{ finding.path }}: {{ finding.message }}
+      {% endfor %}
+      {{ consumer_manifest_check.stderr | default('') | trim }}
+      Nothing was provisioned.
+    success_msg: "Consumer_Manifest satisfies the schema and the policy."
     quiet: true
-
-# Parse the (now validated) manifest into a fact so later phases can feature-gate
-# on the declared blocks and thread the declared parameters. Pure read.
-- name: "Preflight | Load the validated Consumer_Manifest into a fact"
+# The EFFECTIVE manifest is the fact every later phase reads, so a default, a derived value or a
+# substituted ${...} reference is applied exactly once, in the validator, and no role parses the raw
+# file again (AP-IN-02, MC-SUB-07). Pure read.
+- name: "Preflight | Load the effective Consumer_Manifest into a fact"
   ansible.builtin.set_fact:
-    consumer_manifest: >-
-      {{ lookup('ansible.builtin.file',
-                consumer_repo_root ~ '/' ~ consumer_manifest_path) | from_yaml }}
+    consumer_manifest: "{{ consumer_manifest_result.effective }}"
   changed_when: false
-
 - name: "Preflight | INFO — declared consumable services"
   ansible.builtin.debug:
     msg: >-
@@ -305,26 +349,28 @@
       secrets={{ 'yes' if (consumer_manifest.secrets is defined) else 'no' }},
       object_storage={{ 'yes' if (consumer_manifest.object_storage is defined) else 'no' }}.
 
-# consumer-object-storage R3: with object_storage declared, SVC-03 must be installed (its generated
-# inventory is the file-mediated proof, integration-boundaries §4). Fail before any mutation.
-- name: "Preflight | Stat the SVC-03 generated inventory (object_storage declared)"
-  ansible.builtin.stat:
-    path: "{{ consumer_repo_root }}/{{ consumer_svc03_inventory }}"
-  register: consumer_svc03_inventory_stat
-  when: consumer_manifest.object_storage is defined
-
-- name: "Preflight | Fail closed when object_storage is declared but SVC-03 is not installed"
+# consumer-object-storage R3 and manifest-apply-entrypoint AP-DEP-02: whether SVC-03 (and every other platform
+# service the declared blocks need) is installed is decided ONCE, for all of them, by the dependency closure in
+# section 6, so the operator sees every missing service in install order and not only the first.
+# --- The manifest belongs to the project being applied, and no unsupported engine is requested ---
+- name: "Preflight | Assert the manifest slug is the project being applied (slug_path_mismatch)"
   ansible.builtin.assert:
     that:
-      - consumer_svc03_inventory_stat.stat.exists | default(false)
+      - "consumer_manifest.slug == project_slug"
     fail_msg: >-
-      The Consumer_Manifest declares object_storage, but SVC-03 (Garage) is not installed:
-      {{ consumer_svc03_inventory }} does not exist. Install it first with
-      ansible/playbooks/svc-03-bootstrap.yml, then re-run. Nothing was provisioned.
-    success_msg: "SVC-03 is installed ({{ consumer_svc03_inventory }})."
+      slug_path_mismatch: the manifest '{{ consumer_manifest_path }}' declares slug '{{ consumer_manifest.slug }}'
+      but the project being applied is '{{ project_slug }}'. A manifest is applied only to its own project.
+      Nothing was provisioned.
     quiet: true
-  when: consumer_manifest.object_storage is defined
-
+- name: "Preflight | Reject database.engine mariadb until the credential bridge supports it (provision_failed)"
+  ansible.builtin.assert:
+    that:
+      - "((consumer_manifest.database | default({})).engine | default('postgres')) != 'mariadb'"
+    fail_msg: >-
+      provision_failed: database.engine 'mariadb' is not supported yet. The database credential bridge composes a
+      postgresql:// URL, so a MariaDB project would be handed a URL that does not work. Use engine 'postgres'.
+      Nothing was provisioned.
+    quiet: true
 # === 5. Registry slug -> vlan_id resolution (Req 2.1-2.5; vlan_id NEVER input) ==
 # Warn if an operator passed -e vlan_id=...: it is IGNORED. The orchestrator
 # resolves vlan_id only from the Registry (Req 2.3).
@@ -359,6 +405,14 @@
   changed_when: false
   failed_when: false
 
+- name: "Preflight | Classify a Registry no-resolution (slug_not_registered, for the launcher)"
+  ansible.builtin.set_fact:
+    consumer_preflight_outcome_hint: >-
+      {{ 'slug_not_registered'
+         if (consumer_registry_resolve.stderr | default('')) is search('HALT \\((absent|decommissioned)\\)')
+         else 'run_failed' }}
+  changed_when: false
+  when: consumer_registry_resolve.rc != 0
 - name: "Preflight | Halt fail-closed on any Registry no-resolution (Req 2.2/2.4/2.5)"
   ansible.builtin.assert:
     that:
@@ -502,6 +556,11 @@
   changed_when: false
   failed_when: false
 
+- name: "Preflight | Classify missing ledger rows (ledger_rows_missing, for the launcher: exit 7, remedy register)"
+  ansible.builtin.set_fact:
+    consumer_preflight_outcome_hint: ledger_rows_missing
+  changed_when: false
+  when: consumer_ledger_check.rc == 3
 - name: "Preflight | Fail closed naming the EXACT ledger rows to commit (Req 2.2/2.4)"
   ansible.builtin.assert:
     that:
@@ -540,27 +599,6 @@
     - (consumer_manifest.secrets is defined) or (consumer_manifest.database is defined)
     - (openbao_addr | default('') | trim) | length > 0
 
-- name: "Preflight | Halt fail-closed if OpenBao is sealed/unreachable (Req 9.2)"
-  ansible.builtin.assert:
-    that:
-      # rc 0 (unsealed) or rc 2 (sealed-but-reachable) both indicate a REACHABLE
-      # OpenBao; only an unreachable/timeout (rc not in {0,2}) or an explicitly
-      # sealed status halts. A sealed OpenBao cannot serve the secret writes, so
-      # treat sealed as unavailable for onboarding (Req 9.2).
-      - "consumer_openbao_probe.rc == 0"
-      - "not ((consumer_openbao_probe.stdout | default('{}') | from_json).sealed | default(true) | bool)"
-    fail_msg: >-
-      OpenBao is unavailable (sealed or unreachable) within the bounded probe
-      timeout ({{ dependency_probe_timeout }}s). The per-project DB password and
-      OIDC client secret writes depend on it. Bring OpenBao up/unseal it ONLY via
-      its own `ansible/playbooks/svc-07-bootstrap.yml` automated path (never raw
-      ssh/docker/pct), then re-run. Nothing was provisioned (Req 9.2, 9.5, 9.6).
-    success_msg: "OpenBao is reachable and unsealed."
-    quiet: true
-  when:
-    - (consumer_manifest.secrets is defined) or (consumer_manifest.database is defined)
-    - (openbao_addr | default('') | trim) | length > 0
-
 # --- ZITADEL probe: needed only when the manifest declares sso. Bounded
 #     read-only health GET. ---
 - name: "Preflight | Probe ZITADEL (bounded, read-only health GET) — when sso declared"
@@ -582,6 +620,117 @@
   retries: "{{ consumer_probe_retries | int }}"
   delay: "{{ consumer_probe_retry_delay | int }}"
   when: consumer_manifest.sso is defined
+
+# === 6b. Dependency closure (manifest-apply-entrypoint AP-DEP, ADR-0032) ======
+# The platform services the declared blocks need are computed from scripts/installer/consumer-dependency-graph.yaml
+# (consumer_closure.py, pure). Each one has file-mediated proof of installation (its generated inventory) and, where a
+# probe exists above, a probe result. A service whose evidence is absent is `missing_platform_service` with the exact
+# install command; one that is installed and does not answer is `platform_service_unreachable`. Every missing service is
+# reported, in install order, before anything is provisioned. The platform foundation is proved by the VNet and route
+# checks of section 5b, which fail on their own, so its evidence here is already established.
+- name: "Preflight | Stat the platform root CA (a conditional edge of the dependency graph)"
+  ansible.builtin.stat:
+    path: "{{ consumer_repo_root }}/{{ consumer_root_ca_file }}"
+  register: consumer_root_ca_stat
+- name: "Preflight | Compute the dependency closure of the declared blocks"
+  ansible.builtin.command:
+    argv: >-
+      {{ [consumer_venv_python, consumer_closure_helper, 'compute',
+          '--environment', consumer_manifest_result.environment]
+         + (['--root-ca-present'] if consumer_root_ca_stat.stat.exists else [])
+         + (['--skip', 'SVC-07'] if ((openbao_addr | default('')) | trim | length == 0) else []) }}
+    stdin: "{{ consumer_manifest | to_json }}"
+  args:
+    chdir: "{{ consumer_repo_root }}"
+  register: consumer_closure_compute
+  changed_when: false
+- name: "Preflight | Read the required platform services"
+  ansible.builtin.set_fact:
+    consumer_closure_required: "{{ consumer_closure_compute.stdout | from_json }}"
+- name: "Preflight | Stat the installation evidence of each required service (read-only)"
+  ansible.builtin.stat:
+    path: "{{ consumer_repo_root }}/{{ item.evidence.path }}"
+  loop: "{{ consumer_closure_required | selectattr('evidence.type', 'equalto', 'file') | list }}"
+  loop_control:
+    label: "{{ item.node }}"
+  register: consumer_closure_evidence
+# What each existing probe found. A probe task that was skipped has no rc or status, so "ran" is false and the service
+# is simply not probed (an unwired OpenBao, or sso not declared).
+- name: "Preflight | Collect the evidence and the probe results per required service"
+  ansible.builtin.set_fact:
+    consumer_evidence_nodes: >-
+      {{ (consumer_closure_required | selectattr('evidence.type', 'equalto', 'api') | map(attribute='node') | list)
+         + (consumer_closure_evidence.results | selectattr('stat.exists') | map(attribute='item.node') | list) }}
+    consumer_openbao_ran: "{{ consumer_openbao_probe.rc is defined }}"
+    consumer_zitadel_ran: "{{ consumer_zitadel_probe.status is defined }}"
+- name: "Preflight | Judge the probes"
+  ansible.builtin.set_fact:
+    consumer_openbao_ok: >-
+      {{ consumer_openbao_ran and consumer_openbao_probe.rc == 0
+         and not ((consumer_openbao_probe.stdout | default('{}', true) | from_json).sealed | default(true) | bool) }}
+    consumer_zitadel_ok: "{{ consumer_zitadel_ran and consumer_zitadel_probe.status == 200 }}"
+- name: "Preflight | Classify the dependencies (missing versus unreachable)"
+  ansible.builtin.command:
+    argv: >-
+      {{ [consumer_venv_python, consumer_closure_helper, 'classify', '--cluster-env-file', cluster_env_file,
+          '--environment', consumer_manifest_result.environment]
+         + (['--root-ca-present'] if consumer_root_ca_stat.stat.exists else [])
+         + (consumer_evidence_nodes | map('regex_replace', '^', '--evidence=') | list)
+         + (['--probe-ok=SVC-07'] if (consumer_openbao_ran and consumer_openbao_ok) else [])
+         + (['--probe-failed=SVC-07'] if (consumer_openbao_ran and not consumer_openbao_ok) else [])
+         + (['--probe-ok=SVC-06'] if (consumer_zitadel_ran and consumer_zitadel_ok) else [])
+         + (['--probe-failed=SVC-06'] if (consumer_zitadel_ran and not consumer_zitadel_ok) else []) }}
+    stdin: "{{ consumer_closure_required | to_json }}"
+  args:
+    chdir: "{{ consumer_repo_root }}"
+  register: consumer_closure_classify
+  changed_when: false
+- name: "Preflight | Read the closure outcome"
+  ansible.builtin.set_fact:
+    consumer_closure_outcome: "{{ consumer_closure_classify.stdout | from_json }}"
+- name: "Preflight | Halt fail-closed on a missing or unreachable platform service (AP-DEP-04)"
+  ansible.builtin.assert:
+    that:
+      - "consumer_closure_outcome.outcome == 'ok'"
+    fail_msg: >-
+      {{ 'missing_platform_service' if consumer_closure_outcome.outcome == 'missing'
+         else 'platform_service_unreachable' }}: a platform service the declared blocks need is
+      {{ 'not installed' if consumer_closure_outcome.outcome == 'missing' else 'not answering' }}.
+      {% for entry in (consumer_closure_outcome.errors_by_block | dict2items) %}
+      {% for error in entry.value %}
+      [{{ entry.key }}] {{ error.code }} {{ error.context.service }}: {{ error.message }}
+      {% if error.remedy.command %}
+      Install it, then run this again: {{ error.remedy.command }}
+      {% else %}
+      {{ error.remedy.description }}
+      {% endif %}
+      {% endfor %}
+      {% endfor %}
+      Install a missing service ONLY through its own bootstrap playbook (never raw ssh/docker/pct).
+      Nothing was provisioned (Req 9.2, 9.3, 9.5, 9.6).
+    success_msg: "Every required platform service is installed and answers."
+    quiet: true
+# --- The per-service halts below are the original checks (Req 9.2, 9.3); the closure above reports first. ---
+- name: "Preflight | Halt fail-closed if OpenBao is sealed/unreachable (Req 9.2)"
+  ansible.builtin.assert:
+    that:
+      # rc 0 (unsealed) or rc 2 (sealed-but-reachable) both indicate a REACHABLE
+      # OpenBao; only an unreachable/timeout (rc not in {0,2}) or an explicitly
+      # sealed status halts. A sealed OpenBao cannot serve the secret writes, so
+      # treat sealed as unavailable for onboarding (Req 9.2).
+      - "consumer_openbao_probe.rc == 0"
+      - "not ((consumer_openbao_probe.stdout | default('{}') | from_json).sealed | default(true) | bool)"
+    fail_msg: >-
+      OpenBao is unavailable (sealed or unreachable) within the bounded probe
+      timeout ({{ dependency_probe_timeout }}s). The per-project DB password and
+      OIDC client secret writes depend on it. Bring OpenBao up/unseal it ONLY via
+      its own `ansible/playbooks/svc-07-bootstrap.yml` automated path (never raw
+      ssh/docker/pct), then re-run. Nothing was provisioned (Req 9.2, 9.5, 9.6).
+    success_msg: "OpenBao is reachable and unsealed."
+    quiet: true
+  when:
+    - (consumer_manifest.secrets is defined) or (consumer_manifest.database is defined)
+    - (openbao_addr | default('') | trim) | length > 0
 
 - name: "Preflight | Halt fail-closed if ZITADEL is unreachable (Req 9.3)"
   ansible.builtin.assert:

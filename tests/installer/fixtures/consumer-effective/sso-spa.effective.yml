@@ -1,0 +1,20 @@
+# Golden effective manifest for docs/examples/consumer-manifests/sso-spa.yml (platform domain platform.example.test).
+# Reviewed by hand: derived values, defaults and resolved substitutions. A change here is a contract change.
+schema_version: 2
+slug: example-spa
+sso:
+  app_registrations:
+  - name: example-spa-web
+    app_type: public-spa
+    redirect_uris:
+    - https://example-spa.platform.example.test/oauth/callback
+    dev_mode: false
+    auth_method: none
+  roles:
+  - owner
+  - collaborator
+  - key: observer
+    display_name: Observer
+  default_role: observer
+  project_role_assertion: true
+  org_name: proj-example-spa

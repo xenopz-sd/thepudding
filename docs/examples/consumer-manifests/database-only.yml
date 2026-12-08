@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 2a: database-only (defaults)
+# Demonstrates: the `database` block with every default. `database: {}` is valid in v2 and
+#   means engine postgres, tier small, db_name example_db, db_role example_db_app
+#   (MC-DER-04). Compare database-only-explicit.yml, which sets every field.
+# Expected handoff: database-only.handoff.yml
+# Placeholders only: the slug is an example, not a registered project.
+
+schema_version: 2
+slug: example-db
+
+database: {}

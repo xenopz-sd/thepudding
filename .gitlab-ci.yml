@@ -72,6 +72,11 @@ cache:
 .py-base:
   image: "$PYTHON_IMAGE"
   stage: test
+  # The scheduled pipeline on main exists only to run registry:merge (it has its own rules); it must not run the test suites every few minutes.
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - when: on_success
   before_script:
     - python --version
     - python -m pip install --upgrade pip
@@ -177,6 +182,35 @@ syntax:ansible:
       done
       exit $rc
 
+# --- Registration merge gate (manifest-apply-entrypoint AP-REG-04, MC-SEC-07) -----
+# Runs only on merge requests from `onboard/<slug>` (a registration) or `ledger/<slug>` (host-index rows for a registered slug),
+# both opened by `consumer_apply.py register`. The rules live in
+# scripts/installer/consumer_registry_gate.py with offline tests; this job only calls it, against the CURRENT target branch.
+# REQUIRED since slice S15b (AT-LV-08 passed): a failing rule fails the pipeline, and `registry:merge` below runs only after it passed.
+# Credential-free like the rest of this file.
+registry:gate:
+  extends: .py-base
+  variables:
+    GIT_DEPTH: "0"  # the gate merges the head into the current target (git merge-tree), which needs the merge base
+  rules:
+    - if: >-
+        $CI_PIPELINE_SOURCE == "merge_request_event" &&
+        $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^(onboard|ledger)\//
+  script:
+    - git fetch --no-tags origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - python scripts/installer/consumer_registry_gate.py --target-ref "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+# The unattended merge (slice S15b, AP-REG-05, decision D3 a). It runs only in a SCHEDULED pipeline on `main`, so the protected variable
+# REGISTRY_MERGE_TOKEN never reaches a pipeline that a merge request can edit. It re-runs the gate from main's own code against each open
+# onboard/* or ledger/* request, then merges with the gated sha. Create a pipeline schedule on `main` (for example every 5 minutes).
+# Without the token the job fails and a human merges.
+registry:merge:
+  extends: .py-base
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "main"'
+  script:
+    - python scripts/ci/registry_merge.py
 # --- Root_Discovery (ci-offline-gate-hardening) ------------------------------
 # Enumerate every Terraform_Root under infra/ by the backend-block marker — NO
 # hardcoded list, so a newly-added root is validate-checked with no edit here.
@@ -198,6 +232,10 @@ terraform:fmt-validate:
     name: "hashicorp/terraform:$TERRAFORM_VERSION"
     entrypoint: [""]
   stage: test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - when: on_success
   needs:
     - discover:tf-roots          # consume the Root_Discovery root list (no hardcoded list)
   script:

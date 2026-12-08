@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 7: full-dronefleet
+# Demonstrates: every block in one manifest (database, sso, secrets, workload, expose,
+#   object_storage). The values are those of the real project in
+#   infra/projects/dronefleet/consumer-manifest.yml, with two differences:
+#     1. `schema_version: 2` is added (the real file is v1 and has no such key).
+#     2. An `expose` block is added, because the real manifest has none and this example must
+#        show all six blocks. The real manifest is not changed.
+#   The derivable fields (db_name, db_role, org_name, policy, path, auth_method) are kept as in
+#   the real file. Each equals its derived value, so the manifest stays valid and could drop them.
+#   The redirect URI is a literal here, as in the real file. It equals
+#   https://${expose.host}.${platform_domain}/oauth/callback, because the host defaults to the slug.
+# Expected handoff: full-dronefleet.handoff.yml
+# Placeholders only: platform.example.test is not a real domain.
+
+schema_version: 2
+slug: dronefleet
+
+database:
+  db_name: dronefleet
+  db_role: dronefleet_app
+  engine: postgres
+  tier: small
+
+sso:
+  org_name: proj-dronefleet
+  app_registrations:
+    - name: dronefleet-spa
+      app_type: public-spa
+      auth_method: none
+      redirect_uris: ["https://dronefleet.platform.example.test/oauth/callback"]
+    - name: dronefleet-api
+      app_type: api
+      auth_method: jwt-profile
+
+secrets:
+  policy: policy-dronefleet
+  path: secret/data/dronefleet
+  workload_token_ttl: 3600
+  workload_token_max_ttl: 14400
+  secret_id_ttl: 86400
+  secret_id_num_uses: 0
+
+workload:
+  enabled: true
+  tier: small
+  count: 1
+
+expose:
+  enabled: true
+  port: 8080
+  tls: terminate
+  health_path: /
+
+object_storage:
+  buckets: [artifacts]

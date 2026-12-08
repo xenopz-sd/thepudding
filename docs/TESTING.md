@@ -670,6 +670,8 @@ Depth: [SVC-17/18 install runbook](../infra/projects/svc-17-18-observability/INS
 
 ### 6. SVC-10 re-run, then a project
 
+> **From v0.19.0:** the project step is `consumer_apply.py register` then `apply` (see the [apply reference](CONSUMER-APPLY-REFERENCE.md)), and the separate `hello-workload-deploy.yml` run no longer registers the route. The commands below are the v0.18.0 flow and still work. A registration merge request is checked by the CI gate described in the apply reference and merged by the scheduled `registry:merge` job when the operator has set it up, otherwise by a person.
+
 <!-- doctest: requires-infra -->
 <!-- cwd: . -->
 ```bash
@@ -1411,6 +1413,8 @@ so a dry-run **today** allocates **VLAN 103** (`max(100, 101, 102) + 1`). The
 registry (`max(default 99) + 1 = 100`), not the current one. **The number you see
 depends on the current registry contents.**
 
+> **From v0.19.0:** `consumer_apply.py register` opens the merge request itself, with the derived host-index rows and the `_TEMPLATE/` copy, and the scheduled `registry:merge` job merges it when the gate's rules hold ([registration](CONSUMER-APPLY-REFERENCE.md#registration)). The dry run below is unchanged.
+
 ### `--no-mr` vs a real onboarding, and scratch vs real registry
 
 - **`--no-mr`** allocates + appends locally and opens **no** merge request. A real
@@ -1420,6 +1424,50 @@ depends on the current registry contents.**
   `--registry` pointed at a scratch copy would append to the **real**
   `projects.yaml` — the dry run above uses the scratch copy precisely to avoid
   that.
+
+---
+
+## Consumer manifest, handoff and apply tests
+
+> **From v0.19.0.** The layers below are implemented and their tests pass offline in CI. The lock tests are in `test_consumer_apply_launcher.py`,
+> the result tests in the launcher, register and resources test files, and the `plan`/`status` reader and read-only tests in `test_consumer_plan_contract.py`.
+> The older consumer tests (`tests/installer/test_consumer_manifest.py`, `test_consumer_manifest_properties.py`, `test_consumer_expose_route_wiring.py`,
+> `test_consumer_handoff_org_id.py`, `test_consumer_clean_slate_workload.py`, `test_consumer_preflight_zitadel_probe_retry.py`) still run unchanged (the
+> shared-symbol rule). A failure there is a changed expectation to list in the spec's `tasks.md`, never a silent edit.
+
+The authoritative plans are the three `test-matrix.md` files and the end-to-end scenario. This page only says where each layer runs.
+Every row below is **offline** (no cluster, no network, no secret) and blocks merge, except the last two.
+
+| Layer | What it proves | Files under `tests/installer/` |
+|---|---|---|
+| Unit and property tests of the validator | One positive and one negative case per cross-field rule and error code. Hypothesis: schema-built manifests validate, a single-field mutation gives exactly the expected code, injection strings (`{{ 7*7 }}`, `$(id)`, `../x`) are rejected in every string field, derivation is injective, output is deterministic. | `test_consumer_manifest_v2_rules.py`, `test_consumer_manifest_v2_properties.py`, `test_consumer_substitution.py`, `test_consumer_derivation_names.py` |
+| JSON Schema conformance | The schemas are valid draft 2020-12, use no forbidden keyword, every keyword maps to a stable code, every produced code is in the catalogue and every catalogued code is produced, a baseline blocks removal or rename. Handoff fixtures validate, and a value-bearing key or an inconsistent status is rejected. | `test_consumer_manifest_schema.py`, `test_consumer_manifest_code_catalogue.py`, `test_consumer_handoff_schema.py` |
+| Parity | Each derivation and each schema default equals the role default it mirrors. The slug accepts and rejects the same set in the three modules. The reserved hosts equal the hosts the handoff reports. | `test_consumer_derivation_parity.py`, `test_consumer_handoff_parity.py` |
+| Golden examples | Every valid example in [`docs/examples/consumer-manifests/`](examples/consumer-manifests/README.md) validates, every invalid one fails with exactly the codes and paths in its `.errors.yml`, and the builder reproduces each `.handoff.yml` from facts. | `test_consumer_manifest_examples.py`, `test_consumer_handoff_build.py`, `test_consumer_handoff_example.py` |
+| Negative and security | Reserved names, cross-project uniqueness, quotas, environment-gated flags, a missing or invalid policy fails closed, no secret value anywhere in the handoff (sentinel values placed in every role-facing fact), no token on argv. | `test_consumer_policy.py`, `test_consumer_handoff_secret_free.py`, `test_consumer_apply_no_token_on_argv.py` |
+| CLI, output and compatibility | Exit codes 0 to 3 of the validator and 0 to 10 of apply, JSON-only stdout, byte-identical output on two runs, `dronefleet` stays valid as v1 and v2, preflight calls the CLI. | `test_consumer_manifest_cli.py`, `test_consumer_manifest_compat.py`, `test_consumer_apply_launcher.py` |
+| Idempotent re-run, locking, plan and status | A second apply changes nothing and leaves the handoff unchanged. The lock uses a real `flock`: the same slug exits at once, a different slug waits, a killed holder leaves no stale lock. `plan` and `status` write nothing. | `test_consumer_plan_contract.py`, `test_consumer_handoff_write.py` |
+| Dependencies and degraded mode | The closure is complete before any mutation, reports every missing service in install order with the exact command, never reports an internal dependency, and distinguishes "not installed" (exit 4) from "installed and silent" (exit 8) for each probe. | `test_consumer_closure.py`, `test_consumer_preflight_closure_wiring.py` |
+| Runtime wiring and teardown parity | The apply entry point, the ready guest and `expose` at apply are wired to the real roles, the route has one writer, and the consumer clean-slate removes every resource class that apply creates. | `test_runtime_wiring_contract.py` (extended), `test_consumer_bootstrap_apply_wiring.py`, `test_consumer_expose_apply.py`, `test_consumer_ready_guest.py`, `test_apply_teardown_parity.py` |
+| Registration gate | Each rule of the auto-merge gate rejects its failing case, including a changed `.tf` byte, against a fake GitLab. | `test_consumer_register.py`, `test_consumer_registry_gate.py` |
+| Documentation | The manifest reference matches the schema, the AI guide has the sections the end-to-end scenario needs, every embedded example validates, its error-code table equals the result schema enum, and its reader snippet passes the reader contract. The handoff and apply references match their schemas and tables. | `test_consumer_manifest_reference_matches_schema.py`, `test_consumer_ai_guide.py`, `test_consumer_handoff_reader_contract.py` |
+| **Live acceptance per block** (`requires-infra`) | A real apply on a throwaway cluster for each block and operation, the registration gate on a throwaway GitLab project, the refresh round trip. Not a merge gate. | status per row: `manifest-apply-entrypoint/validation.md` section 6 and `consumer-handoff-artifact/validation.md` section 7 (the matrices' "Live rows" |
+| **End-to-end AI scenario** (`requires-infra`, needs a model) | A generative-AI agent given only the AI guide and the manifest schema writes a manifest, validates, applies, reads the handoff, deploys a supplied sample app, and the app reaches its database, signs a user in, writes to a bucket and answers on its exposed URL. Attempt budget, pass criteria and measurements are fixed in the scenario. | [`e2e-ai-scenario.md`](../.kiro/specs/manifest-apply-entrypoint/e2e-ai-scenario.md) |
+
+Run a layer with the project virtualenv, one test root at a time:
+
+<!-- doctest: display-only -->
+```bash
+~/venv/devinfra/bin/python -m pytest tests/installer/test_consumer_manifest_v2_rules.py tests/installer/test_consumer_manifest_cli.py
+```
+
+**Documentation checks that run today** (offline): the [handoff reference](CONSUMER-HANDOFF-REFERENCE.md#checking-this-page) checks its field tables and the example handoffs against the reviewed draft schema, and the
+[examples README](examples/consumer-manifests/README.md#check-the-expected-handoffs) validates every `*.handoff.yml`.
+
+**Live rows and authorization.** A live run follows the Agent Live-Test Authorization rules in
+[`testing-strategy.md`](../.kiro/steering/testing-strategy.md): the cluster must be listed in `scripts/installer/throwaway-clusters.yml` and armed by a human, the parameters come only from `.env.throwaway`, and it never runs in CI,
+acceptance or production. A live row is `requires_infra`, deselected by default by `pytest.ini`, and linked to a tracked backlog entry as `spec-lifecycle.md` requires. One open point remains: how to induce an
+"installed but silent" service without a hand-driven state change. The registration-gate test ran on a throwaway GitLab project that the operator authorized for it (AT-LV-08).
 
 ---
 
@@ -1433,6 +1481,8 @@ depends on the current registry contents.**
 | [`infra/projects/_TEMPLATE/README.md`](../infra/projects/_TEMPLATE/README.md) | The per-project Terraform root template. |
 | [SVC-07 install runbook](../infra/projects/svc-07-secrets-manager/INSTALL-RUNBOOK.md) | The reference provision-then-test walkthrough (OpenBao primary + Transit unsealer), consumed by the SVC-07 live-test steps above. |
 | [SVC-06 install runbook](../infra/projects/svc-06-identity-provider/INSTALL-RUNBOOK.md) | ZITADEL bring-up incl. the zero-human-token org-provision mint (the provisioning PAT is minted at first-init and stored in OpenBao; §A.2). |
+| [Consumer journey](CONSUMER-JOURNEY.md#provision-then-test-from-an-empty-cluster-to-a-working-app) | The provision-then-test walkthrough of the consumer path: declare, validate, register, plan, apply, read the handoff, deploy the app, check it. |
+| [Consumer apply reference](CONSUMER-APPLY-REFERENCE.md) / [handoff reference](CONSUMER-HANDOFF-REFERENCE.md) | The commands, exit codes and the handoff file that the tests above prove. |
 | [SVC-01](../infra/projects/svc-01-sql-database/INSTALL-RUNBOOK.md) / [SVC-09](../infra/projects/svc-09-reverse-proxy/INSTALL-RUNBOOK.md) install runbooks | The other implemented services' provision-then-test walkthroughs (PostgreSQL; Traefik reverse proxy). |
 | `.kiro/specs/<feature>/validation.md` | Per-feature requirement→evidence maps and test-execution results. |
 | [`.kiro/steering/testing-strategy.md`](../.kiro/steering/testing-strategy.md) | The authoritative testing-requirements policy (categories, coverage, determinism). |

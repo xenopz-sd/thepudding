@@ -83,7 +83,9 @@ _PREFIX_EXHAUSTION = "EXHAUSTION"
 #: A project slug is lowercase, hyphen-separated alphanumeric segments, and at
 #: most 20 characters (PF §4). It must start and end with an alphanumeric so a
 #: leading/trailing/doubled hyphen is rejected.
-_SLUG_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+# `\Z`, not `$`: in Python `$` also matches before a trailing newline, so "ab\n" would be accepted
+# (found by the slug parity test of manifest-v2-contract, MC-CAN-03).
+_SLUG_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\Z")
 _SLUG_MAX_LEN = 20
 
 #: Default location of the registry relative to this script:

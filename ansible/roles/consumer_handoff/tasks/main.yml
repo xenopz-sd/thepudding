@@ -240,7 +240,8 @@
 - name: "Handoff | Resolve the absolute Cluster_Env_File path + banner fields"
   ansible.builtin.set_fact:
     consumer_cluster_env_abspath: >-
-      {{ (consumer_repo_root ~ '/' ~ cluster_env_file) | ansible.builtin.realpath }}
+      {{ (cluster_env_file if (cluster_env_file is match('^/')) else (consumer_repo_root ~ '/' ~ cluster_env_file))
+         | ansible.builtin.realpath }}
   changed_when: false
 
 - name: "Handoff | Print the Developer B completion summary banner"
@@ -321,6 +322,14 @@
         if (consumer_manifest.expose.enabled | default(false) | bool) else '' }}
       - "============================================================"
 
+# manifest-apply-entrypoint S12 (HO-FILE-03, HO-FILE-10): the one writer of the handoff file. It runs after the legacy
+# summary above (kept, with its tests, until the file replaces it) and prints the banner rendered from the file.
+- name: "Handoff | Write the handoff file and print its banner"
+  ansible.builtin.include_tasks: write.yml
+  vars:
+    consumer_handoff_exit_code: 0
+    consumer_handoff_failed_phase: ""
+    consumer_handoff_write_strict: true
 - name: "Handoff | INFO — Phase 4 complete"
   ansible.builtin.debug:
     msg: "INFO: Phase 4 (Health/Handoff) complete for '{{ project_slug }}'. Onboarding succeeded."

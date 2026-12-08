@@ -107,3 +107,11 @@ route_backend_root_cas: ""
 # An http(s) URL Traefik asks to authorize each request; names of response headers to pass to the backend.
 route_forward_auth_address: ""
 route_forward_auth_response_headers: []
+# present (default): render the fragment. absent: remove this project's fragment (apply, expose.enabled: false, and
+# clean-slate). Any other value renders nothing and removes nothing.
+traefik_route_state: present
+# Owner and group of the fragment directory and file on the Traefik guest. Only an offline test changes it.
+traefik_route_owner: root
+# How the delegated tasks reach the Traefik guest. Named explicitly (live E2E L1 finding): a caller in a localhost play
+# (consumer_expose) would otherwise inherit `local` and write on the control node. The offline tests set `local`.
+traefik_guest_connection: ssh

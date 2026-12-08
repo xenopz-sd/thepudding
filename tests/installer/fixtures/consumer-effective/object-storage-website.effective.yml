@@ -1,0 +1,10 @@
+# Golden effective manifest for docs/examples/consumer-manifests/object-storage-website.yml (platform domain platform.example.test).
+# Reviewed by hand: derived values, defaults and resolved substitutions. A change here is a contract change.
+schema_version: 2
+slug: example-site
+object_storage:
+  buckets:
+  - assets
+  - docs
+  website:
+  - docs

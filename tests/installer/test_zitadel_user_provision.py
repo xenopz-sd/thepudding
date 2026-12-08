@@ -282,3 +282,34 @@ def test_cli_remove_for_an_absent_org_is_a_noop(monkeypatch, capsys):
     monkeypatch.setattr(up, "ZitadelClient", lambda *a, **k: z)
     rc = up.main(["--base-url", "https://x", "remove-usermgr", "--org", "no-such-org"])
     assert rc == 0 and json.loads(capsys.readouterr().out)["org_absent"] is True
+
+
+# --------------------------------------------------------------------------- #
+# remove-org (clean per-slug reset; DELETE /v2/organizations/{id}, ZITADEL v2 OrganizationService)
+# --------------------------------------------------------------------------- #
+class OrgFake(FakeZitadel):
+    def _request(self, method, path, body=None, *, org_id=None):
+        if method == "DELETE" and path.startswith("/v2/organizations/"):
+            self.calls.append((method, path, body, org_id))
+            org_id_ = path.rsplit("/", 1)[1]
+            self.orgs = {name: oid for name, oid in self.orgs.items() if oid != org_id_}
+            return 200, {"deletionDate": "2026-12-02T00:00:00Z"}
+        return super()._request(method, path, body, org_id=org_id)
+
+
+def test_remove_org_deletes_only_the_named_org_then_is_idempotent():
+    z = OrgFake("INSTANCE")
+    out = up.remove_org(z, "proj-x")
+    assert out == {"org_name": "proj-x", "removed": True, "already_absent": False}
+    assert z.calls == [("DELETE", f"/v2/organizations/{OWN}", None, None)]
+    assert "proj-y" in z.orgs and "proj-x" not in z.orgs
+    again = up.remove_org(z, "proj-x")
+    assert again == {"org_name": "proj-x", "removed": False, "already_absent": True} and len(z.calls) == 1
+
+
+def test_remove_org_refuses_a_name_outside_the_project_namespace():
+    z = OrgFake("INSTANCE")
+    for name in ("ZITADEL", "proj-", "proj-shared-zitadel", "../x", "Proj-X"):
+        with pytest.raises(ValueError):
+            up.remove_org(z, name)
+    assert z.calls == []

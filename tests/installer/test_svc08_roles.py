@@ -171,3 +171,19 @@ def test_clean_slate_skips_openbao_steps_when_the_guest_is_gone():
     probe = next(t for t in _tasks(ROLES / "svc08_clean_slate" / "tasks" / "main.yml")
                  if t.get("register") == "svc08_cs_openbao_reachable")
     assert probe.get("ignore_errors") is True and "failed_when" not in probe  # failed_when:false hides the timeout
+
+
+def test_pki_trust_refreshes_the_trust_store_inside_the_role():
+    """Live E2E L1 finding: a handler runs only at the END of the play, so a later role in the same play (consumer_ready_guest's
+    TLS check) saw the root copied but not trusted, failed, and the handler never ran. A re-run then found the file unchanged and
+    never refreshed. The refresh is a task in the role, run when the copy changed OR the trust-store entry is missing."""
+    tasks = list(_tasks(ROLES / "pki_trust" / "tasks" / "main.yml"))
+    names = [t.get("name", "") for t in tasks]
+    assert not any("notify" in t for t in tasks), "no deferred handler: later tasks in the same play rely on the trust store"
+    refresh = [t for t in tasks if (t.get("ansible.builtin.command") or {}) == "update-ca-certificates"
+               or (t.get("ansible.builtin.command") or {}).get("argv") == ["update-ca-certificates"]]
+    assert len(refresh) == 1, names
+    when = " ".join(refresh[0]["when"] if isinstance(refresh[0]["when"], list) else [refresh[0]["when"]])
+    assert "changed" in when and "stat.exists" in when, when
+    install = names.index("pki_trust | Install the platform root certificate (public)")
+    assert install < names.index(refresh[0]["name"])

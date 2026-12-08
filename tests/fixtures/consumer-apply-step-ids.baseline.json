@@ -1,0 +1,27 @@
+{
+  "_comment": "Step ids of the apply path that are committed (manifest-apply-entrypoint AP-PART-02). A committed id is never renamed or removed. A new id is appended here in the change that adds it.",
+  "step_ids": [
+    "network_slice",
+    "gateway",
+    "db_infra",
+    "db_inventory",
+    "workload_infra",
+    "workload_inventory",
+    "l3_reachability",
+    "openbao_isolation",
+    "db_credential_bridge",
+    "workload_approle",
+    "refresh_identity",
+    "sso_org",
+    "object_storage",
+    "s3_bridge",
+    "oidc_bridge",
+    "ready_guest",
+    "credential_staging",
+    "agent_sidecar",
+    "route_registration",
+    "app_probe",
+    "ready_checks",
+    "handoff_write"
+  ]
+}

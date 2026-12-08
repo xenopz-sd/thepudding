@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 1: minimal
+# Demonstrates: the smallest valid v2 manifest. Only `schema_version` and `slug` are set, so no
+#   block is provisioned and apply reports "nothing to do" (MC-DER-06).
+# Expected handoff: minimal.handoff.yml
+# Placeholders only: the slug is an example, not a registered project.
+
+schema_version: 2
+slug: example-minimal

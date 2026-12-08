@@ -1,0 +1,12 @@
+---
+# step.yml: record that one step of the apply path passed (AP-PART-02).
+# Call it after the step's last task, with consumer_step_id (a catalogue id) and optionally
+# consumer_step_changed (true when the step changed something). A step that was skipped because its
+# block is not declared is not recorded: the catalogue decides which steps apply.
+- name: "Facts | Record step {{ consumer_step_id }}"
+  ansible.builtin.set_fact:
+    consumer_apply_recorded: >-
+      {{ consumer_apply_recorded | default({})
+         | combine({consumer_step_id: {'state': consumer_step_state | default('done'),
+                                       'changed': (consumer_step_changed | default(false)) | bool}}) }}
+  changed_when: false

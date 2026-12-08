@@ -113,3 +113,18 @@ consumer_db_agent_mapping:
 # generated inventory; it targets hosts: garage, not localhost).
 consumer_garage_bucket_provision_playbook: ansible/playbooks/garage-bucket-provision.yml
 consumer_svc03_inventory: ansible/inventory/svc-03-object-storage.generated.yml
+# The OpenBao container name and the connection used to reach the primary for the bridge tasks (tasks/bridge.yml).
+# Defaults match the other `docker exec` tasks of this role. Offline tests override the connection to `local`.
+consumer_bridge_container: openbao-openbao-1
+consumer_bridge_connection: ssh
+# Where the workload guest keeps the staged secret_id (HO-CRED-02). The mint decision reads its modification time.
+consumer_staged_secret_id_path: "/etc/openbao-workload/{{ project_slug }}/{{ project_slug }}-workload-secret-id"
+# The refresh-credential action sets this true so the AppRole step always mints (slice S16).
+consumer_force_mint: false
+# The child playbook that makes the workload guest ready (slice S10) and the generated inventory it runs against.
+consumer_ready_playbook: ansible/playbooks/consumer-workload-ready.yml
+consumer_workload_inventory: "ansible/inventory/{{ project_slug }}-workload.generated.yml"
+# The credential-refresh identity (AP-CRED-03): the token file beside the AppRole files, and the token period (720 h, an
+# assumption to confirm: the handoff spec lists it as such).
+consumer_refresh_token_file: "{{ consumer_workload_creds_dir }}/{{ project_slug }}-refresh-token"
+consumer_refresh_token_period: 2592000

@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 9: duplicate-key (INVALID)
+# Demonstrates: duplicate keys are rejected at every depth (MC-CAN-04, XF-03). A YAML parser
+#   silently keeps the last of two identical keys, so without this check the first `tier` and the
+#   first `database` block would be dropped without a warning. This file has one nested duplicate
+#   (`tier` inside `database`) and one top-level duplicate (`database`).
+# Expected errors: duplicate-key.errors.yml
+# Today (v1 validator): only the top-level duplicate is detected.
+
+schema_version: 2
+slug: example-dup
+
+database:
+  tier: small
+  tier: medium
+
+database:
+  engine: postgres

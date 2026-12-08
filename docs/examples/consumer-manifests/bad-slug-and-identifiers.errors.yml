@@ -1,0 +1,45 @@
+# Expected validation result for bad-slug-and-identifiers.invalid.yml (manifest-v2-contract).
+# Tests match on `code`, `severity` and `path`. `message` and `hint` are illustrative.
+# Errors are in source order (MC-OUT-01). Rules that need a valid slug are skipped (MC-XF-03), so
+# the bad slug does not add follow-on errors.
+
+manifest: bad-slug-and-identifiers.invalid.yml
+invocation:
+  environment: prod
+  platform_domain: platform.example.test
+  projects_dir: an empty directory
+expected:
+  valid: false
+  exit_code: 1
+  errors:
+    - code: pattern_violation
+      severity: error
+      path: /slug
+      message: "Slug must be lowercase letters, digits and single hyphens, at most 20 characters."
+      hint: 'value must match ^[a-z0-9]+(-[a-z0-9]+)*$'
+      context: {pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'}
+    - code: pattern_violation
+      severity: error
+      path: /sso/app_registrations/0/name
+      message: "Application name must be a lowercase label of at most 64 characters."
+      hint: 'value must match ^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'
+      context: {pattern: '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'}
+    - code: pattern_violation
+      severity: error
+      path: /sso/roles/0
+      message: "Role key may contain only letters, digits and the characters _ . : -."
+      hint: 'value must match ^[A-Za-z0-9_.:-]{1,200}$'
+      context: {pattern: '^[A-Za-z0-9_.:-]{1,200}$'}
+    - code: pattern_violation
+      severity: error
+      path: /object_storage/buckets/0
+      message: "Bucket purpose must be lowercase letters and digits only."
+      hint: 'value must match ^[a-z0-9]{1,32}$'
+      context: {pattern: '^[a-z0-9]{1,32}$'}
+    - code: pattern_violation
+      severity: error
+      path: /expose/host
+      message: "Host must be a bare DNS label without dots."
+      hint: 'value must match ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+      context: {pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+  warnings: []

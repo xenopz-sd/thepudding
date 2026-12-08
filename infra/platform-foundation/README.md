@@ -445,3 +445,18 @@ sequenceDiagram
   CI/CD protected + masked variables (PF FR-8) — never committed, never echoed.
 - **Deployment-unit convention:** SDN resources are API-managed Terraform
   objects; no Docker/Compose or host ports are involved at this layer.
+
+## Registration merge requests (`consumer_apply.py register`, manifest-apply-entrypoint S15)
+
+`register` opens a merge request from `onboard/<slug>` that appends one row to `projects.yaml`, the derived rows to
+`host-indices.yaml`, and adds `infra/projects/<slug>/` (the manifest and the `_TEMPLATE/` copy). The CI job `registry:gate` runs
+`scripts/installer/consumer_registry_gate.py` against the current target branch. It is **report-only** until the human-run test
+AT-LV-08 passes; then slice S15b makes it required.
+
+Project settings the unattended path needs before S15b (checked by a person, not by code):
+
+- Merge requests can merge only when the pipeline succeeds; no direct pushes to `main`.
+- The token an agent or operator holds (`GITLAB_TOKEN`) can create branches and merge requests and cannot merge or approve.
+- The merge-bot credential is a protected, masked CI/CD variable that the control node and the agent never see.
+- `consumer-policy.yaml`, `.gitlab-ci.yml`, the gate script and `_TEMPLATE/` are protected by the gate (rule 8); a registration that
+  touches them never passes.

@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 6: workload-expose
+# Demonstrates: a `workload` guest published through the shared reverse proxy with `expose`.
+#   - `expose.enabled: true` needs `workload.enabled: true` (XF-06), and a workload needs a
+#     `secrets` block (XF-08), so `secrets: {}` is present.
+#   - `expose.host` is a bare label (the platform domain is appended), here explicit. It
+#     defaults to the slug when omitted. `port`, `tls` and `health_path` describe the contract the
+#     app must meet; apply does not deploy the app.
+#   - The OIDC redirect URI uses ${expose.host} and ${platform_domain}, so the registered URI
+#     always equals the exposed URL (MC-SUB-03). ${expose.host} resolves only when
+#     `expose.enabled` is true.
+#   The handoff shows `expose` as `pending`: the route exists, the app does not answer yet.
+# Expected handoff: workload-expose.handoff.yml
+# Needs: --platform-domain (or PLATFORM_DOMAIN) because ${platform_domain} is used.
+# Placeholders only: the slug is an example, not a registered project.
+
+schema_version: 2
+slug: example-web
+
+sso:
+  app_registrations:
+    - name: example-web-ui
+      app_type: public-spa
+      redirect_uris:
+        - "https://${expose.host}.${platform_domain}/oauth/callback"
+
+secrets: {}
+
+workload:
+  enabled: true
+  tier: small
+
+expose:
+  enabled: true
+  host: example-shop
+  port: 8080
+  tls: terminate
+  health_path: /healthz

@@ -1,0 +1,31 @@
+# Golden effective manifest for docs/examples/consumer-manifests/workload-expose.yml (platform domain platform.example.test).
+# Reviewed by hand: derived values, defaults and resolved substitutions. A change here is a contract change.
+schema_version: 2
+slug: example-web
+sso:
+  app_registrations:
+  - name: example-web-ui
+    app_type: public-spa
+    redirect_uris:
+    - https://example-shop.platform.example.test/oauth/callback
+    dev_mode: false
+    auth_method: none
+  project_role_assertion: true
+  org_name: proj-example-web
+secrets:
+  workload_token_ttl: 3600
+  workload_token_max_ttl: 86400
+  secret_id_ttl: 86400
+  secret_id_num_uses: 0
+  policy: policy-example-web
+  path: secret/data/example-web
+workload:
+  enabled: true
+  tier: small
+  count: 1
+expose:
+  enabled: true
+  host: example-shop
+  port: 8080
+  tls: terminate
+  health_path: /healthz

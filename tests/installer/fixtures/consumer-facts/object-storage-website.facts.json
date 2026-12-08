@@ -1,0 +1,207 @@
+{
+  "slug": "example-site",
+  "vlan_id": 107,
+  "environment": "dev",
+  "platform_domain": "platform.example.test",
+  "manifest": {
+    "path": "infra/projects/example-site/consumer-manifest.yml",
+    "schema_version": 2,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "run": {
+    "exit_code": 0,
+    "errors": []
+  },
+  "blocks": {
+    "object_storage": {
+      "attempted": true,
+      "changes": [
+        {
+          "resource": "bucket proj-example-site-assets",
+          "action": "create",
+          "destructive": false
+        },
+        {
+          "resource": "bucket proj-example-site-docs",
+          "action": "create",
+          "destructive": false
+        },
+        {
+          "resource": "key proj-example-site-cikey",
+          "action": "create",
+          "destructive": false
+        },
+        {
+          "resource": "website route proj-example-site-docs.web",
+          "action": "create",
+          "destructive": false
+        }
+      ],
+      "error": null,
+      "waiting_for": null,
+      "warnings": [],
+      "notes": [
+        "s3_buckets_not_deleted",
+        "s3_edge_tls_trust",
+        "s3_key_not_rotated_by_apply",
+        "s3_path_style_required"
+      ],
+      "data": {
+        "endpoints": {
+          "edge": {
+            "host": "s3.platform.example.test",
+            "port": 443,
+            "scope": "edge",
+            "protocol": "https"
+          },
+          "internal": {
+            "host": "10.0.20.30",
+            "port": 3900,
+            "scope": "internal",
+            "protocol": "http"
+          }
+        },
+        "region": "garage",
+        "addressing": "path",
+        "key_name": "proj-example-site-cikey",
+        "buckets": [
+          {
+            "purpose": "assets",
+            "name": "proj-example-site-assets",
+            "website": false,
+            "website_url": null
+          },
+          {
+            "purpose": "docs",
+            "name": "proj-example-site-docs",
+            "website": true,
+            "website_url": "https://proj-example-site-docs.web.platform.example.test/"
+          }
+        ],
+        "public_env": [
+          {
+            "env": "AWS_REGION",
+            "value": "garage"
+          },
+          {
+            "env": "AWS_ENDPOINT_URL_S3",
+            "value": "https://s3.platform.example.test"
+          }
+        ],
+        "secret_refs": [
+          {
+            "purpose": "s3_access_key_id",
+            "path": "secret/data/example-site/s3",
+            "field": "access_key_id",
+            "env": "AWS_ACCESS_KEY_ID",
+            "app_readable": true,
+            "state": "present"
+          },
+          {
+            "purpose": "s3_secret_access_key",
+            "path": "secret/data/example-site/s3",
+            "field": "secret_access_key",
+            "env": "AWS_SECRET_ACCESS_KEY",
+            "app_readable": true,
+            "state": "present"
+          }
+        ],
+        "operator_refs": [
+          {
+            "path": "secret/proj-example-site/garage",
+            "fields": [
+              "access_key_id",
+              "secret_access_key",
+              "endpoint",
+              "internal_endpoint",
+              "region",
+              "buckets"
+            ],
+            "app_readable": false
+          }
+        ]
+      }
+    }
+  },
+  "platform": {
+    "pki": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "trust_ca_bundle"
+      ],
+      "data": {
+        "trust_mode": "self_signed_dev",
+        "ca_bundle": null
+      }
+    },
+    "reverse_proxy": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [],
+      "data": {
+        "ingress": {
+          "host": "10.0.20.12",
+          "port": 443
+        },
+        "wildcard": "*.platform.example.test",
+        "tls": "self_signed_dev"
+      }
+    },
+    "dns": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "dns_not_used_by_containers_in_dev"
+      ],
+      "data": {
+        "resolver": {
+          "host": "10.0.20.25",
+          "port": 53
+        },
+        "zone": "platform.example.test"
+      }
+    },
+    "observability": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [
+        "no_per_project_scrape_or_log_shipping"
+      ],
+      "data": {
+        "grafana": {
+          "url": "https://grafana.platform.example.test"
+        },
+        "prometheus": {
+          "host": "10.0.20.18",
+          "port": 9090,
+          "scope": "internal",
+          "protocol": "http"
+        },
+        "loki": {
+          "host": "10.0.20.20",
+          "port": 3100,
+          "scope": "internal",
+          "protocol": "http"
+        }
+      }
+    },
+    "mail": {
+      "availability": "available",
+      "remedy": null,
+      "notes": [],
+      "data": {
+        "smtp": {
+          "host": "10.0.20.21",
+          "port": 1025
+        },
+        "ui": {
+          "url": "https://mail.platform.example.test"
+        },
+        "environments": [
+          "dev"
+        ]
+      }
+    }
+  }
+}

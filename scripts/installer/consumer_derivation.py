@@ -40,6 +40,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from typing import Callable, NamedTuple
 
 # --- Reuse the shared netfoundation derivation layer ---------------------
 #
@@ -63,6 +64,16 @@ from netfoundation.derivation import (  # noqa: E402  (import after sys.path set
 )
 
 __all__ = [
+    "DERIVED",
+    "Derived",
+    "derive_auth_method",
+    "derive_bucket_name",
+    "derive_db_name",
+    "derive_db_role",
+    "derive_expose_host",
+    "derive_kv_path",
+    "derive_org_name",
+    "derive_policy_name",
     "HostAddressExhaustionError",
     "SVC01_STATE_SUFFIX",
     "NETWORK_SLICE_STATE_SUFFIX",
@@ -97,11 +108,12 @@ SHARED_SERVICE_STATE_NAMES = (
     "svc-17-18-observability",
 )
 
-#: A project slug: lowercase alphanumeric with internal single hyphens, no
-#: leading/trailing hyphen, <=20 chars (PF §4 / Requirement 1.5). Reused here to
+#: A project slug: lowercase alphanumeric with internal single hyphens (no
+#: leading, trailing or doubled hyphen), <=20 chars (PF §4, MC-CAN-03). Reused here to
 #: guard the state-name derivation against a malformed slug producing a malformed
-#: state name.
-_SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$")
+#: state name. The same rule as ``consumer_manifest.SLUG_RE`` and
+#: ``onboard_project._SLUG_PATTERN``; a parity test keeps the three equal.
+_SLUG_RE = re.compile(r"^(?=.{1,20}\Z)[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 
 
 def consumer_db_host_ip(vlan_id: int, host_index: int) -> str:
@@ -179,3 +191,82 @@ def network_slice_state_name(slug: str) -> str:
         ValueError: If ``slug`` is malformed.
     """
     return f"{_validate_slug(slug)}{NETWORK_SLICE_STATE_SUFFIX}"
+
+
+# --- Manifest-derived names (manifest-v2-contract MC-DER-01) ---------------
+# One pure function per derived value. Each equals the role default it mirrors; a parity test
+# (test_consumer_derivation_parity.py) fails when either side changes alone (MC-DER-03).
+# `<sl>` below is the slug with every "-" replaced by "_"; a slug cannot contain "_", so that
+# mapping is injective.
+
+
+def derive_policy_name(slug: str) -> str:
+    """``policy-<slug>``: the per-project OpenBao policy (``openbao_project_policy_name``)."""
+    return f"policy-{_validate_slug(slug)}"
+
+
+def derive_kv_path(slug: str) -> str:
+    """``secret/data/<slug>``: the KV v2 API form of the project's secret path (MC-CAN-01)."""
+    return f"secret/data/{_validate_slug(slug)}"
+
+
+def derive_org_name(slug: str) -> str:
+    """``proj-<slug>``: the ZITADEL organization (``zop_org_name``)."""
+    return f"proj-{_validate_slug(slug)}"
+
+
+def derive_db_name(slug: str) -> str:
+    """``<sl>``: the database name (``postgres_db_name``)."""
+    return _validate_slug(slug).replace("-", "_")
+
+
+def derive_db_role(slug: str) -> str:
+    """``<sl>_app``: the application database role (``postgres_app_role``)."""
+    return derive_db_name(slug) + "_app"
+
+
+def derive_expose_host(slug: str) -> str:
+    """``<slug>``: the default public host label. Unique because slugs are unique in the registry."""
+    return _validate_slug(slug)
+
+
+def derive_bucket_name(slug: str, purpose: str) -> str:
+    """``proj-<slug>-<purpose>``: the Garage bucket name (``garage_bp_bucket_prefix``)."""
+    return f"proj-{_validate_slug(slug)}-{purpose}"
+
+
+#: ``app_type`` to ``auth_method`` (``zitadel_provision.VALID_COMBINATIONS``, descriptive forms).
+_AUTH_METHOD_BY_APP_TYPE = {"public-spa": "none", "confidential-web": "basic", "api": "jwt-profile"}
+
+
+def derive_auth_method(app_type: str) -> str:
+    """The only valid ``auth_method`` for an ``app_type``."""
+    try:
+        return _AUTH_METHOD_BY_APP_TYPE[app_type]
+    except KeyError:
+        raise ValueError(f"unknown app_type {app_type!r}") from None
+
+
+class Derived(NamedTuple):
+    """How the validator derives one field. ``source`` names the input: ``slug`` or a sibling key.
+
+    ``must_equal`` is true when a value written in the manifest has to equal the derived one
+    (the field is derivable and not configurable, so a custom value would be silently ignored by
+    the roles). ``expose.host`` and ``auth_method`` have their own rules and are not in this class.
+    """
+
+    func: Callable[[str], str]
+    source: str
+    must_equal: bool
+
+
+#: The registry the schema's ``x-derived`` annotations point into.
+DERIVED: dict[str, Derived] = {
+    "policy_name": Derived(derive_policy_name, "slug", True),
+    "kv_path": Derived(derive_kv_path, "slug", True),
+    "org_name": Derived(derive_org_name, "slug", True),
+    "db_name": Derived(derive_db_name, "slug", True),
+    "db_role": Derived(derive_db_role, "slug", True),
+    "expose_host": Derived(derive_expose_host, "slug", False),
+    "auth_method": Derived(derive_auth_method, "app_type", False),
+}

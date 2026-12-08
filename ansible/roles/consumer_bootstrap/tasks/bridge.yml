@@ -1,0 +1,123 @@
+---
+# bridge.yml: copy fields of one OpenBao record into the workload-readable tree (manifest-apply-entrypoint
+# AP-CRED-01, AP-IDEM-02; handoff HO-SVC-OBJ-03, HO-SVC-SSO-03). Same pattern as STEP 2a (the DB bridge).
+#
+# Inputs (set by the caller through `vars:`):
+#   consumer_bridge_src_record   the source record, logical KV path, e.g. secret/proj-<slug>/garage
+#   consumer_bridge_dst_record   the destination record, e.g. secret/<slug>/s3
+#   consumer_bridge_fields       the field names to copy, the same name on both sides
+#   consumer_bridge_required     true: a missing source fails the run; false: a missing source is skipped
+# Result: consumer_bridge_outcome is one of `written`, `unchanged`, `source_absent`.
+#
+# Rules:
+# * The source is never changed and never rotated. The destination is written only when it is absent
+#   or a copied field differs (AP-IDEM-02), so a re-run changes nothing.
+# * The admin token reaches `docker exec` by NAME (`-e BAO_TOKEN`) with the value in `environment:`, never
+#   on an argv (HT-95, AT-SEC03). The values to write go through stdin as JSON (`kv put <path> -`), never
+#   on an argv. Every task that holds a value has `no_log: true`.
+# * The record paths are held in variables that do not end in `_secret_path` (B-8): the runtime-wiring guard
+#   reserves that shape for the project-isolated `proj-` tree.
+- name: "Bridge | Read the source record {{ consumer_bridge_src_record }} (no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_bridge_container, 'bao', 'kv', 'get']
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
+         + ['-format=json', consumer_bridge_src_record] }}
+  environment:
+    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+  delegate_to: "{{ consumer_openbao_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_bridge_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_bridge_src_read
+  changed_when: false
+  failed_when: false
+  no_log: true
+- name: "Bridge | Fail when a required source record is absent or lacks a field (names the path, no value)"
+  ansible.builtin.fail:
+    msg: >-
+      secret_write_failed: the source record {{ consumer_bridge_src_record }} is absent or lacks a field
+      ({{ consumer_bridge_fields | join(', ') }}); the bridge to {{ consumer_bridge_dst_record }} cannot be written.
+  when:
+    - consumer_bridge_required | bool
+    - >-
+      (consumer_bridge_src_read.rc | default(1)) != 0
+      or ((consumer_bridge_src_read.stdout | default('{}') | from_json).data.data | default({})).keys() | list
+      | intersect(consumer_bridge_fields) | length != consumer_bridge_fields | length
+- name: "Bridge | Decide whether the source record exists with every field (no_log)"
+  ansible.builtin.set_fact:
+    consumer_bridge_source_present: >-
+      {{ (consumer_bridge_src_read.rc | default(1)) == 0
+         and (((consumer_bridge_src_read.stdout | default('{}') | from_json).data.data | default({})).keys() | list
+              | intersect(consumer_bridge_fields) | length) == (consumer_bridge_fields | length) }}
+  no_log: true
+- name: "Bridge | Read the destination record (no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_bridge_container, 'bao', 'kv', 'get']
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
+         + ['-format=json', consumer_bridge_dst_record] }}
+  environment:
+    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+  delegate_to: "{{ consumer_openbao_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_bridge_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_bridge_dst_read
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: consumer_bridge_source_present | bool
+- name: "Bridge | Build the record to write and decide whether it differs (no_log, in memory)"
+  ansible.builtin.set_fact:
+    consumer_bridge_payload: >-
+      {{ dict(consumer_bridge_fields | zip(consumer_bridge_fields | map('extract',
+         (consumer_bridge_src_read.stdout | from_json).data.data))) }}
+    consumer_bridge_needs_write: >-
+      {{ (consumer_bridge_dst_read.rc | default(1)) != 0
+         or ((consumer_bridge_dst_read.stdout | default('') | trim) | length == 0)
+         or (dict(consumer_bridge_fields | zip(consumer_bridge_fields | map('extract',
+              (consumer_bridge_dst_read.stdout | from_json).data.data | default({}))))
+             != dict(consumer_bridge_fields | zip(consumer_bridge_fields | map('extract',
+              (consumer_bridge_src_read.stdout | from_json).data.data)))) }}
+  no_log: true
+  when: consumer_bridge_source_present | bool
+- name: "Bridge | Write {{ consumer_bridge_dst_record }} (stdin, no_log, only when absent or different)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-i', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_bridge_container, 'bao', 'kv', 'put']
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
+         + [consumer_bridge_dst_record, '-'] }}
+    stdin: "{{ consumer_bridge_payload | to_json }}"
+  environment:
+    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+  delegate_to: "{{ consumer_openbao_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_bridge_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_bridge_put
+  changed_when: (consumer_bridge_put.rc | default(1)) == 0
+  no_log: true
+  when:
+    - consumer_bridge_source_present | bool
+    - consumer_bridge_needs_write | bool
+- name: "Bridge | Record the outcome and scrub the values from memory (no_log)"
+  ansible.builtin.set_fact:
+    consumer_bridge_outcome: >-
+      {{ 'source_absent' if not (consumer_bridge_source_present | bool)
+         else ('written' if (consumer_bridge_needs_write | bool) else 'unchanged') }}
+    consumer_bridge_payload: {}
+    consumer_bridge_src_read: {}
+    consumer_bridge_dst_read: {}
+  no_log: true
+- name: "Bridge | INFO — {{ consumer_bridge_dst_record }} {{ consumer_bridge_outcome }} (by name only)"
+  ansible.builtin.debug:
+    msg: >-
+      INFO: bridge {{ consumer_bridge_src_record }} -> {{ consumer_bridge_dst_record }}
+      fields {{ consumer_bridge_fields | join(', ') }}: {{ consumer_bridge_outcome }}. No value is shown.

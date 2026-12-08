@@ -1,0 +1,259 @@
+---
+# consumer_status: READ-ONLY readers for `plan` and `status` (manifest-apply-entrypoint AP-RD-01 to AP-RD-03, AP-
+# IDEM-03).
+# Every task here only reads: `stat`, `bao ... get/read` through `docker exec`, and one GET. Nothing creates, writes,
+# mints a
+# token or runs Terraform (no `terraform init`, no `terraform plan`: both write files). A resource that cannot be read
+# is
+# reported as unknown (null), never guessed. The result is the observed document the launcher compares with the
+# manifest.
+# The admin token travels by NAME (`-e BAO_TOKEN`, value in `environment:`), never on an argv.
+- name: "Status | Stat the generated inventories (the guests that Terraform and the ledger produced)"
+  ansible.builtin.stat:
+    path: "{{ consumer_repo_root }}/ansible/inventory/{{ project_slug }}-{{ item }}.generated.yml"
+  loop: [consumer, workload]
+  register: consumer_status_inventories
+- name: "Status | Read the project records and objects in OpenBao (read-only)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_status_container, 'bao']
+         + item.argv[:1]
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | default(false) | bool) else [])
+         + item.argv[1:] }}
+  environment:
+    BAO_TOKEN: "{{ consumer_openbao_admin_token | default('') }}"
+  delegate_to: "{{ consumer_openbao_primary_host | default('10.0.20.10') }}"
+  vars:
+    ansible_connection: "{{ consumer_status_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  loop:
+    - {name: db, argv: [kv, metadata, get, "secret/{{ project_slug }}/db"]}
+    - {name: s3, argv: [kv, metadata, get, "secret/{{ project_slug }}/s3"]}
+    - {name: policy, argv: [policy, read, "policy-{{ project_slug }}"]}
+    - {name: approle, argv: [read, "auth/approle/role/{{ project_slug }}-workload"]}
+  loop_control:
+    label: "{{ item.name }}"
+  register: consumer_status_bao
+  changed_when: false
+  failed_when: false
+  ignore_unreachable: true
+  no_log: true
+  when:
+    - (openbao_addr | default('') | trim) | length > 0
+    - (consumer_openbao_admin_token | default('')) | length > 0
+- name: "Status | Read the bridged OIDC records in OpenBao (read-only)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_status_container, 'bao', 'kv']
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | default(false) | bool) else [])
+         + ['metadata', 'get', 'secret/' ~ project_slug ~ '/oidc/' ~ item] }}
+  environment:
+    BAO_TOKEN: "{{ consumer_openbao_admin_token | default('') }}"
+  delegate_to: "{{ consumer_openbao_primary_host | default('10.0.20.10') }}"
+  vars:
+    ansible_connection: "{{ consumer_status_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  loop: >-
+    {{ (consumer_manifest.sso.app_registrations | default([]) | selectattr('app_type', 'equalto', 'confidential-web')
+        | map(attribute='name') | list) if consumer_manifest.sso is defined else [] }}
+  register: consumer_status_oidc
+  changed_when: false
+  failed_when: false
+  ignore_unreachable: true
+  no_log: true
+  when:
+    - (openbao_addr | default('') | trim) | length > 0
+    - (consumer_openbao_admin_token | default('')) | length > 0
+# --- sso: the project's ZITADEL organization (live shape zitadel-org-search) ------------------------------------------
+# The operator's provisioning token is read from OpenBao like the other reads (by name, no_log) and sent only in the
+# Authorization header of ONE search. A search is a POST that reads; no other method is used.
+- name: "Status | Read the ZITADEL provisioning token from OpenBao (read-only, no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_status_container, 'bao', 'kv']
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | default(false) | bool) else [])
+         + ['get', '-field=' ~ consumer_status_zitadel_token_field, consumer_status_zitadel_token_path] }}
+  environment:
+    BAO_TOKEN: "{{ consumer_openbao_admin_token | default('') }}"
+  delegate_to: "{{ consumer_openbao_primary_host | default('10.0.20.10') }}"
+  vars:
+    ansible_connection: "{{ consumer_status_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_status_zitadel_token
+  changed_when: false
+  failed_when: false
+  ignore_unreachable: true
+  no_log: true
+  when:
+    - consumer_manifest.sso is defined
+    - (openbao_addr | default('') | trim) | length > 0
+    - (consumer_openbao_admin_token | default('')) | length > 0
+- name: "Status | Check whether the platform root is published (for TLS verification of the search)"
+  ansible.builtin.stat:
+    path: "{{ consumer_repo_root }}/.pki/platform-root-ca.pem"
+  delegate_to: localhost
+  register: consumer_status_root
+  when: consumer_manifest.sso is defined
+- name: "Status | Search the project's ZITADEL organization (read-only POST to a _search endpoint, no_log)"
+  ansible.builtin.uri:
+    url: "{{ consumer_status_zitadel_base }}/v2/organizations/_search"
+    method: POST
+    body_format: json
+    body:
+      queries:
+        - nameQuery:
+            name: "{{ consumer_manifest.sso.org_name | default('proj-' ~ project_slug) }}"
+            method: TEXT_QUERY_METHOD_EQUALS
+    headers:
+      Authorization: "Bearer {{ consumer_status_zitadel_token.stdout | default('') | trim }}"
+    validate_certs: "{{ consumer_status_root.stat.exists | default(false) }}"
+    ca_path: >-
+      {{ consumer_repo_root ~ '/.pki/platform-root-ca.pem'
+         if (consumer_status_root.stat.exists | default(false)) else omit }}
+    status_code: [200, 400, 401, 403, 404, 500, 502, 503, 504]
+    timeout: "{{ consumer_status_probe_timeout }}"
+  delegate_to: localhost
+  register: consumer_status_org
+  failed_when: false
+  changed_when: false
+  no_log: true
+  when:
+    - consumer_manifest.sso is defined
+    - (consumer_status_zitadel_token.rc | default(1)) == 0
+    - (consumer_status_zitadel_token.stdout | default('') | trim) | length > 0
+# --- object_storage: one `bucket info` per declared purpose on an SVC-03 guest (live shape garage-bucket-info) ---
+- name: "Status | Find an object-storage guest in the SVC-03 inventory"
+  ansible.builtin.set_fact:
+    consumer_status_garage_host: >-
+      {{ ((lookup('ansible.builtin.file', consumer_repo_root ~ '/' ~ consumer_status_svc03_inventory, errors='ignore')
+           | default('{}', true) | from_yaml).all.children.garage.hosts.values() | list
+          | first).ansible_host | default('') }}
+  changed_when: false
+  when: consumer_manifest.object_storage is defined
+- name: "Status | Read each declared bucket on the object-storage guest (read-only)"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ consumer_status_garage_container }}"
+      - /garage
+      - bucket
+      - info
+      - "proj-{{ project_slug }}-{{ item }}"
+  delegate_to: "{{ consumer_status_garage_host }}"
+  vars:
+    ansible_connection: "{{ consumer_status_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  loop: "{{ consumer_manifest.object_storage.buckets | default([]) }}"
+  register: consumer_status_buckets
+  changed_when: false
+  failed_when: false
+  ignore_unreachable: true
+  when:
+    - consumer_manifest.object_storage is defined
+    - (consumer_status_garage_host | default('')) | length > 0
+- name: "Status | Stat the route fragment on the Traefik guest (read-only)"
+  ansible.builtin.stat:
+    path: "{{ consumer_status_traefik_dir }}/{{ project_slug }}-workload-route.yml"
+  delegate_to: "{{ consumer_status_traefik_guest_host }}"
+  vars:
+    ansible_connection: "{{ consumer_status_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_status_route
+  failed_when: false
+  ignore_unreachable: true
+- name: "Status | Probe the published route once (read-only), when it exists and is declared"
+  ansible.builtin.uri:
+    url: >-
+      {{ consumer_status_probe_scheme }}://{{ consumer_status_ingress_host }}{{
+      consumer_manifest.expose.health_path | default('/') }}
+    method: GET
+    headers:
+      Host: "{{ consumer_manifest.expose.host }}.{{ consumer_platform_domain }}"
+    validate_certs: false
+    follow_redirects: none
+    status_code: [-1, 100, 101, 200, 201, 202, 204, 301, 302, 303, 304, 307, 308,
+                  400, 401, 403, 404, 405, 500, 502, 503, 504]
+    timeout: "{{ consumer_status_probe_timeout }}"
+  delegate_to: localhost
+  register: consumer_status_probe
+  failed_when: false
+  changed_when: false
+  when:
+    - consumer_manifest.expose is defined
+    - consumer_manifest.expose.enabled | default(false) | bool
+    - consumer_status_route.stat.exists | default(false)
+- name: "Status | Reduce each OpenBao read to its return code and the start of its error text (no output is kept)"
+  vars:
+    st_name: "{{ item.item.name if (item.item is mapping) else ('oidc/' ~ item.item) }}"
+  ansible.builtin.set_fact:
+    consumer_status_reduced: >-
+      {{ (consumer_status_reduced | default([]))
+         + [{'name': st_name, 'rc': (item.rc | default(-1)) | int, 'stderr': (item.stderr | default(''))[:300]}] }}
+  loop: "{{ (consumer_status_bao.results | default([])) + (consumer_status_oidc.results | default([])) }}"
+  loop_control:
+    label: "{{ st_name }}"
+  changed_when: false
+  no_log: true
+# Garage logs INFO lines before the error, so the END of stderr is kept.
+- name: "Status | Reduce each bucket read to its return code and the end of its error text"
+  ansible.builtin.set_fact:
+    consumer_status_bucket_reads: >-
+      {{ (consumer_status_bucket_reads | default([]))
+         + [{'name': item.item, 'rc': (item.rc | default(-1)) | int, 'stderr': (item.stderr | default(''))[-300:]}] }}
+  loop: "{{ consumer_status_buckets.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item | default('') }}"
+  changed_when: false
+- name: "Status | Assemble the raw reads"
+  vars:
+    st_inv: >-
+      {{ dict(consumer_status_inventories.results | map(attribute='item')
+              | zip(consumer_status_inventories.results | map(attribute='stat.exists'))) }}
+  ansible.builtin.set_fact:
+    consumer_status_raw:
+      slug: "{{ project_slug }}"
+      vlan_id: "{{ consumer_vlan_id | default(none) }}"
+      inventories: "{{ st_inv }}"
+      bao: "{{ consumer_status_reduced | default([]) }}"
+      route_known: >-
+        {{ consumer_status_route.stat is defined and not (consumer_status_route.unreachable | default(false)) }}
+      route_exists: "{{ consumer_status_route.stat.exists | default(false) }}"
+      probe_status: "{{ consumer_status_probe.status | default(none) }}"
+      # The search status and the number of matches only (no name, no id). Unread is null: unknown, never absent.
+      sso_org: >-
+        {{ {'status': (consumer_status_org.status | default(-1)) | int,
+            'count': ((consumer_status_org.json | default({})).result | default([])) | length}
+           if (consumer_status_org is defined and not (consumer_status_org.skipped | default(false))) else none }}
+      # Garage logs INFO lines before the error, so the END of stderr is kept.
+      buckets: >-
+        {{ consumer_status_bucket_reads
+           if (consumer_status_buckets is defined
+               and not (consumer_status_buckets.skipped | default(false))) else none }}
+  changed_when: false
+- name: "Status | Classify the raw reads into the observed document (present, absent, unknown)"
+  ansible.builtin.command:
+    argv:
+      - "{{ consumer_venv_python }}"
+      - "{{ consumer_repo_root }}/scripts/installer/consumer_plan.py"
+      - observe
+      - --stdin
+    stdin: "{{ consumer_status_raw | to_json }}"
+  register: consumer_status_observe
+  changed_when: false
+  no_log: true
+- name: "Status | Publish and write the observed document (ids and booleans only)"
+  ansible.builtin.copy:
+    content: "{{ consumer_status_observe.stdout }}"
+    dest: "{{ consumer_observed_out }}"
+    mode: "0600"
+  delegate_to: localhost
+  when: (consumer_observed_out | default('')) | length > 0

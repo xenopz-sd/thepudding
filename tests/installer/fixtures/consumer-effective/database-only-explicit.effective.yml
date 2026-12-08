@@ -1,0 +1,9 @@
+# Golden effective manifest for docs/examples/consumer-manifests/database-only-explicit.yml (platform domain platform.example.test).
+# Reviewed by hand: derived values, defaults and resolved substitutions. A change here is a contract change.
+schema_version: 2
+slug: example-db-explicit
+database:
+  engine: postgres
+  tier: medium
+  db_name: example_db_explicit
+  db_role: example_db_explicit_app

@@ -39,6 +39,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ROLES = _REPO_ROOT / "ansible" / "roles"
 
 _DEPLOY_TASKS = _ROLES / "hello_workload_deploy" / "tasks" / "main.yml"
+# manifest-apply-entrypoint S10 (AP-RDY-05, AP-CRED-01): the credential staging moved from the reference deployer to the
+# apply entry point's ready-guest role. The staging properties below are asserted against the NEW location; the
+# deployer now only checks the staged files (see test_the_reference_deployer_no_longer_stages_the_credential).
+_STAGING_TASKS = _ROLES / "consumer_ready_guest" / "tasks" / "main.yml"
+_STAGING_DEFAULTS = _ROLES / "consumer_ready_guest" / "defaults" / "main.yml"
 _DEPLOY_DEFAULTS = _ROLES / "hello_workload_deploy" / "defaults" / "main.yml"
 _AGENT_DEFAULTS = _ROLES / "openbao-agent" / "defaults" / "main.yml"
 _CB_DEFAULTS = _ROLES / "consumer_bootstrap" / "defaults" / "main.yml"
@@ -112,8 +117,8 @@ def _dest_references_var(copy_dict: dict, var_name: str) -> bool:
 # host-path vars (the bug); after it the dest references this role's own in-scope
 # `hello_workload_*_dest_path` vars. Matching on src keeps these prior-spec
 # hygiene assertions correct across the fix.
-_ROLE_ID_SRC_PATH_VAR = "hello_workload_role_id_src_path"
-_SECRET_ID_SRC_PATH_VAR = "hello_workload_secret_id_src_path"
+_ROLE_ID_SRC_PATH_VAR = "consumer_ready_role_id_src"
+_SECRET_ID_SRC_PATH_VAR = "consumer_ready_secret_id_src"
 
 
 def _src_references_var(copy_dict: dict, var_name: str) -> bool:
@@ -131,7 +136,7 @@ def test_role_id_staged_onto_guest_before_agent_include():
     which the fix-workload-creds-dest-path-scope fix leaves unchanged.
 
     FAILS on unfixed code — no such copy task exists (bug 1.1/1.2)."""
-    tasks = _load_tasks(_DEPLOY_TASKS)
+    tasks = _load_tasks(_STAGING_TASKS)
     agent_idx = _openbao_agent_include_index(tasks)
     staged = [
         idx
@@ -155,7 +160,7 @@ def test_secret_id_staged_onto_guest_before_agent_include():
     (hello_workload_secret_id_src_path), unchanged by the dest-path-scope fix.
 
     FAILS on unfixed code — no such copy task exists (bug 1.1/1.2)."""
-    tasks = _load_tasks(_DEPLOY_TASKS)
+    tasks = _load_tasks(_STAGING_TASKS)
     agent_idx = _openbao_agent_include_index(tasks)
     staged = [
         idx
@@ -177,7 +182,7 @@ def test_staged_creds_are_0600_root_owned():
     copies identified by their SOURCE path vars (unchanged by the fix).
 
     FAILS on unfixed code — the staging tasks do not exist."""
-    tasks = _load_tasks(_DEPLOY_TASKS)
+    tasks = _load_tasks(_STAGING_TASKS)
     staged = [
         cp
         for (_idx, _t, cp) in _copy_tasks(tasks)
@@ -205,7 +210,7 @@ def test_secret_id_staging_carries_no_log_from_openbao_no_log():
     Identified by its SOURCE path var (unchanged by the fix).
 
     FAILS on unfixed code — the task does not exist."""
-    tasks = _load_tasks(_DEPLOY_TASKS)
+    tasks = _load_tasks(_STAGING_TASKS)
     secret_copies = [
         task
         for (_idx, task, cp) in _copy_tasks(tasks)
@@ -216,8 +221,8 @@ def test_secret_id_staging_carries_no_log_from_openbao_no_log():
         assert "no_log" in task, (
             "the secret_id staging task must carry no_log (Req 2.4 / security-standards)"
         )
-        assert "openbao_no_log" in str(task["no_log"]), (
-            "no_log must resolve from the openbao_no_log convention (default true); "
+        assert task["no_log"] is True, (
+            "the apply-side staging uses a literal no_log: true (it has no dev-expose opt-in); "
             f"got {task['no_log']!r}"
         )
 
@@ -227,7 +232,7 @@ def test_fail_closed_guard_precedes_agent_include():
     BEFORE composing openbao-agent, with a remedy pointing at the consumer bootstrap.
 
     FAILS on unfixed code — no such guard exists."""
-    tasks = _load_tasks(_DEPLOY_TASKS)
+    tasks = _load_tasks(_STAGING_TASKS)
     agent_idx = _openbao_agent_include_index(tasks)
     found_assert_before_agent = False
     remedy_seen = False
@@ -256,10 +261,10 @@ def test_source_dir_default_matches_consumer_handoff_location():
     filenames — exactly where consumer_bootstrap wrote the creds.
 
     FAILS on unfixed code — the vars do not exist."""
-    defaults = _load_defaults(_DEPLOY_DEFAULTS)
-    src_dir = str(defaults.get("hello_workload_creds_src_dir", ""))
+    defaults = _load_defaults(_STAGING_DEFAULTS)
+    src_dir = str(defaults.get("consumer_ready_creds_src_dir", ""))
     assert src_dir, (
-        "hello_workload_deploy must define an overridable hello_workload_creds_src_dir "
+        "consumer_ready_guest must define consumer_ready_creds_src_dir "
         "(Req 2.1/3.5)"
     )
     assert "env" in src_dir and "HOME" in src_dir, (
@@ -269,8 +274,8 @@ def test_source_dir_default_matches_consumer_handoff_location():
     assert ".openbao-workload" in src_dir, (
         f"the source dir default must be the ~/.openbao-workload path; got {src_dir!r}"
     )
-    role_src = str(defaults.get("hello_workload_role_id_src_path", ""))
-    secret_src = str(defaults.get("hello_workload_secret_id_src_path", ""))
+    role_src = str(defaults.get("consumer_ready_role_id_src", ""))
+    secret_src = str(defaults.get("consumer_ready_secret_id_src", ""))
     assert "workload-role-id" in role_src, (
         f"role_id src filename must match <slug>-workload-role-id; got {role_src!r}"
     )
@@ -411,6 +416,9 @@ _AGENT_DEFAULTS_ONLY_HOST_PATH_VARS = frozenset(
 # The dest-path vars this role must define in its OWN defaults so they are in
 # scope at STEP 2.
 _DEPLOY_ROLE_ID_DEST_VAR = "hello_workload_role_id_dest_path"
+_STAGING_ROLE_ID_DEST_VAR = "consumer_ready_role_id_dest"
+_STAGING_SECRET_ID_DEST_VAR = "consumer_ready_secret_id_dest"
+_STAGING_CRED_DIR_VAR = "consumer_ready_cred_dir"
 _DEPLOY_SECRET_ID_DEST_VAR = "hello_workload_secret_id_dest_path"
 
 _JINJA_VAR_RE = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)")
@@ -489,30 +497,30 @@ def test_step2_dest_comes_from_this_roles_own_defaults():
 
     FAILS on broken code: dest uses openbao_agent_*_host_path; the dest vars
     do not exist in this role's defaults."""
-    tasks = _load_tasks(_DEPLOY_TASKS)
-    deploy_defaults = _load_defaults(_DEPLOY_DEFAULTS)
+    tasks = _load_tasks(_STAGING_TASKS)
+    deploy_defaults = _load_defaults(_STAGING_DEFAULTS)
 
     role_dest = None
     secret_dest = None
     for _idx, _task, cp in _copy_tasks(tasks):
         dest = str(cp.get("dest", ""))
-        if _DEPLOY_ROLE_ID_DEST_VAR in dest:
+        if _STAGING_ROLE_ID_DEST_VAR in dest:
             role_dest = dest
-        if _DEPLOY_SECRET_ID_DEST_VAR in dest:
+        if _STAGING_SECRET_ID_DEST_VAR in dest:
             secret_dest = dest
 
     assert role_dest is not None, (
-        f"a STEP 2 copy `dest:` must reference {{{{ {_DEPLOY_ROLE_ID_DEST_VAR} }}}} "
+        f"a STEP 2 copy `dest:` must reference {{{{ {_STAGING_ROLE_ID_DEST_VAR} }}}} "
         "(this role's own in-scope dest var), not the agent-defaults-only host path."
     )
     assert secret_dest is not None, (
-        f"a STEP 2 copy `dest:` must reference {{{{ {_DEPLOY_SECRET_ID_DEST_VAR} }}}}."
+        f"a STEP 2 copy `dest:` must reference {{{{ {_STAGING_SECRET_ID_DEST_VAR} }}}}."
     )
-    assert _DEPLOY_ROLE_ID_DEST_VAR in deploy_defaults, (
+    assert _STAGING_ROLE_ID_DEST_VAR in deploy_defaults, (
         f"{_DEPLOY_ROLE_ID_DEST_VAR} must be defined in "
         "hello_workload_deploy/defaults/main.yml so it is in scope at STEP 2."
     )
-    assert _DEPLOY_SECRET_ID_DEST_VAR in deploy_defaults, (
+    assert _STAGING_SECRET_ID_DEST_VAR in deploy_defaults, (
         f"{_DEPLOY_SECRET_ID_DEST_VAR} must be defined in "
         "hello_workload_deploy/defaults/main.yml so it is in scope at STEP 2."
     )
@@ -526,9 +534,9 @@ def test_step2_dest_comes_from_this_roles_own_defaults():
         fm = _file_module(task)
         if isinstance(fm, dict) and fm.get("state") == "directory":
             dir_paths.append(str(fm.get("path", "")))
-    assert any(_DEPLOY_ROLE_ID_DEST_VAR in p or _DEPLOY_SECRET_ID_DEST_VAR in p for p in dir_paths), (
+    assert any(_STAGING_CRED_DIR_VAR in p for p in dir_paths), (
         "the STEP 2 guest-cred-dir `file:` path must derive from an in-scope "
-        f"dest var (e.g. {{{{ {_DEPLOY_ROLE_ID_DEST_VAR} | dirname }}}}); got {dir_paths!r}"
+        f"dest var (e.g. {{{{ {_STAGING_CRED_DIR_VAR} }}}}); got {dir_paths!r}"
     )
 
 
@@ -612,3 +620,29 @@ def test_canonical_dest_value_matches_agent_default():
             f"{_DEPLOY_SECRET_ID_DEST_VAR} must compute the same canonical value as the "
             "openbao-agent default"
         )
+
+
+# --- manifest-apply-entrypoint S10: the staging moved, the deployer only checks it (AT-R05, AP-RDY-05) ---------------
+def test_the_reference_deployer_no_longer_stages_the_credential():
+    tasks = _load_tasks(_DEPLOY_TASKS)
+    for _idx, task, cp in _copy_tasks(tasks):
+        assert "role_id" not in str(cp) and "secret_id" not in str(cp), "hello_workload_deploy must not copy the credential"
+        assert "entrypoint" in str(cp.get("dest", "")), "the only copy left is the reference entrypoint"
+    names = [t.get("name", "") for _i, t in _iter_flat(tasks)]
+    assert any("Fail closed if the guest is not ready" in n for n in names)
+    assert not any("exist on the control node" in n for n in names), "the control-node credential check moved with the staging"
+
+
+def test_the_staging_paths_equal_the_deployer_defaults():  # HT-121
+    ready = _load_defaults(_STAGING_DEFAULTS)
+    deploy = _load_defaults(_DEPLOY_DEFAULTS)
+    for ready_key, deploy_key in (("consumer_ready_role_id_dest", _DEPLOY_ROLE_ID_DEST_VAR),
+                                  ("consumer_ready_secret_id_dest", _DEPLOY_SECRET_ID_DEST_VAR)):
+        render = lambda text: str(text).replace("{{ consumer_ready_cred_dir }}", "/etc/openbao-workload/{{ project_slug }}")  # noqa: E731
+        assert render(ready[ready_key]) == str(deploy[deploy_key])
+
+
+def test_the_deploy_playbook_runs_no_common_role():
+    play = yaml.safe_load((_REPO_ROOT / "ansible" / "playbooks" / "hello-workload-deploy.yml").read_text(encoding="utf-8"))[0]
+    roles = [r["role"] if isinstance(r, dict) else r for r in play["roles"]]
+    assert roles == ["hello_workload_deploy"]

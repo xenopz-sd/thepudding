@@ -21,4 +21,23 @@
     group: root
     mode: "0644"
   when: pki_trust_src_stat.stat.exists
-  notify: Update CA certificates
+  register: pki_trust_install
+
+# The refresh is a TASK, not a handler (live E2E L1 finding). A handler runs only at the end of the
+# play, so a later role in the same play (consumer_ready_guest's TLS check from the guest) saw the root
+# copied but not trusted, failed, and the handler never ran. It also runs when the trust-store entry is
+# missing: that repairs a guest where an earlier run copied the file and stopped before the refresh
+# (the copy is then unchanged and would never trigger it).
+- name: "pki_trust | Is the platform root in the system trust store?"
+  ansible.builtin.stat:
+    path: "{{ pki_trust_store_entry }}"
+  register: pki_trust_store_stat
+  when: pki_trust_src_stat.stat.exists
+
+- name: "pki_trust | Refresh the system trust store"
+  ansible.builtin.command:
+    argv: [update-ca-certificates]
+  changed_when: true
+  when:
+    - pki_trust_src_stat.stat.exists
+    - (pki_trust_install is changed) or (not pki_trust_store_stat.stat.exists)

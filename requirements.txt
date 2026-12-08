@@ -24,6 +24,7 @@
 pytest>=8.0
 hypothesis>=6.100          # property-based testing (project-constitution.md)
 PyYAML>=6.0                # projects.yaml parsing, test_state_and_registry.py
+jsonschema>=4.26           # Consumer_Manifest JSON Schema validation (manifest-v2-contract MC-SCH-07)
 
 # --- Ansible control node (dev-workflow.md: ansible-playbook by venv path) ---
 ansible-core>=2.16         # provides ansible-playbook / ansible-galaxy in the venv

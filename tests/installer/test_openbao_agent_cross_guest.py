@@ -127,6 +127,13 @@ def _dca_deploy_task() -> dict:
     return deploys[0]
 
 
+def _sidecar_service_dict() -> dict:
+    """The openbao-agent sidecar service dict. Since manifest-apply-entrypoint S9/S10 it is assembled in the
+    `openbao_agent_sidecar_service` set_fact and `dca_services` references it (so the sidecar-only mode can drop
+    the workload service). The deploy task must still put it in `dca_services`."""
+    deploy = _dca_deploy_task()
+    assert "openbao_agent_sidecar_service" in str((deploy.get("vars") or {}).get("dca_services"))
+    return _find_set_fact(_tasks(), "openbao_agent_sidecar_service")["openbao_agent_sidecar_service"]
 def _traefik_route_includes() -> list[dict]:
     out = []
     for t in _tasks():
@@ -423,13 +430,7 @@ def test_preserved_dca_env_is_nonsecret_workload_env():
 def test_preserved_agent_sidecar_has_no_published_port():
     """3.4: the Agent sidecar service in dca_services keeps NO published host
     port (it speaks only to the Primary and writes a local file) — unchanged."""
-    deploy = _dca_deploy_task()
-    tvars = deploy.get("vars") or {}
-    services = tvars.get("dca_services") or []
-    sidecar = next(
-        (s for s in services if isinstance(s, dict) and s.get("name") == "openbao-agent"),
-        None,
-    )
+    sidecar = _sidecar_service_dict()
     assert sidecar is not None, "the openbao-agent sidecar service must be present in dca_services"
     assert "ports" not in sidecar, (
         f"the Agent sidecar must publish NO host port; got {sidecar.get('ports')!r}"
@@ -484,13 +485,7 @@ def test_preserved_no_log_posture():
 
 def _agent_sidecar_service() -> dict:
     """The openbao-agent sidecar service dict from the deploy task's dca_services."""
-    deploy = _dca_deploy_task()
-    tvars = deploy.get("vars") or {}
-    services = tvars.get("dca_services") or []
-    sidecar = next(
-        (s for s in services if isinstance(s, dict) and s.get("name") == "openbao-agent"),
-        None,
-    )
+    sidecar = _sidecar_service_dict()
     assert sidecar is not None, "the openbao-agent sidecar service must be present in dca_services"
     return sidecar
 

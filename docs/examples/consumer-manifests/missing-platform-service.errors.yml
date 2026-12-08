@@ -1,0 +1,56 @@
+# Expected APPLY result for missing-platform-service.yml (manifest-apply-entrypoint AP-RES-02,
+# AP-DEP-02 to AP-DEP-05; consumer-handoff-artifact HO-ERR-03, HO-ERR-06).
+# Validation of the manifest succeeds (exit 0). The failure comes later, at the apply step.
+# Tests match on `code`, `context` and `remedy.command`. `message` and `description` are illustrative.
+
+manifest: missing-platform-service.yml
+invocation:
+  action: apply
+  environment: dev
+  cluster_env_file: cluster.dev.env
+assumes:
+  validation: the manifest is valid (expected exit 0, no errors, no warnings)
+  registry: the slug example-missing is registered (placeholder VLAN 110)
+  platform_state: >-
+    SVC-07, SVC-09 and the platform foundation are installed and answer their probes.
+    SVC-03 is not installed: ansible/inventory/svc-03-object-storage.generated.yml does not exist.
+expected:
+  exit_code: 4
+  outcome: missing_platform_service
+  mutated: false
+  closure:
+    required: [platform-foundation, SVC-03, SVC-07, SVC-09]
+    missing:
+      - service: SVC-03
+        required_by: [object_storage]
+        remedy:
+          kind: install
+          command: >-
+            ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml
+            ansible/playbooks/svc-03-bootstrap.yml -e cluster_env_file=cluster.dev.env
+          description: Install the object storage service, then run apply again.
+  # The part of the written handoff that carries the error (HO-ERR-06). Every other declared block
+  # would be `not_attempted`. This manifest declares no other block.
+  handoff_excerpt:
+    result:
+      status: failed
+      exit_code: 4
+      counts: {created: 0, reused: 0, pending: 0, failed: 1}
+      errors: []
+    services:
+      object_storage:
+        status: failed
+        error:
+          code: missing_platform_service
+          message: "A platform service that the object storage block needs is not installed."
+          retryable: false
+          remedy:
+            kind: install
+            command: >-
+              ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml
+              ansible/playbooks/svc-03-bootstrap.yml -e cluster_env_file=cluster.dev.env
+            description: Install the object storage service, then run apply again.
+          context:
+            service: SVC-03
+            required_by: object_storage
+            check: generated inventory ansible/inventory/svc-03-object-storage.generated.yml is absent

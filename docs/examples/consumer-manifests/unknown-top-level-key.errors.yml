@@ -1,0 +1,23 @@
+# Expected validation result for unknown-top-level-key.invalid.yml (manifest-v2-contract).
+# Tests match on `code`, `severity` and `path`. `message` and `hint` are illustrative.
+# For unknown_key, `path` is the unknown key itself.
+
+manifest: unknown-top-level-key.invalid.yml
+invocation:
+  environment: prod
+  platform_domain: platform.example.test
+  projects_dir: an empty directory
+expected:
+  valid: false
+  exit_code: 1
+  errors:
+    - code: unknown_key
+      severity: error
+      path: /monitoring
+      message: "Key 'monitoring' is not allowed at the top level."
+      hint: >-
+        remove "monitoring" or check the spelling; allowed keys: schema_version, slug, database,
+        sso, secrets, workload, expose, object_storage
+      context:
+        allowed: [schema_version, slug, database, sso, secrets, workload, expose, object_storage]
+  warnings: []

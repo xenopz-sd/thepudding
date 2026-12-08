@@ -219,11 +219,12 @@ def render_agent_hcl(config: AgentConfig) -> str:
     * exactly one ``auto_auth`` block with a ``method "approle"`` reading the
       given ``role_id_file_path`` / ``secret_id_file_path`` and a token
       ``sink "file"`` (Property 4);
-    * exactly one ``template`` stanza per entry in
-      :attr:`AgentConfig.secret_mappings`, each referencing
-      ``secret/data/<slug>/<kv_subpath>`` and emitting ``env_key`` into the
-      single :attr:`AgentConfig.rendered_secret_file` at perms ``0600``
-      (Property 5);
+    * exactly one ``template`` stanza for the single
+      :attr:`AgentConfig.rendered_secret_file` (perms ``0600``), whose
+      ``contents`` holds one line per entry in :attr:`AgentConfig.secret_mappings`,
+      each reading ``secret/data/<slug>/<kv_subpath>`` and emitting ``env_key``
+      (Property 5, amended by the live E2E L1 run: one stanza per mapping with
+      a shared destination overwrote all but the last);
     * ``exit_after_auth = false``.
 
     Determinism (Property 7): the function performs no iteration over unordered
@@ -280,7 +281,10 @@ def render_agent_hcl(config: AgentConfig) -> str:
     lines.append("}")
     lines.append("")
 
-    # one template stanza per mapping, in the given (deterministic) order
+    # ONE template stanza for the Rendered_Secret_File, one line per mapping in the given (deterministic) order.
+    # Separate stanzas with the same destination overwrite each other in the Agent, so only the last mapping
+    # survived on a live guest (live E2E L1 finding; Property 5 amended).
+    directives = []
     for mapping in config.secret_mappings:
         kv_path = f"secret/data/{slug}/{mapping.kv_subpath}"
         # The OpenBao Agent template directive. We assemble the literal
@@ -289,19 +293,20 @@ def render_agent_hcl(config: AgentConfig) -> str:
         # double quotes around the KV path are escaped (\") because the directive
         # is itself the value of a double-quoted HCL ``contents`` string — this
         # matches the design's ``agent.hcl.j2`` (``\"secret/data/...\"``).
-        contents = (
+        # Each line ends with the HCL newline escape ``\n``.
+        directives.append(
             '{{ with secret \\"' + kv_path + '\\" }}'
             + mapping.env_key
             + "={{ .Data.data."
             + mapping.kv_field
-            + " }}{{ end }}"
+            + " }}{{ end }}\\n"
         )
-        lines.append("template {")
-        lines.append(f'  contents    = "{contents}"')
-        lines.append(f'  destination = "{config.rendered_secret_file}"')
-        lines.append('  perms       = "0600"')
-        lines.append("}")
-        lines.append("")
+    lines.append("template {")
+    lines.append(f'  contents    = "{"".join(directives)}"')
+    lines.append(f'  destination = "{config.rendered_secret_file}"')
+    lines.append('  perms       = "0600"')
+    lines.append("}")
+    lines.append("")
 
     lines.append("exit_after_auth = false")
     lines.append("")

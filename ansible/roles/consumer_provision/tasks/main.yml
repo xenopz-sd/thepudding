@@ -169,6 +169,15 @@
         consumer_vnet_present: true
       changed_when: false
 
+- name: "Provisioning (network slice) | Record step network_slice"
+  ansible.builtin.include_role:
+    name: consumer_facts
+    tasks_from: step
+  vars:
+    consumer_step_id: network_slice
+    consumer_step_changed: "{{ (consumer_slice_apply | default({})) is changed }}"
+  when:
+    - consumer_network_slice_required | default(true) | bool
 # === Phase-2 SECOND STEP — converge the host L3 gateway for the project VLAN (WS-C44) ===========
 # On a from-scratch platform bring-up the gateway phase skipped this VLAN because its slice did not exist
 # yet (WS-C26), so nothing binds 10.0.<vlan>.1 and the guests below are unreachable. Re-converge the
@@ -204,6 +213,14 @@
     platform_host_lan_ip: "{{ consumer_gateway_host }}"
     platform_admin_source_cidr: "{{ consumer_gateway_admin_cidr }}"
   when: consumer_network_slice_required | default(true) | bool
+- name: "Provisioning (gateway) | Record step gateway"
+  ansible.builtin.include_role:
+    name: consumer_facts
+    tasks_from: step
+  vars:
+    consumer_step_id: gateway
+  when:
+    - consumer_network_slice_required | default(true) | bool
 - name: "Provisioning | INFO — Phase 2 start (per-project DB on VLAN {{ consumer_vlan_id }})"
   ansible.builtin.debug:
     msg: >-
@@ -279,6 +296,15 @@
   changed_when: "(consumer_db_bootstrap_run.stdout | default('')) is search('changed=[1-9]')"
   when: consumer_manifest.database is defined
 
+- name: "Provisioning | Record step db_infra"
+  ansible.builtin.include_role:
+    name: consumer_facts
+    tasks_from: step
+  vars:
+    consumer_step_id: db_infra
+    consumer_step_changed: "{{ (consumer_db_bootstrap_run | default({})) is changed }}"
+  when:
+    - consumer_manifest.database is defined
 # --- Regenerate a consumer-scoped dynamic inventory (design "Phase 2") -------
 # The SVC-01 installer wrote ansible/inventory/svc-01-<slug>.generated.yml
 # against the reusable root. Regenerate from the SAME root into a consumer-scoped
@@ -341,6 +367,14 @@
       - ip: "{{ consumer_db_guest_ip }}"
         marker: "# {mark} consumer onboarding host keys for {{ project_slug }}"
   when: consumer_manifest.database is defined
+- name: "Provisioning | Record step db_inventory"
+  ansible.builtin.include_role:
+    name: consumer_facts
+    tasks_from: step
+  vars:
+    consumer_step_id: db_inventory
+  when:
+    - consumer_manifest.database is defined
 - name: "Provisioning | INFO — Phase 2 skipped (no database declared)"
   ansible.builtin.debug:
     msg: "INFO: Phase 2 (Provision) skipped for '{{ project_slug }}' — the Consumer_Manifest declares no database."
@@ -594,6 +628,13 @@
     # guest's host into <slug>-workload.generated.yml. The root's inventory_hosts
     # output is the single-element list for the enabled guest (empty when
     # disabled), so the workload host appears ONLY because the guest is enabled.
+    - name: "Provisioning (workload) | Record step workload_infra"
+      ansible.builtin.include_role:
+        name: consumer_facts
+        tasks_from: step
+      vars:
+        consumer_step_id: workload_infra
+        consumer_step_changed: "{{ (consumer_workload_tf_apply | default({})) is changed }}"
     - name: "Provisioning (workload) | Generate the workload inventory from Terraform outputs"
       ansible.builtin.command:
         argv:
@@ -669,6 +710,12 @@
     # just succeeded), so a failure here isolates the cross-VLAN gateway gap.
     # The end-to-end app-route check through Traefik runs post-deploy in Phase 4
     # (consumer_handoff).
+    - name: "Provisioning (workload) | Record step workload_inventory"
+      ansible.builtin.include_role:
+        name: consumer_facts
+        tasks_from: step
+      vars:
+        consumer_step_id: workload_inventory
     - name: "Provisioning (workload) | §6 — cross-VLAN reachability preflight (Traefik -> backend)"
       ansible.builtin.wait_for:
         host: "{{ consumer_workload_guest_ip }}"
@@ -700,3 +747,11 @@
         success_msg: "Traefik can reach the workload backend on the project VLAN."
         quiet: true
       when: (consumer_manifest.expose.enabled | default(false)) | bool
+    - name: "Provisioning (workload) | Record step l3_reachability"
+      ansible.builtin.include_role:
+        name: consumer_facts
+        tasks_from: step
+      vars:
+        consumer_step_id: l3_reachability
+      when:
+        - (consumer_manifest.expose.enabled | default(false)) | bool

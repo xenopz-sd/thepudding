@@ -1,0 +1,22 @@
+---
+# defaults/main.yml: consumer_expose (manifest-apply-entrypoint AP-EXP-01 to AP-EXP-07). No secret here.
+# The route name is the fragment id: /etc/traefik/dynamic/<route name>-route.yml on the Traefik guest.
+consumer_expose_route_name: "{{ project_slug }}-workload"
+consumer_expose_entrypoint: websecure
+# The Traefik guest (SSH, as traefik_route does) and the ingress the probe goes to.
+consumer_expose_traefik_guest_host: "10.0.20.12"
+consumer_expose_ingress_host: "10.0.20.12"
+# One probe, no retry loop (AP-EXP-04): the app is normally not deployed yet.
+consumer_expose_probe_timeout: 10
+# The dev ingress presents a self-signed certificate (SVC-09). A platform CA makes this true.
+consumer_expose_probe_validate_certs: false
+# Statuses that mean "the platform part is done and the app does not answer yet" (HO-SVC-EXP-04).
+consumer_expose_pending_statuses: [-1, 404, 502, 503, 504]
+consumer_expose_traefik_dir: /etc/traefik/dynamic
+consumer_expose_traefik_user: root
+consumer_expose_traefik_python: /usr/bin/python3
+# The probe goes to the Traefik ingress over HTTPS. Offline tests point it at a local HTTP server.
+consumer_expose_probe_scheme: https
+# How the delegated tasks reach the Traefik guest. This role runs in the localhost play, so the connection is named
+# (an inherited `local` would run them on the control node). The offline tests set `local`.
+consumer_expose_traefik_connection: ssh

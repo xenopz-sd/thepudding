@@ -1,0 +1,122 @@
+# consumer-apply-resources.yaml: the step and resource catalogue of the apply path.
+# Spec: manifest-apply-entrypoint AP-PART-02 (step ids), AP-CS-03 and AP-CS-04 (teardown parity).
+# Data, not code. Read by scripts/installer/consumer_apply_resources.py and by the offline tests
+# (test_consumer_apply_resources.py, test_apply_teardown_parity.py). Later slices append to it.
+#
+# steps[]:    one entry per stable step id, in execution order. A released id is never renamed
+#             (tests/fixtures/consumer-apply-step-ids.baseline.json).
+#   phase     provision | bootstrap | handoff (the Phase 2, 3 and 4 of service-installer.md section 3).
+#   sections  the handoff sections the step belongs to. A failing step fails these sections.
+#   applies_when  any-of list of manifest blocks (database, workload, secrets, sso, object_storage, expose).
+#                 Empty means every run that reaches the phase.
+#   implemented   false until the slice named in `since` adds the step. Only implemented steps are
+#                 recorded in the facts file.
+# resources[]: every class of resource the apply path creates, with where it lives and how the
+#             consumer clean-slate removes it.
+#   teardown.kind  role (a task of consumer_clean_slate whose name contains `task`), guest (dies with the
+#                  guest), none-by-design (kept on purpose, with the reason).
+schema_version: 1
+steps:
+  - {id: network_slice, phase: provision, sections: [database, workload], applies_when: [database, workload], implemented: true, mutates: Proxmox SDN}
+  - {id: gateway, phase: provision, sections: [database, workload], applies_when: [database, workload], implemented: true, mutates: Proxmox host}
+  - {id: db_infra, phase: provision, sections: [database], applies_when: [database], implemented: true, mutates: Proxmox and OpenBao}
+  - {id: db_inventory, phase: provision, sections: [database], applies_when: [database], implemented: true, mutates: known_hosts}
+  - {id: workload_infra, phase: provision, sections: [workload], applies_when: [workload], implemented: true, mutates: Proxmox}
+  - {id: workload_inventory, phase: provision, sections: [workload], applies_when: [workload], implemented: true, mutates: known_hosts}
+  - {id: l3_reachability, phase: provision, sections: [expose], applies_when: [expose], implemented: true, mutates: none}
+  - {id: openbao_isolation, phase: bootstrap, sections: [secrets], applies_when: [database, secrets], implemented: true, mutates: OpenBao}
+  - {id: db_credential_bridge, phase: bootstrap, sections: [database], applies_when: [database], implemented: true, mutates: OpenBao}
+  - {id: workload_approle, phase: bootstrap, sections: [secrets], applies_when: [secrets], implemented: true, mutates: OpenBao and control node files}
+  - {id: refresh_identity, phase: bootstrap, sections: [secrets], applies_when: [secrets], implemented: true, mutates: OpenBao and control node file}
+  - {id: sso_org, phase: bootstrap, sections: [sso], applies_when: [sso], implemented: true, mutates: ZITADEL and OpenBao}
+  - {id: object_storage, phase: bootstrap, sections: [object_storage], applies_when: [object_storage], implemented: true, mutates: Garage and OpenBao}
+  - {id: s3_bridge, phase: bootstrap, sections: [object_storage], applies_when: [object_storage], implemented: true, mutates: OpenBao}
+  - {id: oidc_bridge, phase: bootstrap, sections: [sso], applies_when: [sso], implemented: true, mutates: OpenBao}
+  - {id: ready_guest, phase: bootstrap, sections: [workload], applies_when: [workload], implemented: true, mutates: workload guest}
+  - {id: credential_staging, phase: bootstrap, sections: [secrets], applies_when: [workload], implemented: true, mutates: workload guest}
+  - {id: agent_sidecar, phase: bootstrap, sections: [workload], applies_when: [workload], implemented: true, mutates: workload guest}
+  - {id: route_registration, phase: bootstrap, sections: [expose], applies_when: [expose], implemented: true, mutates: Traefik guest}
+  - {id: app_probe, phase: bootstrap, sections: [expose], applies_when: [expose], implemented: true, mutates: none}
+  - {id: ready_checks, phase: bootstrap, sections: [workload], applies_when: [workload], implemented: true, mutates: none}
+  - {id: handoff_write, phase: handoff, sections: [], applies_when: [], implemented: true, mutates: the handoff file}
+resources:
+  - id: db_guest
+    created_by: db_infra
+    where: Proxmox guest and SVC-01 database
+    teardown: {kind: role, task: Compose svc-01-bootstrap.yml clean-slate for the per-project DB}
+  - id: workload_guest
+    created_by: workload_infra
+    where: Proxmox guest
+    teardown: {kind: role, task: Workload teardown (compose terraform_clean_slate}
+  - id: project_network_slice
+    created_by: network_slice
+    where: Proxmox SDN VNet and subnet of the project
+    teardown: {kind: none-by-design, reason: The slice and the registry row stay after a reset (Req 7.7).}
+  - id: openbao_project_objects
+    created_by: openbao_isolation
+    where: OpenBao policy-<slug>, auth/jwt/role/<slug>-ci and the KV metadata root secret/<slug>
+    teardown: {kind: role, task: "Compose the project onboarding teardown (openbao_project_onboard, teardown)"}
+  - id: workload_approle
+    created_by: workload_approle
+    where: OpenBao auth/approle/role/<slug>-workload and its secret_ids
+    teardown: {kind: role, task: "Compose the Workload_AppRole teardown (openbao_workload_approle, teardown)"}
+  - id: db_credential_record
+    created_by: db_infra
+    where: OpenBao secret/proj-<slug>/postgres (the project DB's passwords)
+    teardown: {kind: role, task: Remove the project DB's credential record}
+  - id: db_credential_bridge_record
+    created_by: db_credential_bridge
+    where: OpenBao secret/data/<slug>/db
+    teardown: {kind: role, task: "Remove the bridged s3, oidc and db records"}
+  - id: control_node_credential_dir
+    created_by: workload_approle
+    where: control node $HOME/.openbao-workload/<slug>/
+    teardown: {kind: role, task: Remove the control-node credential directory}
+  - id: zitadel_org
+    created_by: sso_org
+    where: ZITADEL organization, project and applications
+    teardown: {kind: role, task: "Compose the SSO organization teardown (zitadel-org-provision, teardown)"}
+  - id: zitadel_oidc_client_records
+    created_by: sso_org
+    where: OpenBao secret/proj-<slug>/zitadel/oidc/<app> (client id and secret)
+    teardown: {kind: role, task: "Compose the SSO organization teardown (zitadel-org-provision, teardown)"}
+  - id: object_storage_buckets_and_key
+    created_by: object_storage
+    where: Garage buckets, the scoped key and secret/proj-<slug>/garage
+    teardown: {kind: role, task: Compose the object-storage teardown}
+  - id: s3_bridge_record
+    created_by: s3_bridge
+    where: OpenBao secret/data/<slug>/s3
+    teardown: {kind: role, task: "Remove the bridged s3, oidc and db records"}
+  - id: oidc_bridge_records
+    created_by: oidc_bridge
+    where: OpenBao secret/data/<slug>/oidc/<app>
+    teardown: {kind: role, task: "Remove the bridged s3, oidc and db records"}
+  - id: guest_credential_files
+    created_by: credential_staging
+    where: workload guest /etc/openbao-workload/<slug>/
+    teardown: {kind: guest}
+  - id: guest_openbao_agent_sidecar
+    created_by: agent_sidecar
+    where: workload guest /opt/compose/<slug>-openbao-agent/ and its container
+    teardown: {kind: guest}
+  - id: guest_container_runtime
+    created_by: ready_guest
+    where: workload guest Docker CE and the Compose plugin
+    teardown: {kind: guest}
+  - id: route_fragment
+    created_by: route_registration
+    where: Traefik guest /etc/traefik/dynamic/<slug>-workload-route.yml
+    teardown: {kind: role, task: Remove the route fragment}
+  - id: handoff_file
+    created_by: handoff_write
+    where: infra/projects/<slug>/consumer-handoff.yml on the control node
+    teardown: {kind: role, task: Remove the handoff file}
+  - id: refresh_policy_role_and_token
+    created_by: refresh_identity
+    where: OpenBao policy refresh-<slug>, token role refresh-<slug>, and the periodic orphan token
+    teardown: {kind: role, task: Revoke the refresh token and remove the refresh policy and token role}
+  - id: refresh_token_file
+    created_by: refresh_identity
+    where: control node $HOME/.openbao-workload/<slug>/<slug>-refresh-token
+    teardown: {kind: role, task: Remove the control-node credential directory}

@@ -43,6 +43,7 @@ def _full_manifest() -> dict:
                     "name": "dronefleet-spa",
                     "app_type": "public-spa",
                     "auth_method": "none",
+                    "redirect_uris": ["https://dronefleet.example.test/cb"],
                 },
                 {
                     "name": "dronefleet-api",
@@ -90,24 +91,27 @@ def test_database_defaults_omitted_accepts():
     # engine/tier are optional with documented defaults.
     manifest = {
         "slug": "edge-sensors",
-        "database": {"db_name": "edge", "db_role": "edge_app"},
+        "database": {"db_name": "edge_sensors", "db_role": "edge_sensors_app"},
     }
     assert validate_manifest(manifest) is manifest
 
 
+# manifest-v2-contract S2 (XF-14, XF-11, XF-21): only the pairs that fit are accepted, a
+# public-spa and a confidential-web app need redirect URIs, and org_name is the derived name.
+_FITTING = {"public-spa": "none", "confidential-web": "basic", "api": "jwt-profile"}
 @pytest.mark.parametrize("app_type", ["public-spa", "confidential-web", "api"])
 @pytest.mark.parametrize("auth_method", ["none", "basic", "jwt-profile"])
 def test_valid_app_type_auth_method_combo_accepts(app_type, auth_method):
-    manifest = {
-        "slug": "proj",
-        "sso": {
-            "org_name": "proj-org",
-            "app_registrations": [
-                {"name": "app", "app_type": app_type, "auth_method": auth_method}
-            ],
-        },
-    }
-    assert validate_manifest(manifest) is manifest
+    entry = {"name": "app", "app_type": app_type, "auth_method": auth_method}
+    if app_type != "api":
+        entry["redirect_uris"] = ["https://app.example.test/cb"]
+    manifest = {"slug": "proj", "sso": {"org_name": "proj-proj", "app_registrations": [entry]}}
+    if _FITTING[app_type] == auth_method:
+        assert validate_manifest(manifest) is manifest
+    else:
+        with pytest.raises(ManifestValidationError) as exc:
+            validate_manifest(manifest)
+        assert "auth_method" in str(exc.value)
 
 
 # --- Reject cases: slug (Req 1.5) ----------------------------------------
@@ -148,7 +152,7 @@ def test_database_missing_db_name_rejects_naming_field():
 def test_database_bad_engine_rejects_naming_field():
     manifest = {
         "slug": "p",
-        "database": {"db_name": "d", "db_role": "r", "engine": "oracle"},
+        "database": {"db_name": "p", "db_role": "p_app", "engine": "oracle"},
     }
     with pytest.raises(ManifestValidationError) as exc:
         validate_manifest(manifest)
@@ -158,7 +162,7 @@ def test_database_bad_engine_rejects_naming_field():
 def test_database_bad_tier_rejects_naming_field():
     manifest = {
         "slug": "p",
-        "database": {"db_name": "d", "db_role": "r", "tier": "xlarge"},
+        "database": {"db_name": "p", "db_role": "p_app", "tier": "xlarge"},
     }
     with pytest.raises(ManifestValidationError) as exc:
         validate_manifest(manifest)
@@ -179,7 +183,7 @@ def test_sso_missing_org_name_rejects():
 
 
 def test_sso_empty_app_registrations_rejects():
-    manifest = {"slug": "p", "sso": {"org_name": "o", "app_registrations": []}}
+    manifest = {"slug": "p", "sso": {"org_name": "proj-p", "app_registrations": []}}
     with pytest.raises(ManifestValidationError) as exc:
         validate_manifest(manifest)
     assert "sso.app_registrations" in str(exc.value)
@@ -189,7 +193,7 @@ def test_sso_bad_app_type_rejects_naming_field():
     manifest = {
         "slug": "p",
         "sso": {
-            "org_name": "o",
+            "org_name": "proj-p",
             "app_registrations": [
                 {"name": "a", "app_type": "native-mobile", "auth_method": "none"}
             ],
@@ -204,7 +208,7 @@ def test_sso_bad_auth_method_rejects_naming_field():
     manifest = {
         "slug": "p",
         "sso": {
-            "org_name": "o",
+            "org_name": "proj-p",
             "app_registrations": [
                 {"name": "a", "app_type": "api", "auth_method": "mtls"}
             ],

@@ -1,0 +1,43 @@
+# Consumer manifest policy (manifest-v2-contract MC-SEC-01 to MC-SEC-09).
+#
+# OPERATOR-OWNED DATA. It is read by `scripts/installer/consumer_manifest.py` on every validation and
+# by the registration gate. A manifest cannot change it: the auto-merge gate rejects any merge
+# request that touches this file (MC-SEC-07, apply spec AP-REG-04 rule 8).
+#
+# Fail closed: a missing, unparsable or schema-invalid file stops validation with
+# `policy_unavailable` (exit 2) and no manifest is accepted. Keys not in
+# scripts/installer/consumer-policy.schema.json are rejected, so a typo cannot widen access.
+policy_version: 1
+
+# Host labels and slugs no project may claim. These are the labels in use by released roles
+# (auth, openbao, traefik, grafana, s3, mail) plus the website wildcard `*.web`.
+# A test fails when a released role gains a platform host that is missing here.
+reserved_names: [auth, zitadel, openbao, traefik, grafana, s3, mail, web]
+
+# What one manifest may request. The values are initial defaults; change them here, no spec change.
+quotas:
+  allowed_tiers: [small, medium]          # database.tier and workload.tier
+  workload_count: 1                       # workload.count
+  object_storage_buckets: 10              # length of object_storage.buckets
+  sso_app_registrations: 5                # length of sso.app_registrations
+  sso_roles: 20                           # length of sso.roles
+  sso_redirect_uris_per_app: 5            # length of one redirect_uris
+  secrets_workload_token_max_ttl: 86400   # seconds
+  secrets_secret_id_ttl: 604800           # seconds (7 days)
+
+# Features a manifest may NOT request, per environment. `dev_mode` and `allow_register` widen
+# exposure and are for development only. A flag set to false is not a request.
+# An environment MAY add `quotas:` with overrides of the keys above.
+environments:
+  dev:
+    denied_features: []
+  ci:
+    denied_features: [dev_mode, allow_register]
+  acc:
+    denied_features: [dev_mode, allow_register]
+  prod:
+    denied_features: [dev_mode, allow_register]
+# The unattended registration path (consumer_apply.py register and the registry:gate CI job, AP-REG-07). A caller that holds a
+# token able to open a merge request may use up to this many VLAN ids per UTC day. The VLAN space (up to 254) is the global cap.
+registration:
+  max_per_day: 10

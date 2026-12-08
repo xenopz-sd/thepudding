@@ -14,6 +14,13 @@
 # (requirements §4). Supplied per onboarding run.
 zop_project_slug: ""
 zop_org_name: "proj-{{ zop_project_slug }}"
+# provision (default) creates the org, roles and apps; teardown is the reversal (tasks/teardown.yml): it deletes the
+# org with everything in it and the org's OIDC client records in OpenBao, then gates on no residue.
+zop_action: provision
+zop_teardown_helper: "scripts/installer/zitadel_user_provision.py"
+zop_openbao_oidc_dir: "{{ zop_openbao_kv_mount }}/proj-{{ zop_project_slug }}/zitadel/oidc"
+# How the delegated OpenBao reads and deletes of the teardown reach the primary (the offline tests set `local`).
+zop_openbao_cli_connection: ssh
 zop_project_name: "{{ zop_project_slug }}"
 # The OIDC application registered for the project. Historically this role
 # registered exactly ONE confidential-web app named `<slug>-webapp`; that remains
@@ -67,8 +74,8 @@ zop_app_type_default_auth_method:
 
 # Per-app OpenBao KV path template — unique per application within the project so
 # two apps never resolve to the same path (R5.1). `{app_name}` is substituted
-# per entry (a Python str.format token, NOT a Jinja var, so it survives the
-# `zop_openbao_app_secret_path_tmpl` default being rendered once).
+# per entry with a plain `replace('{app_name}', <name>)` (NOT a Jinja var, so it survives the
+# `zop_openbao_app_secret_path_tmpl` default being rendered once; no regex, so no escaping to get wrong).
 zop_openbao_app_secret_path_tmpl: "{{ zop_openbao_kv_mount }}/proj-{{ zop_project_slug }}/zitadel/oidc/{app_name}"
 
 # --- ZITADEL endpoint ---

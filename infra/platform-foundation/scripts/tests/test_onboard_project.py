@@ -40,8 +40,8 @@ from onboard_project import (
 # --- Fixtures -------------------------------------------------------------
 
 #: The committed registry lives two levels up from this test file:
-#: scripts/tests/ -> scripts/ -> platform-foundation/projects.yaml
-_REAL_REGISTRY = Path(__file__).resolve().parent.parent.parent / "projects.yaml"
+#: A pinned copy of the registry. Never the live projects.yaml: a registration appends to it, and these values would drift.
+_REAL_REGISTRY = Path(__file__).resolve().parent / "fixtures" / "projects-baseline.yaml"
 
 #: A fixed onboarding date so the computed Allocation is deterministic.
 _FIXED_TODAY = datetime.date(2024, 8, 15)

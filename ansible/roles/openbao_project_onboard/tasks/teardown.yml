@@ -1,0 +1,82 @@
+---
+# tasks/teardown.yml — openbao_project_onboard: the reversal of the per-project onboarding (a clean per-slug reset,
+# composed by the consumer clean-slate with `tasks_from: teardown`). Removes what tasks/main.yml created: the CI login
+# role auth/<jwt mount>/role/<slug>-ci, the policy policy-<slug> and the KV metadata root secret/<slug> (its child
+# records are written and removed by their own owners). Then VERIFIES each is gone and gates on no residue.
+# Idempotent: deleting an absent object succeeds. A denied read is NOT absent: the gate fails closed on it.
+- name: "Teardown | Assert project_slug is a plain slug"
+  ansible.builtin.assert:
+    that:
+      - project_slug is defined
+      - project_slug is match('^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$')
+    fail_msg: "project_slug must be a plain slug. Nothing was removed."
+    quiet: true
+- name: "Teardown | Resolve the platform-admin token (never committed, no_log)"
+  ansible.builtin.set_fact:
+    openbao_admin_token: >-
+      {{ openbao_admin_token_value
+         | default(lookup('ansible.builtin.env', openbao_admin_token_env_var, default=''), true) }}
+  no_log: true
+  changed_when: false
+- name: "Teardown | Assert the platform-admin token was supplied (fail closed)"
+  ansible.builtin.assert:
+    that:
+      - openbao_admin_token | length > 0
+    fail_msg: "No platform-admin token ({{ openbao_admin_token_env_var }}). Nothing was removed."
+    quiet: true
+  no_log: true
+- name: "Teardown | Remove the CI login role, the project policy and the KV metadata root (no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_TOKEN', openbao_primary_container_name, openbao_bao_bin]
+         + item.cmd + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else []) + [item.target] }}
+  environment:
+    BAO_TOKEN: "{{ openbao_admin_token }}"
+  delegate_to: >-
+    {{ openbao_onboard_delegate_host if (openbao_onboard_delegate_host | trim | length > 0) else inventory_hostname }}
+  vars:
+    ansible_connection: "{{ openbao_teardown_connection }}"
+    ansible_user: "{{ openbao_onboard_delegate_user }}"
+    ansible_python_interpreter: "{{ openbao_onboard_delegate_python }}"
+  loop: "{{ openbao_project_teardown_objects }}"
+  loop_control:
+    label: "{{ item.target }}"
+  register: openbao_project_teardown
+  changed_when: true
+  no_log: true
+- name: "Teardown | VERIFY — read each removed object back (read-only, no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_TOKEN', openbao_primary_container_name, openbao_bao_bin]
+         + item.check + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else []) + [item.target] }}
+  environment:
+    BAO_TOKEN: "{{ openbao_admin_token }}"
+  delegate_to: >-
+    {{ openbao_onboard_delegate_host if (openbao_onboard_delegate_host | trim | length > 0) else inventory_hostname }}
+  vars:
+    ansible_connection: "{{ openbao_teardown_connection }}"
+    ansible_user: "{{ openbao_onboard_delegate_user }}"
+    ansible_python_interpreter: "{{ openbao_onboard_delegate_python }}"
+  loop: "{{ openbao_project_teardown_objects }}"
+  loop_control:
+    label: "{{ item.target }}"
+  register: openbao_project_teardown_verify
+  changed_when: false
+  failed_when: false
+  no_log: true
+- name: "Teardown | GATE — no residue: the CI role, the policy and the KV root are absent (a denied read fails closed)"
+  ansible.builtin.assert:
+    that:
+      - >-
+        openbao_project_teardown_verify.results
+        | selectattr('rc', 'equalto', 0) | list | length == 0
+      - >-
+        openbao_project_teardown_verify.results
+        | selectattr('stderr', 'search', '(?i)permission denied|code: 403') | list | length == 0
+    fail_msg: >-
+      OpenBao onboarding teardown left residue or could not verify for '{{ project_slug }}':
+      {{ openbao_project_teardown_verify.results | selectattr('rc', 'equalto', 0)
+         | map(attribute='item.target') | list }}
+      still readable. No secret is shown.
+    success_msg: "OpenBao onboarding of '{{ project_slug }}' reversed (CI role, policy, KV root); no residue."
+    quiet: true

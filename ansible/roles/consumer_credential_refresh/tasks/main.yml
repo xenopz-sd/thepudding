@@ -1,0 +1,135 @@
+---
+# consumer_credential_refresh: `consumer_apply.py refresh-credential` (manifest-apply-entrypoint AP-CRED-03, PD-2 R1,
+# PD-4 P-B).
+# Mints a new secret_id with the project's REFRESH token only (never OPENBAO_ADMIN_TOKEN), replaces the staged file on
+# the guest
+# (copy: temporary file, 0600, rename), recreates the platform-owned sidecar so it logs in with the new file, and renews
+# the
+# refresh token. A missing or denied refresh token stops with credential_refresh_unavailable and an operator remedy;
+# there is
+# no fallback to the admin token. Values travel by NAME (`-e BAO_TOKEN`) or in no_log tasks; nothing is printed.
+- name: "Refresh | Stat the refresh token file"
+  ansible.builtin.stat:
+    path: "{{ consumer_cr_refresh_token_file }}"
+  register: consumer_cr_token_stat
+- name: "Refresh | Read the refresh token (no_log)"
+  ansible.builtin.slurp:
+    src: "{{ consumer_cr_refresh_token_file }}"
+  register: consumer_cr_token
+  no_log: true
+  when: consumer_cr_token_stat.stat.exists
+- name: "Refresh | Mint a new secret_id with the refresh token (no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_cr_container, 'bao', 'write']
+         + (['-tls-skip-verify'] if (consumer_cr_tls_self_signed | bool) else [])
+         + ['-field=secret_id', 'auth/approle/role/' ~ project_slug ~ '-workload/secret-id',
+            'ttl=' ~ (consumer_manifest.secrets.secret_id_ttl | int),
+            'num_uses=' ~ (consumer_manifest.secrets.secret_id_num_uses | int)] }}
+  environment:
+    BAO_TOKEN: "{{ consumer_cr_token.content | b64decode | trim }}"
+  delegate_to: "{{ consumer_cr_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_cr_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_cr_mint
+  changed_when: consumer_cr_mint.rc == 0
+  failed_when: false
+  no_log: true
+  when: consumer_cr_token_stat.stat.exists
+- name: "Refresh | Classify the stop (for the launcher)"
+  ansible.builtin.set_fact:
+    consumer_preflight_outcome_hint: credential_refresh_unavailable
+  when: (not consumer_cr_token_stat.stat.exists) or ((consumer_cr_mint.rc | default(1)) != 0)
+- name: "Refresh | Stop with credential_refresh_unavailable (no token, or the token was denied)"
+  ansible.builtin.fail:
+    msg: >-
+      credential_refresh_unavailable: {{ ('there is no refresh token for ' ~ project_slug ~ ' on this control node')
+      if not consumer_cr_token_stat.stat.exists
+      else 'OpenBao refused the refresh token (expired, revoked or not allowed)' }}.
+      The operator must re-run apply for the project (it recreates the refresh token when the platform-admin policy
+      has the
+      refresh-* grants). The admin token is never used as a fallback.
+  when: (not consumer_cr_token_stat.stat.exists) or ((consumer_cr_mint.rc | default(1)) != 0)
+- name: "Refresh | Replace the control-node secret_id file (0600, atomic, no_log)"
+  ansible.builtin.copy:
+    content: "{{ consumer_cr_mint.stdout | trim }}\n"
+    dest: "{{ consumer_cr_secret_id_file }}"
+    mode: "0600"
+  no_log: true
+- name: "Refresh | Replace the staged secret_id on the workload guest (temporary file, 0600, rename; no_log)"
+  ansible.builtin.copy:
+    src: "{{ consumer_cr_secret_id_file }}"
+    dest: "{{ consumer_cr_guest_secret_id }}"
+    owner: "{{ consumer_cr_guest_owner }}"
+    group: "{{ consumer_cr_guest_owner }}"
+    mode: "0600"
+  delegate_to: "{{ consumer_workload_guest_ip }}"
+  vars:
+    ansible_connection: "{{ consumer_cr_guest_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  no_log: true
+  when: consumer_workload_enabled | default(false) | bool
+- name: "Refresh | Recreate the platform-owned sidecar so it logs in with the new secret_id (PD-4 P-B)"
+  ansible.builtin.command:
+    argv: [docker, compose, --project-directory, "{{ consumer_cr_stack_dir }}", -p, "{{ consumer_cr_project }}",
+           up, -d, --force-recreate, openbao-agent]
+  delegate_to: "{{ consumer_workload_guest_ip }}"
+  vars:
+    ansible_connection: "{{ consumer_cr_guest_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_cr_recreate
+  changed_when: true
+  when: consumer_workload_enabled | default(false) | bool
+- name: "Refresh | Renew the refresh token (renew-self, no_log)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_cr_container, 'bao', 'token', 'renew']
+         + (['-tls-skip-verify'] if (consumer_cr_tls_self_signed | bool) else []) }}
+  environment:
+    BAO_TOKEN: "{{ consumer_cr_token.content | b64decode | trim }}"
+  delegate_to: "{{ consumer_cr_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_cr_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_cr_renew
+  changed_when: consumer_cr_renew.rc == 0
+  failed_when: false
+  no_log: true
+- name: "Refresh | Scrub the values from memory and publish the outcome (no_log)"
+  ansible.builtin.set_fact:
+    consumer_cr_token: {}
+    consumer_cr_mint: {}
+    consumer_cr_result:
+      refreshed: true
+      renewed: "{{ (consumer_cr_renew.rc | default(1)) == 0 }}"
+      issued_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+  no_log: true
+- name: "Refresh | Update the credential times in the handoff file (only issued_at, expires_at, generated_at)"
+  ansible.builtin.command:
+    argv:
+      - "{{ consumer_venv_python }}"
+      - "{{ consumer_repo_root }}/scripts/installer/consumer_handoff.py"
+      - refresh-credential
+      - "{{ consumer_repo_root }}/infra/projects/{{ project_slug }}/consumer-handoff.yml"
+      - --issued-at
+      - "{{ consumer_cr_result.issued_at }}"
+      - --ttl
+      - "{{ consumer_manifest.secrets.secret_id_ttl | int }}"
+  register: consumer_cr_handoff
+  changed_when: consumer_cr_handoff.rc == 0
+  failed_when: false
+- name: "Refresh | INFO — done (no value shown)"
+  ansible.builtin.debug:
+    msg: >-
+      INFO: a new secret_id was staged for '{{ project_slug }}'
+      {{ '(sidecar recreated)' if (consumer_workload_enabled | default(false) | bool) else '(no workload guest)' }};
+      refresh token {{ 'renewed' if consumer_cr_result.renewed else 'NOT renewed' }};
+      handoff {{ 'updated' if consumer_cr_handoff.rc == 0
+      else ('not updated (' ~ (consumer_cr_handoff.stderr | default('') | trim) ~ ')') }}.

@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 18: bad-slug-and-identifiers (INVALID)
+# Demonstrates: every identifier has an explicit pattern, so a value cannot carry a path, a
+#   space, a quote or a template into a command line, a KV path or a URL (MC-SEC-08,
+#   MC-CAN-03). Five independent mistakes, five errors in file order:
+#     1. slug: uppercase, a doubled hyphen and an underscore.
+#     2. application name "../x": would become a path segment in an OpenBao KV path.
+#     3. role key with a space.
+#     4. bucket purpose with a hyphen (purposes are lowercase letters and digits only).
+#     5. expose.host as a full domain name (it is a bare label, the platform domain is appended).
+#   `expose` is disabled so the workload rule (XF-06) does not add a sixth error.
+# Expected errors: bad-slug-and-identifiers.errors.yml
+# Today (v1 validator): reports one error only, the first offender: `schema_version` is unknown to it,
+#   and once that line is removed, the slug.
+
+schema_version: 2
+slug: Example--Slug_1
+
+sso:
+  app_registrations:
+    - name: "../x"
+      app_type: public-spa
+      redirect_uris: ["https://example.platform.example.test/oauth/callback"]
+  roles:
+    - "bad role"
+
+object_storage:
+  buckets:
+    - my-data
+
+expose:
+  enabled: false
+  host: app.example.test

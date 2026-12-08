@@ -45,7 +45,7 @@ _CONSUMER_BOOTSTRAP = (
 # =========================================================================== #
 def _base_sso(**extra):
     sso = {"org_name": "proj-x", "app_registrations": [
-        {"name": "x-spa", "app_type": "public-spa", "auth_method": "none"}]}
+        {"name": "x-spa", "app_type": "public-spa", "auth_method": "none", "redirect_uris": ["https://x.example.test/cb"]}]}
     sso.update(extra)
     return {"slug": "x", "sso": sso}
 

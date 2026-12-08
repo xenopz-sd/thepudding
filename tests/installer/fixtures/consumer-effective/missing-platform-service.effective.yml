@@ -1,0 +1,7 @@
+# Golden effective manifest for docs/examples/consumer-manifests/missing-platform-service.yml (platform domain platform.example.test).
+# Reviewed by hand: derived values, defaults and resolved substitutions. A change here is a contract change.
+schema_version: 2
+slug: example-missing
+object_storage:
+  buckets:
+  - artifacts

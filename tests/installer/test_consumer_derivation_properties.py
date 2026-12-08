@@ -35,9 +35,10 @@ from consumer_derivation import (
 _vlan = st.integers(min_value=100, max_value=254)
 _index = st.integers(min_value=0, max_value=244)
 
-# Slugs matching the platform slug convention, including single-char and max-len.
+# Slugs matching the platform slug convention, including single-char and max-len. manifest-v2-contract
+# S1 (MC-CAN-03): no doubled hyphen, so the generator uses single-hyphen segments.
 _slug = st.from_regex(
-    r"^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$", fullmatch=True
+    r"[a-z0-9]+(-[a-z0-9]+)*", fullmatch=True
 ).filter(lambda s: len(s) <= 20)
 
 

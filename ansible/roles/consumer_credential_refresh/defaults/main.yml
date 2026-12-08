@@ -1,0 +1,19 @@
+---
+# defaults/main.yml: consumer_credential_refresh (manifest-apply-entrypoint AP-CRED-03, handoff HO-CRED-05 to 08). No
+# secret here.
+# The control-node credential directory and the files in it (the same paths consumer_bootstrap uses).
+consumer_cr_creds_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.openbao-workload/{{ project_slug }}"
+consumer_cr_refresh_token_file: "{{ consumer_cr_creds_dir }}/{{ project_slug }}-refresh-token"
+consumer_cr_secret_id_file: "{{ consumer_cr_creds_dir }}/{{ project_slug }}-workload-secret-id"
+# The staged file on the workload guest and the sidecar-only stack that reads it (consumer_ready_guest).
+consumer_cr_guest_secret_id: "/etc/openbao-workload/{{ project_slug }}/{{ project_slug }}-workload-secret-id"
+consumer_cr_stack_dir: "/opt/compose/{{ project_slug }}-openbao-agent"
+consumer_cr_project: "{{ project_slug }}-openbao-agent"
+# The OpenBao primary, reached the same way as consumer_bootstrap.
+consumer_cr_primary_host: "10.0.20.10"
+consumer_cr_container: openbao-openbao-1
+consumer_cr_connection: ssh
+consumer_cr_guest_connection: ssh
+consumer_cr_tls_self_signed: false
+# Owner of the staged file on the guest (root, as consumer_ready_guest stages it). Only an offline test changes it.
+consumer_cr_guest_owner: root

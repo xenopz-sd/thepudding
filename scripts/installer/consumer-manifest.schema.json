@@ -1,0 +1,407 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Consumer manifest",
+  "description": "The per-project Consumer_Manifest (infra/projects/<slug>/consumer-manifest.yml). Contract: .kiro/specs/manifest-v2-contract/. This schema is authoritative for structure: types, enums, patterns, bounds, defaults, required sets and closed objects. Rules that a schema cannot express (derivation, substitution, cross-field, policy) run in scripts/installer/consumer_manifest.py. The manifest never describes how the application is deployed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "slug"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "Version of this contract. 1 is the original contract, 2 makes derivable fields optional and enables substitution. Absent means 1, with a warning.",
+      "type": "integer",
+      "enum": [
+        1,
+        2
+      ],
+      "default": 1
+    },
+    "slug": {
+      "description": "The project identifier. Lowercase letters, digits and single hyphens, at most 20 characters. It must be registered in infra/platform-foundation/projects.yaml before apply.",
+      "type": "string",
+      "maxLength": 20,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "database": {
+      "description": "SVC-01: a per-project database guest. `database: {}` is valid in schema version 2.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "db_name": {
+          "description": "Database name. Required in version 1. When present it must equal the value derived from the slug.",
+          "x-derived": "db_name",
+          "type": "string",
+          "minLength": 1
+        },
+        "db_role": {
+          "description": "Application role name. Required in version 1. When present it must equal the value derived from the slug.",
+          "x-derived": "db_role",
+          "type": "string",
+          "minLength": 1
+        },
+        "engine": {
+          "description": "Database engine.",
+          "type": "string",
+          "enum": [
+            "postgres",
+            "mariadb"
+          ],
+          "default": "postgres"
+        },
+        "tier": {
+          "description": "Sizing band of the database guest.",
+          "type": "string",
+          "enum": [
+            "small",
+            "medium"
+          ],
+          "default": "small"
+        }
+      }
+    },
+    "sso": {
+      "description": "SVC-06: a ZITADEL organization with one project and the declared application registrations.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app_registrations"
+      ],
+      "properties": {
+        "org_name": {
+          "description": "Organization name. Required in version 1. When present it must equal the value derived from the slug.",
+          "x-derived": "org_name",
+          "type": "string",
+          "minLength": 1
+        },
+        "app_registrations": {
+          "description": "The OIDC applications to register. At least one.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "app_type"
+            ],
+            "properties": {
+              "name": {
+                "description": "Application name: a lowercase label of at most 64 characters. It becomes a path segment in the secret store.",
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$"
+              },
+              "app_type": {
+                "description": "Kind of client: public-spa (browser, PKCE), confidential-web (server-side web with a client secret) or api (machine client with a JWT key).",
+                "type": "string",
+                "enum": [
+                  "public-spa",
+                  "confidential-web",
+                  "api"
+                ]
+              },
+              "auth_method": {
+                "description": "Client authentication method. Required in version 1. Fully determined by app_type: public-spa none, confidential-web basic, api jwt-profile.",
+                "x-derived": "auth_method",
+                "type": "string",
+                "enum": [
+                  "none",
+                  "basic",
+                  "jwt-profile"
+                ]
+              },
+              "redirect_uris": {
+                "description": "OIDC redirect URIs. Required for public-spa and confidential-web, not allowed for api. In version 2 a value may contain ${slug}, ${platform_domain} and ${expose.host}.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                }
+              },
+              "dev_mode": {
+                "description": "Development mode of the OIDC application (allows http redirect URIs). A request for a dev-only feature: the environment policy decides.",
+                "type": "boolean",
+                "default": false
+              }
+            }
+          }
+        },
+        "roles": {
+          "description": "The project's role vocabulary. Each entry is a role key or a mapping with a key. Onboarding makes the project's roles exactly this set and removes the others.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": [
+              "string",
+              "object"
+            ],
+            "$ref": "#/$defs/roleKey",
+            "additionalProperties": false,
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "description": "Role key.",
+                "type": "string",
+                "$ref": "#/$defs/roleKey"
+              },
+              "display_name": {
+                "description": "Human-readable role name. No whitespace, slash, braces, dollar, quotes or backslash.",
+                "type": "string",
+                "pattern": "^[^\\s/{}$`'\"\\\\]{1,200}$"
+              },
+              "group": {
+                "description": "Role group. No whitespace, slash, braces, dollar, quotes or backslash.",
+                "type": "string",
+                "pattern": "^[^\\s/{}$`'\"\\\\]{1,200}$"
+              }
+            }
+          }
+        },
+        "default_role": {
+          "description": "A role key granted to every user created in the project organization, or false to remove the platform-owned grant. It must be one of the project's roles.",
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "$ref": "#/$defs/roleKey",
+          "if": {
+            "type": "boolean"
+          },
+          "then": {
+            "const": false
+          }
+        },
+        "project_role_assertion": {
+          "description": "Whether the project's roles are asserted in issued tokens.",
+          "type": "boolean",
+          "default": true
+        },
+        "login_policy": {
+          "description": "Organization login policy. Omitted means untouched.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allow_register": {
+              "description": "Allow self-registration. A request for a dev-only feature: the environment policy decides.",
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "secrets": {
+      "description": "SVC-07: an OpenBao policy, a KV path and a workload AppRole. `secrets: {}` is valid in schema version 2.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "policy": {
+          "description": "Policy name. Required in version 1. When present it must equal the value derived from the slug.",
+          "x-derived": "policy_name",
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "description": "KV v2 API path of the project's secrets. Required in version 1. When present it must be secret/data/<slug>.",
+          "x-derived": "kv_path",
+          "type": "string",
+          "pattern": "^secret/"
+        },
+        "workload_token_ttl": {
+          "description": "Workload token TTL in seconds. Must not exceed workload_token_max_ttl.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 3600
+        },
+        "workload_token_max_ttl": {
+          "description": "Workload token maximum TTL in seconds.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 86400
+        },
+        "secret_id_ttl": {
+          "description": "AppRole secret_id TTL in seconds.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 86400
+        },
+        "secret_id_num_uses": {
+          "description": "Number of uses of a secret_id. 0 means unlimited within the TTL.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      }
+    },
+    "workload": {
+      "description": "The per-project workload guest (an LXC on the project VLAN).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Provision the workload guest.",
+          "type": "boolean",
+          "default": false
+        },
+        "tier": {
+          "description": "Sizing band of the workload guest.",
+          "type": "string",
+          "enum": [
+            "small",
+            "medium"
+          ],
+          "default": "small"
+        },
+        "count": {
+          "description": "Number of workload guests. The policy quota allows 1 today.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        }
+      }
+    },
+    "expose": {
+      "description": "Public ingress for the workload through the shared Traefik (SVC-09). Requires workload.enabled.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Publish the workload.",
+          "type": "boolean",
+          "default": false
+        },
+        "host": {
+          "description": "A bare DNS subdomain label under the platform domain (no dots). Required in version 1 when enabled. Defaults to the slug in version 2.",
+          "x-derived": "expose_host",
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+        },
+        "port": {
+          "description": "The port the application listens on in the workload guest.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 8080
+        },
+        "tls": {
+          "description": "terminate: Traefik terminates TLS at the edge. passthrough: TLS is left to the backend.",
+          "type": "string",
+          "enum": [
+            "terminate",
+            "passthrough"
+          ],
+          "default": "terminate"
+        },
+        "health_path": {
+          "description": "Absolute path that apply requests through Traefik to learn whether the application answers. No whitespace, braces, dollar, quotes or backslash.",
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^/[^\\s{}$`'\"\\\\]*$",
+          "default": "/"
+        }
+      }
+    },
+    "object_storage": {
+      "description": "SVC-03: Garage buckets proj-<slug>-<purpose> and one scoped key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "buckets"
+      ],
+      "properties": {
+        "buckets": {
+          "description": "Bucket purposes. Lowercase letters and digits only, no hyphen, at most 32 characters. Unique.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]{1,32}$"
+          }
+        },
+        "website": {
+          "description": "The subset of buckets served as public static websites. Unique. Each entry must be in buckets.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]{1,32}$"
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "const": 1
+          }
+        },
+        "required": [
+          "schema_version"
+        ]
+      },
+      "then": {
+        "properties": {
+          "database": {
+            "required": [
+              "db_name",
+              "db_role"
+            ]
+          },
+          "sso": {
+            "required": [
+              "org_name"
+            ],
+            "properties": {
+              "app_registrations": {
+                "items": {
+                  "required": [
+                    "auth_method"
+                  ]
+                }
+              }
+            }
+          },
+          "secrets": {
+            "required": [
+              "policy",
+              "path",
+              "workload_token_ttl",
+              "workload_token_max_ttl",
+              "secret_id_ttl",
+              "secret_id_num_uses"
+            ]
+          },
+          "expose": {
+            "if": {
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            },
+            "then": {
+              "required": [
+                "host"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "roleKey": {
+      "description": "A role key: letters, digits and the characters _ . : - , 1 to 200 characters.",
+      "pattern": "^[A-Za-z0-9_.:-]{1,200}$"
+    }
+  }
+}

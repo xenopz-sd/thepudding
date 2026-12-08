@@ -14,6 +14,7 @@
 # EXACTLY: every task that touches the Traefik_Guest uses
 #   delegate_to: "{{ traefik_guest_host }}"
 #   vars:
+#     ansible_connection: "{{ traefik_guest_connection }}"   # named: a localhost caller would inherit `local`
 #     ansible_user: "{{ traefik_guest_user | default('root') }}"
 #     ansible_python_interpreter: "{{ traefik_guest_python | default('/usr/bin/python3') }}"
 # so the backend role (running against its OWN guest) installs the fragment onto
@@ -81,7 +82,9 @@
       traefik_route real route resolved: {{ route_name }} ->
       {{ route_backend_url }} (delegate target {{ traefik_guest_host }}).
     quiet: true
-  when: traefik_route_enabled | bool
+  when:
+    - traefik_route_enabled | bool
+    - (traefik_route_state | default('present')) == 'present'
 
 # ============================================================================
 # RENDER + DELEGATE (task 1.2) — only on the real-route path
@@ -109,19 +112,24 @@
       into the Traefik dynamic config). Remedy: fix the value, or leave route_forward_auth_address empty.
     success_msg: "forward-auth settings are well formed (or unset)."
     quiet: true
-  when: traefik_route_enabled | bool
+  when:
+    - traefik_route_enabled | bool
+    - (traefik_route_state | default('present')) == 'present'
 - name: "Traefik_route | Ensure the Traefik file-provider dir exists on the Traefik_Guest"
   ansible.builtin.file:
     path: "{{ traefik_dynamic_config_dir }}"
     state: directory
-    owner: root
-    group: root
+    owner: "{{ traefik_route_owner | default('root') }}"
+    group: "{{ traefik_route_owner | default('root') }}"
     mode: "0755"
   delegate_to: "{{ traefik_guest_host }}"
   vars:
+    ansible_connection: "{{ traefik_guest_connection }}"
     ansible_user: "{{ traefik_guest_user | default('root') }}"
     ansible_python_interpreter: "{{ traefik_guest_python | default('/usr/bin/python3') }}"
-  when: traefik_route_enabled | bool
+  when:
+    - traefik_route_enabled | bool
+    - (traefik_route_state | default('present')) == 'present'
 
 # --- Render the Route_Fragment onto the Traefik_Guest (delegate) ------------
 # 0640 root:root — non-secret config, read via the file provider's :ro mount.
@@ -133,11 +141,41 @@
   ansible.builtin.template:
     src: traefik-route-fragment.yml.j2
     dest: "{{ traefik_dynamic_config_dir }}/{{ route_name }}-route.yml"
-    owner: root
-    group: root
+    owner: "{{ traefik_route_owner | default('root') }}"
+    group: "{{ traefik_route_owner | default('root') }}"
     mode: "0640"
+  register: traefik_route_render
   delegate_to: "{{ traefik_guest_host }}"
   vars:
+    ansible_connection: "{{ traefik_guest_connection }}"
     ansible_user: "{{ traefik_guest_user | default('root') }}"
     ansible_python_interpreter: "{{ traefik_guest_python | default('/usr/bin/python3') }}"
-  when: traefik_route_enabled | bool
+  when:
+    - traefik_route_enabled | bool
+    - (traefik_route_state | default('present')) == 'present'
+# --- Remove the Route_Fragment (manifest-apply-entrypoint AP-EXP-06, AP-CS-03) ---------------------------------------
+# traefik_route_state: absent removes THIS project's fragment only (the name is validated as a plain id). Removing a
+# fragment that is not there changes nothing. Traefik's watched file provider drops the router by itself.
+- name: "Traefik_route | Refuse to remove a fragment with an unsafe name"
+  ansible.builtin.assert:
+    that:
+      - "route_name | default('') is match('^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(-workload)?$')"
+      - (traefik_guest_host | default('') | trim | length > 0)
+    fail_msg: "route_name '{{ route_name | default('') }}' is not a plain route id. No fragment was removed."
+    quiet: true
+  when:
+    - traefik_route_enabled | bool
+    - (traefik_route_state | default('present')) == 'absent'
+- name: "Traefik_route | Remove the Route_Fragment from the Traefik_Guest"
+  ansible.builtin.file:
+    path: "{{ traefik_dynamic_config_dir }}/{{ route_name }}-route.yml"
+    state: absent
+  register: traefik_route_remove
+  delegate_to: "{{ traefik_guest_host }}"
+  vars:
+    ansible_connection: "{{ traefik_guest_connection }}"
+    ansible_user: "{{ traefik_guest_user | default('root') }}"
+    ansible_python_interpreter: "{{ traefik_guest_python | default('/usr/bin/python3') }}"
+  when:
+    - traefik_route_enabled | bool
+    - (traefik_route_state | default('present')) == 'absent'

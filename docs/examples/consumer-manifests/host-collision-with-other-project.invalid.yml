@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 12: host-collision-with-other-project (INVALID, policy-class)
+# Demonstrates: two projects cannot publish the same host (MC-SEC-03). On its own this manifest is
+#   valid. It fails only because another project in the registry already uses the host `shop`.
+#   The registry state it assumes is the sibling manifest in
+#   projects-state/host-collision-with-other-project/example-owner/consumer-manifest.yml
+#   (pass the parent directory as --projects-dir). The offline scan sees committed manifests
+#   only, so apply re-checks under its lock (MC-SEC-03, Phase 3).
+# Expected errors: host-collision-with-other-project.errors.yml
+
+schema_version: 2
+slug: example-newcomer
+
+secrets: {}
+
+workload:
+  enabled: true
+
+expose:
+  enabled: true
+  host: shop

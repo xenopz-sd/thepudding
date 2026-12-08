@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 16: dev-flag-denied-in-prod-policy (INVALID, policy-class)
+# Demonstrates: environment gating (MC-SEC-06). The same two flags that dev-flags.yml uses are
+#   requests that the policy denies in ci, acc and prod. The environment comes from
+#   PLATFORM_ENVIRONMENT or --environment, and prod is the default. This manifest validates under
+#   --environment dev and fails under --environment prod, which is how an AI agent that wrote it
+#   learns the flags need a dev cluster. A flag set to false is not a request.
+#   The redirect URI is https because an http one would add a second error here
+#   (redirect_uri_insecure_scheme).
+# Expected errors: dev-flag-denied-in-prod-policy.errors.yml
+
+schema_version: 2
+slug: example-denied
+
+sso:
+  app_registrations:
+    - name: example-denied-ui
+      app_type: public-spa
+      dev_mode: true
+      redirect_uris:
+        - "https://${slug}.${platform_domain}/oauth/callback"
+  login_policy:
+    allow_register: true
+  default_role: member

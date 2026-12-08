@@ -1,0 +1,26 @@
+# Expected validation result for quota-exceeded.invalid.yml (manifest-v2-contract).
+# Tests match on `code`, `severity`, `path` and `context`. `message` and `hint` are illustrative.
+# Limits are the initial defaults of the policy file (MC-SEC-05) and are the same in every environment.
+
+manifest: quota-exceeded.invalid.yml
+invocation:
+  environment: prod
+  platform_domain: platform.example.test
+  projects_dir: an empty directory
+expected:
+  valid: false
+  exit_code: 3
+  errors:
+    - code: quota_exceeded
+      severity: error
+      path: /secrets/workload_token_max_ttl
+      message: "workload_token_max_ttl 172800 exceeds the limit of 86400."
+      hint: "reduce to 86400 or ask the operator to raise the quota"
+      context: {quota: secrets.workload_token_max_ttl, limit: 86400, actual: 172800, environment: prod}
+    - code: quota_exceeded
+      severity: error
+      path: /object_storage/buckets
+      message: "11 buckets exceed the limit of 10."
+      hint: "reduce to 10 or ask the operator to raise the quota"
+      context: {quota: object_storage.buckets, limit: 10, actual: 11, environment: prod}
+  warnings: []

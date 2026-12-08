@@ -185,8 +185,8 @@ def test_roles_pass_all_redirect_uris_and_dev_mode_and_count_reconcile_as_change
 def test_manifest_accepts_bool_dev_mode_and_rejects_other():
     sys.path.insert(0, str(_ROOT / "scripts" / "installer"))
     from consumer_manifest import ManifestValidationError, validate_manifest
-    base = {"slug": "p", "sso": {"org_name": "o", "app_registrations": [
-        {"name": "a", "app_type": "public-spa", "auth_method": "none", "dev_mode": True}]}}
+    base = {"slug": "p", "sso": {"org_name": "proj-p", "app_registrations": [
+        {"name": "a", "app_type": "public-spa", "auth_method": "none", "dev_mode": True, "redirect_uris": ["https://a.example.test/cb"]}]}}
     validate_manifest(base)
     base["sso"]["app_registrations"][0]["dev_mode"] = "yes"
     with pytest.raises(ManifestValidationError, match="dev_mode"):

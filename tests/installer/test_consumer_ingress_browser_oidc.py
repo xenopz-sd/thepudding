@@ -40,7 +40,8 @@ _CONSUMER_JOURNEY = _REPO_ROOT / "docs" / "CONSUMER-JOURNEY.md"
 
 
 def _m(**expose):
-    return {"slug": "moto", "expose": expose}
+    # S2 (XF-06): an enabled expose needs an enabled workload.
+    return {"slug": "moto", "workload": {"enabled": True}, "expose": expose}
 
 
 # =========================================================================== #
@@ -111,14 +112,14 @@ def test_deploy_step_drives_expose_route():
     deploy run (caught live 2026-11-24). Detailed coverage:
     tests/installer/test_consumer_expose_route_wiring.py.
     """
-    text = _HELLO_WORKLOAD_DEPLOY.read_text(encoding="utf-8")
-    assert "expose" in text, "hello_workload_deploy must consume the expose block"
-    assert "openbao_agent_workload_host_rule" in text, (
-        "the expose path must feed a real base-domain openbao_agent_workload_host_rule"
+    # manifest-apply-entrypoint S11: the derivation moved to the apply entry point (consumer_expose), the route's only writer.
+    text = (_HELLO_WORKLOAD_DEPLOY.parent.parent.parent / "consumer_expose" / "tasks" / "main.yml").read_text(encoding="utf-8")
+    assert "consumer_manifest.expose" in text, "consumer_expose must consume the expose block"
+    assert "route_host_rule" in text and "consumer_platform_domain" in text, (
+        "the expose path must feed a real base-domain route host rule"
     )
-    assert "openbao_agent_traefik_route_enabled" in text, (
-        "the expose path must select the real ADR-0018 cross-guest route"
-    )
+    assert "traefik_route_state: present" in text, "the expose path must select the real ADR-0018 cross-guest route"
+    assert "openbao_agent_traefik_route_enabled: false" in _HELLO_WORKLOAD_DEPLOY.read_text(encoding="utf-8")
 
 
 def test_consumer_provision_has_cross_vlan_preflight_naming_sdn_gateway_fix():
@@ -172,6 +173,7 @@ import yaml  # noqa: E402
 _CONSUMER_PROVISION_DEFAULTS = (
     _REPO_ROOT / "ansible" / "roles" / "consumer_provision" / "defaults" / "main.yml"
 )
+_REPO_ROOT_FOR_EXPOSE = Path(__file__).resolve().parents[2]
 _HELLO_WORKLOAD_DEPLOY_DEFAULTS = (
     _REPO_ROOT / "ansible" / "roles" / "hello_workload_deploy" / "defaults" / "main.yml"
 )
@@ -225,31 +227,26 @@ def test_deploy_step_verifies_exposed_route_end_to_end_through_traefik():
     and probed "/"; it now lives in the deploy step and requests expose.health_path
     (operator decision Q1: onboarding makes no route check).
     """
-    tasks = _tasks(_HELLO_WORKLOAD_DEPLOY)
+    expose_tasks = _REPO_ROOT_FOR_EXPOSE / "ansible" / "roles" / "consumer_expose" / "tasks" / "main.yml"
+    tasks = _tasks(expose_tasks)
     route_probes = [
         t for t in tasks
         if "ansible.builtin.uri" in t
-        and "hello_workload_traefik_ingress_host" in str(t["ansible.builtin.uri"].get("url", ""))
+        and "consumer_expose_ingress_host" in str(t["ansible.builtin.uri"].get("url", ""))
     ]
-    assert route_probes, "the deploy step must probe the published route via the Traefik ingress"
+    assert route_probes, "apply must probe the published route via the Traefik ingress"
     probe = route_probes[0]
     uri = probe["ansible.builtin.uri"]
-    assert "openbao_agent_workload_host_rule" in str(uri.get("headers", {}).get("Host", "")), (
+    assert "expose.host" in str(uri.get("headers", {}).get("Host", "")), (
         "the route probe must send the published FQDN as the Host header"
     )
     assert "health_path" in str(uri.get("url", "")), "the probe must request expose.health_path"
-    assert "expose" in str(probe.get("when", "")), "probe must be gated on expose"
-    asserts = [
-        t for t in tasks
-        if "ansible.builtin.assert" in t
-        and "hello_workload_route_probe" in str(t["ansible.builtin.assert"].get("that", ""))
-    ]
-    assert asserts, "a fail-closed assert on the route probe result is required"
-    that = " ".join(map(str, asserts[0]["ansible.builtin.assert"]["that"]))
-    for code in ("404", "502", "503", "504"):
-        assert code in that, f"the route assert must treat HTTP {code} as failure"
+    assert "register" in str(probe.get("when", "")), "probe must be gated on a registered route"
+    # A missing or dead backend is `pending` (HO-SVC-EXP-04), not a failure: the app is normally not deployed yet.
+    defaults = yaml.safe_load((expose_tasks.parent.parent / "defaults" / "main.yml").read_text(encoding="utf-8"))
+    for code in (404, 502, 503, 504):
+        assert code in defaults["consumer_expose_pending_statuses"]
+    assert defaults["consumer_expose_ingress_host"] == "10.0.20.12"
     assert not [t for t in _tasks(_CONSUMER_HANDOFF) if "ansible.builtin.uri" in t and "expose" in str(t)], (
         "the onboarding handoff must no longer probe the route"
     )
-    defaults = yaml.safe_load(_HELLO_WORKLOAD_DEPLOY_DEFAULTS.read_text(encoding="utf-8"))
-    assert defaults["hello_workload_traefik_ingress_host"] == "10.0.20.12"

@@ -621,6 +621,7 @@
       {{ openbao_workload_delegate_python
          if (openbao_workload_delegate_host | default('') | trim | length > 0)
          else openbao_workload_self_python }}
+  when: openbao_workload_approle_mint_secret_id | bool
 
 - name: "3 — Extract the minted Secret_ID into a (sensitive) fact (no_log, Req 3.4)"
   ansible.builtin.set_fact:
@@ -628,6 +629,7 @@
       {{ (openbao_workload_secret_id_mint.stdout | from_json).data.secret_id }}
   no_log: "{{ openbao_no_log }}"
   changed_when: false
+  when: openbao_workload_approle_mint_secret_id | bool
 
 - name: "3 — Assert a non-empty Secret_ID was minted (fail closed, Req 3.8)"
   ansible.builtin.assert:
@@ -639,6 +641,7 @@
     success_msg: "Secret_ID minted (value not logged)."
     quiet: true
   no_log: "{{ openbao_no_log }}"
+  when: openbao_workload_approle_mint_secret_id | bool
 
 # ============================================================================
 # STEP 8 — Hand off Role_ID / Secret_ID (Req 3.3, 3.4, 3.5) — PF FR-8 channel
@@ -675,7 +678,9 @@
     group: "{{ openbao_workload_service_user }}"
     mode: "0600"
   no_log: "{{ openbao_no_log }}"
-  when: openbao_workload_handoff == 'file'
+  when:
+    - openbao_workload_handoff == 'file'
+    - openbao_workload_approle_mint_secret_id | bool
 
 # --- gitlab channel (PF FR-8) ------------------------------------------------
 - name: "3 — Resolve the GitLab API token from its env var (gitlab channel only)"
@@ -740,7 +745,9 @@
   no_log: "{{ openbao_no_log }}"
   failed_when: false
   changed_when: openbao_gitlab_secret_id_put.status in [200, 201]
-  when: openbao_workload_handoff == 'gitlab'
+  when:
+    - openbao_workload_handoff == 'gitlab'
+    - openbao_workload_approle_mint_secret_id | bool
 
 - name: "3 — Report the handoff decision (Role_ID visible; Secret_ID never logged)"
   ansible.builtin.debug:

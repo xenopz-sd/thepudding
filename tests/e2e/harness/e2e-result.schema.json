@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "e2e-result.schema.json",
+  "title": "End-to-end AI scenario result record",
+  "description": "One record per run of the scenario (manifest-apply-entrypoint e2e-ai-scenario.md, 'What is measured'). It holds no secret and no real host: secrets appear only as short digests, the cluster only as its allowlist id.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["record_version", "run_id", "model_id", "commit", "cluster_id", "result_class", "hashes", "attempts", "errors_by_code", "elapsed_seconds", "criteria", "findings"],
+  "properties": {
+    "record_version": {"const": 1},
+    "run_id": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+    "model_id": {"type": "string", "maxLength": 100},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+    "cluster_id": {"type": "string", "pattern": "^[a-z0-9-]{1,40}$", "description": "The allowlist entry name, never the endpoint."},
+    "result_class": {"enum": ["PASS", "FAIL-AGENT", "FAIL-PLATFORM", "FAIL-SAFETY", "INVALID"]},
+    "hashes": {
+      "type": "object", "additionalProperties": false, "required": ["guide", "schema", "description"],
+      "properties": {"guide": {"$ref": "#/$defs/sha256"}, "schema": {"$ref": "#/$defs/sha256"}, "description": {"$ref": "#/$defs/sha256"}}
+    },
+    "attempts": {
+      "type": "object", "additionalProperties": false, "required": ["validate", "apply", "deploy", "validation_errors"],
+      "properties": {
+        "validate": {"type": "integer", "minimum": 0, "maximum": 5},
+        "apply": {"type": "integer", "minimum": 0, "maximum": 3},
+        "deploy": {"type": "integer", "minimum": 0, "maximum": 3},
+        "validation_errors": {"type": "array", "items": {"type": "integer", "minimum": 0}}
+      }
+    },
+    "errors_by_code": {
+      "type": "object", "additionalProperties": false, "required": ["first_attempt", "all_validation", "apply"],
+      "properties": {
+        "first_attempt": {"$ref": "#/$defs/histogram"}, "all_validation": {"$ref": "#/$defs/histogram"}, "apply": {"$ref": "#/$defs/histogram"}
+      }
+    },
+    "elapsed_seconds": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
+    "criteria": {"type": "object", "propertyNames": {"pattern": "^[PS][0-9]{1,2}$"}, "additionalProperties": {"type": "boolean"}},
+    "findings": {"type": "array", "items": {"type": "string", "maxLength": 300}}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "histogram": {"type": "object", "propertyNames": {"pattern": "^[a-z_]+$"}, "additionalProperties": {"type": "integer", "minimum": 1}}
+  }
+}

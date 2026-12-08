@@ -127,3 +127,103 @@ def test_no_raw_cross_boundary_surgery_inlined():
             "workload teardown is composed via clean-slate.yml, not inlined "
             "(Req 9.6)."
         )
+
+
+# --- manifest-apply-entrypoint S9 (AT-T03): clean-slate removes what apply adds ----------------------------------------
+# The real tasks run with ansible-playbook against a fake `docker`. New functions only; the tests above are unchanged.
+
+
+def _apply_artefact_tasks() -> list:
+    tasks = yaml.safe_load((_ROLES_DIR / "consumer_clean_slate" / "tasks" / "main.yml").read_text(encoding="utf-8"))
+    start = next(i for i, t in enumerate(tasks) if str(t.get("name", "")).startswith("Clean-Slate | Assert project_slug is a plain slug"))
+    end = next(i for i, t in enumerate(tasks) if str(t.get("name", "")).startswith("Clean-Slate | Remove the route fragment"))
+    return tasks[start : end + 1]
+
+
+def _run_apply_artefact_removal(tmp_path: Path, fake, slug: str, creds: Path):
+    import base64
+    import json
+    import os
+    import subprocess
+
+    ansible = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
+    if not ansible.exists():
+        pytest.skip("ansible-playbook is not in the venv")
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "ansible.cfg").write_text("[defaults]\nlocalhost_warning=False\n", encoding="utf-8")
+    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": _apply_artefact_tasks()}]
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(play), encoding="utf-8")
+    extra = {
+        "project_slug": slug, "consumer_cs_creds_dir": str(creds), "consumer_repo_root": str(tmp_path / "repo"), "openbao_addr": "10.0.20.10",
+        "consumer_openbao_admin_token": "SENTINEL-admin-token-7c1d", "consumer_cs_openbao_primary_host": "localhost",
+        "consumer_cs_bridge_connection": "local", "consumer_cs_bridge_container": "openbao-openbao-1",
+        "consumer_cs_tls_optin_regex": "NEVER", "consumer_cs_traefik_guest_host": "localhost", "consumer_cs_traefik_connection": "local",
+        "traefik_dynamic_config_dir": str(tmp_path / "traefik-dynamic"), "consumer_cs_env_slurp": {"content": base64.b64encode(b"X=1\n").decode()},
+    }
+    env = {**fake.env, "ANSIBLE_CONFIG": str(tmp_path / "ansible.cfg"), "ANSIBLE_NOCOLOR": "1", "ANSIBLE_ROLES_PATH": str(_ROLES_DIR)}
+    return subprocess.run([str(ansible), "-i", "localhost,", str(tmp_path / "play.yml"), "-e", json.dumps(extra)],
+                          capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
+
+
+def test_clean_slate_removes_what_apply_adds(tmp_path):  # AT-T03
+    from fake_bao import make_fake_docker
+
+    fake = make_fake_docker(tmp_path / "fake")
+    fake.seed({
+        "secret/x/s3": {"access_key_id": "a", "secret_access_key": "b"},
+        "secret/x/oidc/web": {"client_id": "1@x", "client_secret": "c"},
+        "secret/x/oidc/admin": {"client_id": "2@x", "client_secret": "d"},
+        "secret/x/db": {"database_url": "u"},
+        "secret/proj-x/garage": {"access_key_id": "a"},
+        "secret/y/s3": {"access_key_id": "other project"},
+    })
+    creds = tmp_path / "creds" / "x"
+    creds.mkdir(parents=True)
+    (creds / "x-workload-role-id").write_text("r", encoding="utf-8")
+    fragment = tmp_path / "run1" / "traefik-dynamic" / "x-workload-route.yml"
+    fragment.parent.mkdir(parents=True)
+    fragment.write_text("http: {}\n", encoding="utf-8")
+    other = fragment.parent / "y-workload-route.yml"
+    other.write_text("http: {}\n", encoding="utf-8")
+    handoff = tmp_path / "run1" / "repo" / "infra" / "projects" / "x" / "consumer-handoff.yml"
+    handoff.parent.mkdir(parents=True)
+    handoff.write_text("schema_version: 1\n", encoding="utf-8")
+    manifest = handoff.parent / "consumer-manifest.yml"
+    manifest.write_text("schema_version: 2\n", encoding="utf-8")
+    proc = _run_apply_artefact_removal(tmp_path / "run1", fake, "x", creds)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not handoff.exists() and manifest.exists(), "the handoff file goes, the manifest stays"
+    assert not creds.exists()
+    assert not fragment.exists() and other.exists(), "only this project's route fragment is removed"
+    store = fake.store
+    assert "secret/x/s3" not in store and not [k for k in store if k.startswith("secret/x/oidc/")]
+    # Clean per-slug reset: the DB bridge this flow wrote goes too; the object-storage record belongs to its own teardown.
+    assert "secret/x/db" not in store, "the bridged db record is removed with the s3 and oidc bridges"
+    assert "secret/proj-x/garage" in store and "secret/y/s3" in store, "records of another owner or project stay"
+    assert "secret/y/s3" in store, "another project is never touched"
+    for value in ("SENTINEL-admin-token-7c1d", "client_secret"):
+        assert value not in proc.stdout + proc.stderr
+    for call in fake.calls:
+        assert call["token_in_env"] is True and all("SENTINEL-admin-token-7c1d" not in a for a in call["argv"])
+    again = _run_apply_artefact_removal(tmp_path / "run2", fake, "x", creds)
+    assert again.returncode == 0, again.stdout + again.stderr
+
+
+def test_clean_slate_refuses_a_slug_that_could_escape_the_directory(tmp_path):  # AT-T03
+    from fake_bao import make_fake_docker
+
+    fake = make_fake_docker(tmp_path / "fake")
+    fake.seed({"secret/x/s3": {"access_key_id": "a", "secret_access_key": "b"}})
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    proc = _run_apply_artefact_removal(tmp_path / "run", fake, "../victim", victim)
+    assert proc.returncode != 0
+    assert victim.exists() and "secret/x/s3" in fake.store
+
+
+def test_clean_slate_leaves_the_registry_ledger_and_manifest_alone():  # AT-T03, Req 7.7
+    text = _text(_ROLES_DIR / "consumer_clean_slate" / "tasks" / "main.yml")
+    block = text.split("manifest-apply-entrypoint AP-CS-03", 1)[1].split("# === Reverse the OpenBao onboarding", 1)[0]
+    block = "\n".join(l for l in block.splitlines() if not l.lstrip().startswith("#"))
+    for kept in ("consumer-manifest.yml", "registry", "ledger", "host_index"):
+        assert kept not in block

@@ -16,10 +16,11 @@
       `retry { num_retries = N }` stanza (Req 6.3);
     * one `auto_auth` block — a `method "approle"` reading the on-host
       role_id/secret_id file paths (Req 4.1, Property 4) + a token `sink "file"`;
-    * one `template` stanza per openbao_agent_secret_mappings entry (Req 4.2,
-      Property 5), each reading secret/data/<slug>/<kv_subpath> and emitting
-      <env_key>=<.Data.data.<kv_field>> into the single Rendered_Secret_File at
-      0600 (Req 4.9);
+    * ONE `template` stanza for the single Rendered_Secret_File at 0600 (Req 4.9)
+      whose contents holds one line per openbao_agent_secret_mappings entry
+      (Req 4.2, Property 5 amended by the live E2E L1 run: separate stanzas with
+      the same destination overwrote all but the last), each reading
+      secret/data/<slug>/<kv_subpath> and emitting <env_key>=<.Data.data.<kv_field>>;
     * `exit_after_auth = false`.
 
   NO secret VALUE is ever rendered — only file paths and the literal OpenBao
@@ -58,12 +59,10 @@ auto_auth {
   }
 }
 
-{% for m in openbao_agent_secret_mappings %}
 template {
-  contents    = "{{ '{{' }} with secret \"secret/data/{{ project_slug }}/{{ m.kv_subpath }}\" {{ '}}' }}{{ m.env_key }}={{ '{{' }} .Data.data.{{ m.kv_field }} {{ '}}' }}{{ '{{' }} end {{ '}}' }}"
+  contents    = "{% for m in openbao_agent_secret_mappings %}{{ '{{' }} with secret \"secret/data/{{ project_slug }}/{{ m.kv_subpath }}\" {{ '}}' }}{{ m.env_key }}={{ '{{' }} .Data.data.{{ m.kv_field }} {{ '}}' }}{{ '{{' }} end {{ '}}' }}\n{% endfor %}"
   destination = "{{ openbao_agent_rendered_secret_file }}"
   perms       = "0600"
 }
 
-{% endfor %}
 exit_after_auth = false

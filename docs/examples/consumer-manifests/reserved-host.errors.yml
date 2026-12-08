@@ -1,0 +1,21 @@
+# Expected validation result for reserved-host.invalid.yml (manifest-v2-contract).
+# Tests match on `code`, `severity` and `path`. `message` and `hint` are illustrative.
+# The reserved list below is the initial list of the policy file (MC-SEC-01).
+
+manifest: reserved-host.invalid.yml
+invocation:
+  environment: prod
+  platform_domain: platform.example.test
+  projects_dir: an empty directory
+expected:
+  valid: false
+  exit_code: 3
+  errors:
+    - code: reserved_name
+      severity: error
+      path: /expose/host
+      message: "Host label 'grafana' is reserved for a platform service."
+      hint: "choose another name; reserved: auth, zitadel, openbao, traefik, grafana, s3, mail, web"
+      context:
+        reserved: [auth, zitadel, openbao, traefik, grafana, s3, mail, web]
+  warnings: []

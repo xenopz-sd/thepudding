@@ -1,0 +1,94 @@
+---
+# consumer_expose: register the published route at apply (manifest-apply-entrypoint AP-EXP-01 to AP-EXP-07).
+# The route has one writer: this role (the reference deployer no longer writes it). It needs only the Traefik guest.
+# Phase 3, after credential staging and the bridges, before the probe (AP-EXP-03).
+#   expose.enabled true            register the fragment, then probe once.
+#   expose.enabled false (explicit) remove the fragment (AP-EXP-06, destructive, shown by `plan`).
+#   no expose block                 leave an existing fragment in place (it is reported as orphaned by `plan`).
+# The fragment carries no secret (AP-EXP-07). The host passed MC-SEC-01 and MC-SEC-03 in the validator.
+- name: "Expose | Decide what to do"
+  vars:
+    ex_block: "{{ (consumer_manifest | default({})).expose | default(none) }}"
+  ansible.builtin.set_fact:
+    consumer_expose_action: >-
+      {{ 'none' if ex_block is none
+         else ('register' if (ex_block.enabled | default(false) | bool) else 'remove') }}
+  changed_when: false
+- name: "Expose | Register the route fragment on the Traefik guest"
+  ansible.builtin.include_role:
+    name: traefik_route
+  vars:
+    traefik_route_enabled: true
+    traefik_route_state: present
+    route_name: "{{ consumer_expose_route_name }}"
+    route_host_rule: "{{ consumer_manifest.expose.host }}.{{ consumer_platform_domain }}"
+    route_backend_url: "http://{{ consumer_workload_guest_ip }}:{{ consumer_manifest.expose.port }}"
+    route_entrypoint: "{{ consumer_expose_entrypoint }}"
+    route_tls: true
+    traefik_guest_host: "{{ consumer_expose_traefik_guest_host }}"
+    traefik_guest_connection: "{{ consumer_expose_traefik_connection }}"
+  when: consumer_expose_action == 'register'
+- name: "Expose | Remove the route fragment (explicit expose.enabled: false)"
+  ansible.builtin.include_role:
+    name: traefik_route
+  vars:
+    traefik_route_enabled: true
+    traefik_route_state: absent
+    route_name: "{{ consumer_expose_route_name }}"
+    traefik_guest_host: "{{ consumer_expose_traefik_guest_host }}"
+    traefik_guest_connection: "{{ consumer_expose_traefik_connection }}"
+  when: consumer_expose_action == 'remove'
+- name: "Expose | Check the route fragment exists on the Traefik guest (route_registered)"
+  ansible.builtin.stat:
+    path: "{{ consumer_expose_traefik_dir }}/{{ consumer_expose_route_name }}-route.yml"
+  delegate_to: "{{ consumer_expose_traefik_guest_host }}"
+  vars:
+    ansible_connection: "{{ consumer_expose_traefik_connection }}"
+    ansible_user: "{{ consumer_expose_traefik_user }}"
+    ansible_python_interpreter: "{{ consumer_expose_traefik_python }}"
+  register: consumer_expose_fragment
+  when: consumer_expose_action == 'register'
+- name: "Expose | Probe the published route once through Traefik (read-only, no credential)"
+  ansible.builtin.uri:
+    url: >-
+      {{ consumer_expose_probe_scheme }}://{{ consumer_expose_ingress_host }}{{
+      consumer_manifest.expose.health_path | default('/') }}
+    method: GET
+    headers:
+      Host: "{{ consumer_manifest.expose.host }}.{{ consumer_platform_domain }}"
+    validate_certs: "{{ consumer_expose_probe_validate_certs | bool }}"
+    follow_redirects: none
+    status_code: [-1, 100, 101, 200, 201, 202, 204, 301, 302, 303, 304, 307, 308,
+                  400, 401, 403, 404, 405, 500, 502, 503, 504]
+    timeout: "{{ consumer_expose_probe_timeout }}"
+  delegate_to: localhost
+  register: consumer_expose_probe
+  failed_when: false
+  changed_when: false
+  when: consumer_expose_action == 'register'
+- name: "Expose | Publish the result for the handoff (status and time only)"
+  ansible.builtin.set_fact:
+    consumer_expose_result:
+      action: "{{ consumer_expose_action }}"
+      registered: "{{ consumer_expose_action == 'register' }}"
+      # Whether this run wrote or removed the fragment (a converged re-apply changes nothing, P10).
+      fragment_changed: >-
+        {{ ((traefik_route_render | default({})) is changed) if consumer_expose_action == 'register'
+           else (((traefik_route_remove | default({})) is changed) if consumer_expose_action == 'remove' else false) }}
+      route_present: >-
+        {{ (consumer_expose_fragment.stat.exists | default(false)) if consumer_expose_action == 'register' else none }}
+      probe_status: >-
+        {{ (consumer_expose_probe.status | default(-1)) | int if consumer_expose_action == 'register' else none }}
+      pending: >-
+        {{ consumer_expose_action == 'register'
+           and ((consumer_expose_probe.status | default(-1)) | int) in consumer_expose_pending_statuses }}
+      checked_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+      # The handoff's ingress host. Published here because this role's defaults are private to the include.
+      ingress_host: "{{ consumer_expose_ingress_host if consumer_expose_action == 'register' else none }}"
+  changed_when: false
+- name: "Expose | INFO — route result"
+  ansible.builtin.debug:
+    msg: >-
+      INFO: expose for '{{ project_slug }}': {{ consumer_expose_action }}.
+      {{ ('Probe status ' ~ consumer_expose_result.probe_status ~ (' (pending: the app does not answer yet).'
+          if consumer_expose_result.pending else ' (the app answers).')) if consumer_expose_result.registered else '' }}

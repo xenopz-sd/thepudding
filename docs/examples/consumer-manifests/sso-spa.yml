@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../../scripts/installer/consumer-manifest.schema.json
+#
+# Example 3: sso-spa
+# Demonstrates: the `sso` block with one public-spa application, its own role vocabulary and a
+#   default_role. Shows the two role forms (a plain key and a mapping with display_name),
+#   ${slug} and ${platform_domain} substitution in redirect_uris (v2 only, MC-SUB), and the
+#   derived fields left out: org_name (proj-example-spa) and auth_method (none for public-spa).
+#   default_role must be one of the declared roles (XF-09). Declaring `roles` makes the project's
+#   role set exactly this list, so ZITADEL's default admin/member/viewer are removed. The handoff
+#   marks that change destructive (MC-LIFE-03).
+# Expected handoff: sso-spa.handoff.yml
+# Needs: --platform-domain (or PLATFORM_DOMAIN) because ${platform_domain} is used.
+# Placeholders only: the slug is an example, not a registered project.
+
+schema_version: 2
+slug: example-spa
+
+sso:
+  app_registrations:
+    - name: example-spa-web
+      app_type: public-spa
+      redirect_uris:
+        - "https://${slug}.${platform_domain}/oauth/callback"
+  roles:
+    - owner
+    - collaborator
+    - key: observer
+      display_name: Observer
+  default_role: observer

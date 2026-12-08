@@ -219,3 +219,19 @@
     instance: 1
     host_index: 1             # -> 10.0.100.11
     status: allocated
+103:
+- svc_code: svc01
+  instance: 1
+  host_index: 0
+  anchor: true
+  status: allocated
+- role_code: workload
+  instance: 1
+  host_index: 1
+  status: allocated
+104:
+- svc_code: svc01
+  instance: 1
+  host_index: 0
+  anchor: true
+  status: allocated

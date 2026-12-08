@@ -550,6 +550,8 @@ This is the end-to-end flow the whole platform exists to serve:
    labels rather than exposing host ports.
 5. Hostnames and IPs are fully computed — no human chooses either.
 
+> **From v0.19.0:** `consumer_apply.py register` performs steps 1 and 2: it opens the merge request with the registry row, the derived host-index rows and the `_TEMPLATE/` copy; the `registry:gate` CI job checks it, and the scheduled `registry:merge` job merges it with no human once the operator has set that job up. Then `apply` provisions the project from its [consumer manifest](./CONSUMER-MANIFEST-REFERENCE.md) and writes a [handoff file](./CONSUMER-HANDOFF-REFERENCE.md). See the [consumer journey](./CONSUMER-JOURNEY.md). The manual flow below still works.
+
 To see what VLAN ID a new slug *would* get — a **local dry run** that changes
 nothing real (no edit to the committed registry, no merge request, no live infra):
 
@@ -642,6 +644,15 @@ annotation (`offline` / `requires-infra` / `display-only`) per
 |---|---|
 | [`00-developer-services-catalog.md`](../00-developer-services-catalog.md) | The 32-entry service catalog, tenancy, origins, rollout order |
 | [`requirements/`](../requirements/) | Platform foundation (`PF`), network plan (`NET-00`), and per-service requirements |
+| **Consumers: using the platform from a project** | |
+| [`CONSUMER-JOURNEY.md`](./CONSUMER-JOURNEY.md) | How-to: declare a manifest, validate, register, plan, apply, read the handoff, deploy the app. Includes the provision-then-test walkthrough. |
+| [`CONSUMER-MANIFEST-REFERENCE.md`](./CONSUMER-MANIFEST-REFERENCE.md) | Reference: every manifest field, default, rule, limit and the lifecycle semantics (v1, and v2 from v0.19.0). |
+| [`AI-MANIFEST-AUTHORING.md`](./AI-MANIFEST-AUTHORING.md) | How-to and reference written to be an AI agent's only context: minimal manifest, error codes and fixes, apply, reading the handoff, the platform and app boundary (from v0.19.0). |
+| [`CONSUMER-APPLY-REFERENCE.md`](./CONSUMER-APPLY-REFERENCE.md) | Reference: `register`, `plan`, `apply`, `status`, `refresh-credential`, exit codes, the result, locking, registration and the trust model (from v0.19.0). |
+| [`CONSUMER-HANDOFF-REFERENCE.md`](./CONSUMER-HANDOFF-REFERENCE.md) | Reference: every field, status, error code and note id of `consumer-handoff.yml` (from v0.19.0). |
+| [`examples/consumer-manifests/`](./examples/consumer-manifests/README.md) | Valid and invalid example manifests with their expected handoffs and errors. |
+| [`TESTING.md`](./TESTING.md) | Offline and live test tiers, the all-services walkthrough, and the [consumer manifest, handoff and apply test layers](./TESTING.md#consumer-manifest-handoff-and-apply-tests). |
+| **Engineering** | |
 | [`.kiro/steering/`](../.kiro/steering/) | Product, constitution, domain rules, tech, structure, and process conventions |
 | [`.kiro/specs/`](../.kiro/specs/) | Per-feature requirements/design/tasks/validation |
 | `infra/**/README.md` | Runbooks for the foundation root, project template, and compute module |

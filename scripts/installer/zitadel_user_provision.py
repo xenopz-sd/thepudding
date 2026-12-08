@@ -185,6 +185,25 @@ def remove_usermgr(client: Any, org_id: str, user_name: str = DEFAULT_USERMGR_NA
 
 
 # --------------------------------------------------------------------------- #
+# remove-org (clean per-slug reset; the reversal of zitadel-org-provision)
+# --------------------------------------------------------------------------- #
+#: Only a consumer project's org may be removed: `proj-<slug>`, never the platform's own `proj-shared-*` orgs.
+_PROJECT_ORG = re.compile(r"^proj-(?!shared-)[a-z0-9]+(-[a-z0-9]+)*$")
+
+
+def remove_org(client: Any, org_name: str) -> dict[str, Any]:
+    """Delete a project's organization with everything in it (users, projects, apps, grants): ZITADEL v2
+    ``DELETE /v2/organizations/{id}``. Idempotent: an absent org is a no-op."""
+    if not _PROJECT_ORG.match(org_name or ""):
+        raise ValueError(f"refusing to remove {org_name!r}: only a project org named proj-<slug> may be removed")
+    org_id = client._find_org_by_name(org_name)
+    if not org_id:
+        return {"org_name": org_name, "removed": False, "already_absent": True}
+    client._request("DELETE", f"/v2/organizations/{org_id}", None)
+    return {"org_name": org_name, "removed": True, "already_absent": False}
+
+
+# --------------------------------------------------------------------------- #
 # probe-refusals (acceptance: least-privilege proof)
 # --------------------------------------------------------------------------- #
 _REFUSED = (401, 403, 404)
@@ -243,11 +262,16 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("remove-usermgr", help=f"instance token ({INSTANCE_TOKEN_ENV})")
     r.add_argument("--org", required=True)
     r.add_argument("--user", default=DEFAULT_USERMGR_NAME)
+    o = sub.add_parser("remove-org", help=f"instance token ({INSTANCE_TOKEN_ENV}); a project org proj-<slug> only")
+    o.add_argument("--org", required=True)
     p = sub.add_parser("probe-refusals", help=f"per-org PAT ({USERMGR_TOKEN_ENV}); acceptance only")
     p.add_argument("--other-org-id", required=True)
     a = ap.parse_args(argv)
     try:
-        if a.cmd in ("mint-usermgr", "remove-usermgr"):
+        if a.cmd == "remove-org":
+            client = ZitadelClient(a.base_url, _token(INSTANCE_TOKEN_ENV), host_header=a.host_header, insecure=a.insecure)
+            out = remove_org(client, a.org)
+        elif a.cmd in ("mint-usermgr", "remove-usermgr"):
             client = ZitadelClient(a.base_url, _token(INSTANCE_TOKEN_ENV), host_header=a.host_header, insecure=a.insecure)
             org_id = client._find_org_by_name(a.org)
             if not org_id:

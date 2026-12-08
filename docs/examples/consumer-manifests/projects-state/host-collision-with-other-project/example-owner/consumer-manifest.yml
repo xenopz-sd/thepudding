@@ -1,0 +1,16 @@
+# Registry state for host-collision-with-other-project.invalid.yml.
+# Stands for the already committed infra/projects/example-owner/consumer-manifest.yml, the sibling
+# that owns the host `shop`. Use the directory projects-state/host-collision-with-other-project as
+# --projects-dir. It is a fixture: it is not a project and is never applied.
+
+schema_version: 2
+slug: example-owner
+
+secrets: {}
+
+workload:
+  enabled: true
+
+expose:
+  enabled: true
+  host: shop

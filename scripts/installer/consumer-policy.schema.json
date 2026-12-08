@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Consumer manifest policy",
+  "description": "Schema of infra/platform-foundation/consumer-policy.yaml. Every object is closed, so a typo in the policy fails closed (policy_unavailable) instead of silently widening access.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "policy_version",
+    "reserved_names",
+    "quotas",
+    "environments"
+  ],
+  "properties": {
+    "policy_version": {
+      "description": "Version of the policy format.",
+      "const": 1
+    },
+    "reserved_names": {
+      "description": "Host labels and slugs no project may claim.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+      }
+    },
+    "quotas": {
+      "description": "Base limits for one manifest. Every key is required.",
+      "$ref": "#/$defs/quotas",
+      "required": [
+        "allowed_tiers",
+        "workload_count",
+        "object_storage_buckets",
+        "sso_app_registrations",
+        "sso_roles",
+        "sso_redirect_uris_per_app",
+        "secrets_workload_token_max_ttl",
+        "secrets_secret_id_ttl"
+      ]
+    },
+    "environments": {
+      "description": "Per-environment gating and quota overrides. All four environments are required.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dev",
+        "ci",
+        "acc",
+        "prod"
+      ],
+      "properties": {
+        "dev": {
+          "$ref": "#/$defs/environment"
+        },
+        "ci": {
+          "$ref": "#/$defs/environment"
+        },
+        "acc": {
+          "$ref": "#/$defs/environment"
+        },
+        "prod": {
+          "$ref": "#/$defs/environment"
+        }
+      }
+    },
+    "registration": {
+      "description": "Limits of the unattended registration path (manifest-apply-entrypoint AP-REG-07). Optional; the default is max_per_day 10.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_per_day"
+      ],
+      "properties": {
+        "max_per_day": {
+          "description": "Registrations per UTC day, counted from the registry's onboarding_date.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    }
+  },
+  "$defs": {
+    "quotas": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_tiers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium"
+            ]
+          }
+        },
+        "workload_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "object_storage_buckets": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sso_app_registrations": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sso_roles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sso_redirect_uris_per_app": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "secrets_workload_token_max_ttl": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "secrets_secret_id_ttl": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "denied_features"
+      ],
+      "properties": {
+        "denied_features": {
+          "description": "Features a manifest may not request here.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "dev_mode",
+              "allow_register",
+              "website"
+            ]
+          }
+        },
+        "quotas": {
+          "$ref": "#/$defs/quotas"
+        }
+      }
+    }
+  }
+}

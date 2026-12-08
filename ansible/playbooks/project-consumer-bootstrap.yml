@@ -113,6 +113,24 @@
     # default (testing-strategy.md "Agent Live-Test Authorization").
     agent_live_run: "{{ (lookup('ansible.builtin.env', 'AGENT_LIVE_AUTHORIZED', default='') | trim) | length > 0 }}"
 
+    # --- Apply entry point inputs (manifest-apply-entrypoint AP-ENT-02, AP-ENT-03). ---
+    # consumer_action: apply (the four phases); plan and status (preflight, then the read-only readers of
+    # consumer_status;
+    # nothing is provisioned); refresh-credential (consumer_credential_refresh only: the project's refresh token, never
+    # the
+    # admin token, so the usual preflight does not run). `register` is a launcher command.
+    consumer_action: apply
+    # consumer_facts_out: where the facts file is written (a temporary file the launcher reads and deletes).
+    # Empty means no facts file (an ordinary operator run).
+    consumer_facts_out: ""
+    # consumer_observed_out: where plan and status write what the readers observed (the launcher reads and deletes it).
+    consumer_observed_out: ""
+    # consumer_via_launcher: set by scripts/installer/consumer_apply.py, which holds the apply lock for the whole run.
+    # A direct run of this playbook (the older operator command) makes one non-blocking attempt on the same lock in
+    # preflight (AP-LOCK-08).
+    consumer_via_launcher: false
+    # consumer_retry_command: the launcher's own command line, shown in every `retry` remedy of the handoff (HO-ERR-02).
+    consumer_retry_command: ""
   tasks:
     # PLATFORM_DOMAIN in the cluster env file is the default platform domain
     # (SVC-10 design D5); an explicit -e still wins. Runs first, also on clean-slate.
@@ -121,6 +139,14 @@
         name: platform_domain
       vars:
         platform_domain_var: consumer_platform_domain
+    - name: Assert the requested action is supported
+      ansible.builtin.assert:
+        that:
+          - consumer_action in ['apply', 'plan', 'status', 'refresh-credential']
+        fail_msg: >-
+          consumer_action must be apply, plan, status or refresh-credential (got '{{ consumer_action }}').
+        quiet: true
+      when: not (clean_slate | default(false) | bool)
     # ------------------------------------------------------------------ #
     # TOP-LEVEL BRANCH: clean-slate reset vs. the normal 4-phase onboard. #
     # Each phase is exactly one import_role wrapped in its own            #
@@ -148,13 +174,46 @@
 
     # ---- Phase 1: Preflight validation (fail-fast gate) ----
     # A failure here leaves ZERO provisioning side effect (Req 2.2/2.4/2.5, 5.3).
+    # ---- refresh-credential: the refresh token only, no preflight (it reads the admin token) (AP-CRED-03) ----
+    - name: "Refresh credential — mint and stage a new secret_id with the refresh token"
+      when:
+        - not (clean_slate | default(false) | bool)
+        - consumer_action == 'refresh-credential'
+      block:
+        - name: "Refresh | Prepare without the admin token"
+          ansible.builtin.include_role:
+            name: consumer_credential_refresh
+            tasks_from: prepare
+        - name: "Refresh | Mint, stage, recreate the sidecar, renew"
+          ansible.builtin.include_role:
+            name: consumer_credential_refresh
+      rescue:
+        - name: "Facts | Flush the facts file after a refresh failure"
+          ansible.builtin.include_role:
+            name: consumer_facts
+          vars:
+            consumer_facts_failed_phase: >-
+              {{ 'preflight' if (consumer_preflight_outcome_hint | default('')) == 'slug_not_registered'
+                 else 'bootstrap' }}
+        - name: Report the refresh-credential failure and exit non-zero
+          ansible.builtin.fail:
+            msg: >-
+              refresh-credential FAILED: {{ ansible_failed_task.name | default('unknown step') }}
+              — {{ ansible_failed_result.msg | default('see the failing task above') }}
     - name: "Phase 1 — Preflight & manifest/registry validation"
-      when: not (clean_slate | default(false) | bool)
+      when:
+        - not (clean_slate | default(false) | bool)
+        - consumer_action != 'refresh-credential'
       block:
         - name: "Preflight | Run the consumer_preflight role"
           ansible.builtin.import_role:
             name: consumer_preflight
       rescue:
+        - name: "Facts | Flush the facts file after a failure in the preflight phase"
+          ansible.builtin.include_role:
+            name: consumer_facts
+          vars:
+            consumer_facts_failed_phase: preflight
         - name: Report Phase 1 (Preflight) failure and exit non-zero
           ansible.builtin.fail:
             msg: >-
@@ -164,12 +223,27 @@
 
     # ---- Phase 2: Infrastructure provisioning (compose SVC01_Consumer_Root) ----
     - name: "Phase 2 — Infrastructure provisioning (per-project DB)"
-      when: not (clean_slate | default(false) | bool)
+      when:
+        - not (clean_slate | default(false) | bool)
+        - consumer_action == 'apply'
       block:
         - name: "Provisioning | Run the consumer_provision role"
           ansible.builtin.import_role:
             name: consumer_provision
       rescue:
+        - name: "Facts | Flush the facts file after a failure in the provision phase"
+          ansible.builtin.include_role:
+            name: consumer_facts
+          vars:
+            consumer_facts_failed_phase: provision
+        - name: "Handoff | Write the handoff file for the run that stopped in the provision phase"
+          ansible.builtin.include_role:
+            name: consumer_handoff
+            tasks_from: write
+          vars:
+            consumer_handoff_exit_code: 5
+            consumer_handoff_failed_phase: provision
+            consumer_handoff_write_strict: false
         - name: Report Phase 2 (Provisioning) failure and exit non-zero
           ansible.builtin.fail:
             msg: >-
@@ -179,12 +253,27 @@
 
     # ---- Phase 3: Service bootstrap (compose DB + OpenBao + ZITADEL onboarders) ----
     - name: "Phase 3 — Service bootstrap (compose onboarders)"
-      when: not (clean_slate | default(false) | bool)
+      when:
+        - not (clean_slate | default(false) | bool)
+        - consumer_action == 'apply'
       block:
         - name: "Bootstrap | Run the consumer_bootstrap role"
           ansible.builtin.import_role:
             name: consumer_bootstrap
       rescue:
+        - name: "Facts | Flush the facts file after a failure in the bootstrap phase"
+          ansible.builtin.include_role:
+            name: consumer_facts
+          vars:
+            consumer_facts_failed_phase: bootstrap
+        - name: "Handoff | Write the handoff file for the run that stopped in the bootstrap phase"
+          ansible.builtin.include_role:
+            name: consumer_handoff
+            tasks_from: write
+          vars:
+            consumer_handoff_exit_code: 5
+            consumer_handoff_failed_phase: bootstrap
+            consumer_handoff_write_strict: false
         - name: Report Phase 3 (Bootstrap) failure and exit non-zero
           ansible.builtin.fail:
             msg: >-
@@ -194,15 +283,42 @@
 
     # ---- Phase 4: Health sanity & Developer B handoff ----
     - name: "Phase 4 — Health sanity & Developer B handoff"
-      when: not (clean_slate | default(false) | bool)
+      when:
+        - not (clean_slate | default(false) | bool)
+        - consumer_action == 'apply'
       block:
         - name: "Handoff | Run the consumer_handoff role"
           ansible.builtin.import_role:
             name: consumer_handoff
       rescue:
+        - name: "Facts | Flush the facts file after a failure in the handoff phase"
+          ansible.builtin.include_role:
+            name: consumer_facts
+          vars:
+            consumer_facts_failed_phase: handoff
+        - name: "Handoff | Write the handoff file for the run that stopped in the handoff phase"
+          ansible.builtin.include_role:
+            name: consumer_handoff
+            tasks_from: write
+          vars:
+            consumer_handoff_exit_code: 5
+            consumer_handoff_failed_phase: handoff
+            consumer_handoff_write_strict: false
         - name: Report Phase 4 (Handoff) failure and exit non-zero
           ansible.builtin.fail:
             msg: >-
               Consumer onboarding FAILED in Phase 4 (Health sanity & handoff):
               {{ ansible_failed_task.name | default('unknown step') }}
               — {{ ansible_failed_result.msg | default('see the failing task above') }}
+    # ---- Facts file of a successful run (the rescue blocks above write it for a failed one). ----
+    # ---- plan and status: read-only readers after preflight; nothing is provisioned (MC-LIFE-04, MC-LIFE-05). ----
+    - name: "Plan and status — read-only readers"
+      when:
+        - not (clean_slate | default(false) | bool)
+        - consumer_action in ['plan', 'status']
+      ansible.builtin.include_role:
+        name: consumer_status
+    - name: "Facts | Flush the facts file after a successful run"
+      when: not (clean_slate | default(false) | bool)
+      ansible.builtin.include_role:
+        name: consumer_facts
