@@ -1,0 +1,103 @@
+{
+ "shape": "proxmox-discover",
+ "description": "The pvesh reads of scripts/installer/proxmox_discover.py over root SSH, recorded read-only on the throwaway cluster (PVE 9.2.5) on 2026-12-09, plus `ip -j route get <host>` on the workstation. Names are placeholders; the keys and value forms are real.",
+ "cluster_status": [
+  {
+   "type": "node",
+   "name": "node1",
+   "ip": "192.0.2.10",
+   "local": 1,
+   "nodeid": 0,
+   "online": 1
+  }
+ ],
+ "storage": [
+  {
+   "storage": "local",
+   "type": "dir",
+   "content": "vztmpl,backup,iso,import",
+   "active": 1,
+   "enabled": 1,
+   "avail": 83389624320
+  },
+  {
+   "storage": "local-lvm",
+   "type": "lvmthin",
+   "content": "rootdir,images",
+   "active": 1,
+   "enabled": 1,
+   "avail": 1829283062770
+  }
+ ],
+ "vztmpl_content": [
+  {
+   "volid": "local:vztmpl/debian-12-docker-host.tar.zst",
+   "format": "tzst",
+   "content": "vztmpl",
+   "size": 306310889
+  },
+  {
+   "volid": "local:vztmpl/debian-12-dotnet-sdk-8.tar.zst",
+   "format": "tzst",
+   "content": "vztmpl",
+   "size": 384609561
+  },
+  {
+   "volid": "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst",
+   "format": "tzst",
+   "content": "vztmpl",
+   "size": 123731847
+  },
+  {
+   "volid": "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst",
+   "format": "tzst",
+   "content": "vztmpl",
+   "size": 129954319
+  }
+ ],
+ "aplinfo": [
+  {
+   "template": "debian-12-standard_12.12-1_amd64.tar.zst",
+   "package": "debian-12-standard",
+   "version": "12.12-1",
+   "section": "system",
+   "os": "debian-12",
+   "type": "lxc"
+  },
+  {
+   "template": "debian-13-standard_13.6-1_arm64.tar.zst",
+   "package": "debian-13-standard",
+   "version": "13.6-1",
+   "section": "system",
+   "os": "debian-13",
+   "type": "lxc"
+  },
+  {
+   "template": "debian-13-standard_13.6-1_amd64.tar.zst",
+   "package": "debian-13-standard",
+   "version": "13.6-1",
+   "section": "system",
+   "os": "debian-13",
+   "type": "lxc"
+  },
+  {
+   "template": "ubuntu-24.04-standard_24.04-2_amd64.tar.zst",
+   "package": "ubuntu-24.04-standard",
+   "version": "24.04-2",
+   "section": "system",
+   "os": "ubuntu-24.04",
+   "type": "lxc"
+  }
+ ],
+ "route_get": [
+  {
+   "dst": "192.0.2.10",
+   "gateway": null,
+   "dev": "eth0",
+   "prefsrc": "192.0.2.219",
+   "flags": [],
+   "uid": 1000,
+   "cache": []
+  }
+ ]
+}

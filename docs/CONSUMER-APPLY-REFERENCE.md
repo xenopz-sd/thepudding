@@ -65,6 +65,39 @@ flowchart LR
   H -->|exit 0 or 5| OUT["result printed"]
 ```
 
+## Local mode and GitLab mode
+
+The cluster env key `REGISTRATION_MODE` (`local` when absent, or `gitlab`) decides how a slug is registered and whether apply may
+install platform services. Every result states it as `registration_mode`. The design is in
+[`.kiro/specs/consumer-local-mode/`](../.kiro/specs/consumer-local-mode/) and the ADR-0032 amendment.
+
+| | `local` (one developer, one workstation) | `gitlab` (a team sharing the cluster) |
+|---|---|---|
+| A new slug | `apply` (and `register`) write the registry row, the host-index rows and the `_TEMPLATE/` copy into this clone, uncommitted. The VLAN id is above every id in the registry and every project VNet on the cluster. | `register` opens a merge request checked by `registry:gate`; apply exits 7 until it merges. |
+| Missing host-index rows | `apply` adds them to the ledger. | exit 7 `ledger_rows_missing`; `register` opens a `ledger/<slug>` merge request. |
+| A missing platform service | `apply --install-missing` installs it (see below); without the flag exit 4, remedy `--install-missing`. | exit 4 with the install commands; `--install-missing` is refused (exit 2). |
+| A VLAN that holds another slug's guests | exit 2 `vlan_in_use` before anything is written (the clone's registry is behind the cluster). | not checked (the gate allocates against `main`). |
+
+**`apply --install-missing`** runs under the apply lock, before the apply playbook:
+
+1. The platform prerequisites, when `PROXMOX_API_TOKEN` is absent or the cluster has no VNet `p20`: `platform-bootstrap.yml` with
+   `bootstrap_scope=all`, the PVE identity only when the token is absent (minted with `pveum` over root SSH, no admin password; a token of that id that exists on the host is rotated), and
+   one `10.0.0.0/16` workstation route via the Proxmox host (added when `sudo` works without a password, or asked for in a terminal).
+2. The workstation route to VLAN 20 and to the project VLAN: missing and not addable gives exit 2 `workstation_route_missing` with the
+   `sudo ip route add` command to run once.
+3. The local registration and the VLAN check.
+4. Every missing service of the closure, plus DNS (SVC-10) and PKI (SVC-08) when the manifest declares `expose` or `sso`, and SVC-09
+   for `sso`, in the proven order (prerequisites, SVC-07, SVC-10, SVC-08, SVC-09, SVC-06, SVC-03). After SVC-08, the installed
+   SVC-07, SVC-09 and SVC-17/18 run again so they trust the new CA. Each command comes from the dependency graph; a dev stand-in
+   flag is left out once the real service is installed (SVC-06 gets no edge stand-ins when SVC-09 is present).
+
+Each install has a time limit (`--install-timeout`, default 2700 s); on expiry the install gets SIGTERM, never SIGKILL. A failed or
+timed-out install exits 5 with `context.reason: install_failed` or `install_timeout` and `context.service`; the apply playbook does not
+run, and the same command resumes (installed services are skipped by their evidence: the generated inventory in this clone, or the
+API token and VNet `p20` for the prerequisites). A command that holds a placeholder (`<address>` for SVC-09 in `acc` and `prod`) is
+never run: exit 4 with that command. The result lists every install in `installs` (`service`, `command`, `outcome`, `seconds`), and
+`registration` gains `registered_locally` and `paths`. `plan` in local mode adds `local.registration` and `local.installs`, read-only.
+
 ## Actions
 
 All actions take `--manifest PATH` and `--cluster-env PATH`, and nothing else is required. `--format text|json` defaults to `text`.
@@ -82,7 +115,8 @@ There is no `-e` flag, no environment override and no policy-path override on an
 ```bash
 # <launcher> is: ~/venv/devinfra/bin/python scripts/installer/consumer_apply.py
 <launcher> plan   --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json
-<launcher> apply  --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--lock-timeout 900]
+<launcher> apply  --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--lock-timeout 900] \
+                  [--install-missing [--install-timeout 2700]]   # --install-missing: local mode only
 <launcher> status --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--update-handoff]
 <launcher> register --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> [--wait 1800]
 <launcher> refresh-credential --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file>
@@ -114,10 +148,10 @@ Codes 0 to 3 keep the meaning they have in the validator. The `outcome` string i
 |---|---|---|---|---|---|
 | 0 | `succeeded` | Every declared block is `created`, `reused` or `pending`. A `pending` section does not fail a run. | possibly | yes (`apply`) | all |
 | 1 | `invalid_manifest` | At least one non-policy validation error. | no | no | all |
-| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `platform_domain_missing`, `slug_path_mismatch`, `policy_unavailable`, an unknown environment name. | no | no | all |
+| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `platform_domain_missing`, `slug_path_mismatch`, `policy_unavailable`, an unknown environment name. Local mode: `vlan_in_use`, `workstation_route_missing`. | no | no | all |
 | 3 | `policy_denied` | Every validation error is policy-class, or a `register` request is denied by the registration gate. | no | no | all |
 | 4 | `missing_platform_service` | A platform service in the closure is not installed. | no | **yes** | `apply`, `plan` |
-| 5 | `run_failed` | A step failed after mutation could have started. `result.status` is `partial` or `failed`. A host lost over SSH ends the play without its rescue: then there is no new handoff and the error carries `context.reason: host_unreachable`. | possibly | **yes** | `apply`, `refresh-credential` |
+| 5 | `run_failed` | A step failed after mutation could have started. `result.status` is `partial` or `failed`. A host lost over SSH ends the play without its rescue: then there is no new handoff and the error carries `context.reason: host_unreachable`. A failed `--install-missing` install: `context.reason: install_failed` or `install_timeout`. | possibly | **yes** | `apply`, `refresh-credential` |
 | 6 | `lock_held` | The lock was not obtained (`lock_held` or `lock_timeout`). | no | no | `apply`, `refresh-credential`, `register` |
 | 7 | `slug_not_registered` | The slug is absent from the registry, or `decommissioned`. | no | no | `apply`, `plan`, `status`, `refresh-credential` |
 | 8 | `platform_service_unreachable` | A platform service is installed but a bounded probe failed. `retryable: true`. | no | **yes** | `apply`, `plan` |
@@ -176,7 +210,7 @@ The validation codes are in the [AI guide](AI-MANIFEST-AUTHORING.md#error-codes-
 ## Dependencies fail closed
 
 Apply computes the **closure** of platform services the declared blocks need, before any change, and reports every missing service, not only the first.
-It never installs a missing platform service: there is no flag for it. A missing service gives exit 4 and the exact install command, in install order.
+In GitLab mode it never installs a missing platform service: a missing service gives exit 4 and the exact install command, in install order. In local mode `apply --install-missing` installs them ([Local mode and GitLab mode](#local-mode-and-gitlab-mode)).
 
 | Class | Meaning | Exit | `retryable` |
 |---|---|---|---|
@@ -261,6 +295,7 @@ Run the consumer clean-slate only when no apply is running.
 
 ## Registration
 
+In local mode apply registers the slug itself ([Local mode and GitLab mode](#local-mode-and-gitlab-mode)). The rest of this section is GitLab mode.
 An unregistered slug stops `apply`, `plan`, `status` and `refresh-credential` with exit 7 before any change. The remedy is `register --wait`.
 
 1. `register` validates the manifest offline, checks the slug against the reserved list, derives the ledger rows, allocates the next VLAN id, and opens one merge request through the GitLab API (it never edits or pushes from your working tree).

@@ -22,7 +22,7 @@
 5. **Never write a secret value anywhere**: not in the manifest, not in a log, not in a message to the user. The manifest has no field for one.
 6. **Match on `code` and `path`, never on `message` or `hint` text.** Read `context` for the exact value to use.
 7. **Do not set the environment yourself.** The cluster env file decides it. If a flag is denied, remove it and tell the user. Do not look for a way around the policy.
-8. **Do not run an install command** that an error gives you. Report it to the operator (see [Dependencies fail closed](#dependencies-fail-closed)).
+8. **Install platform services only through `apply --install-missing`, and only in local mode.** Every apply result states `registration_mode`. In `local` mode, when apply exits 4, run the same apply with `--install-missing`. Never run a per-service install command from an error yourself. In `gitlab` mode, do not install anything: report the commands to the operator (see [Dependencies fail closed](#dependencies-fail-closed)).
 
 ## The loop
 
@@ -34,11 +34,11 @@ config:
 flowchart TD
   W["1 write the manifest"] --> V["2 validate"]
   V -->|errors| F["fix from code, path, context"] --> V
-  V -->|valid| R{"3 slug registered?"}
-  R -->|exit 7| REG["register --wait"] --> P
-  R -->|yes| P["4 plan"]
-  P --> A["5 apply"]
-  A -->|exit 4 or 8| STOP["stop, report to the operator"]
+  V -->|valid| P["3 plan"]
+  P --> A["4 apply (local mode: --install-missing)"]
+  A -->|exit 7, gitlab mode| REG["register --wait"] --> A
+  A -->|exit 4, local mode| A
+  A -->|exit 4 gitlab mode, or 8| STOP["stop, report to the operator"]
   A -->|exit 5, retryable| A
   A -->|exit 0| H["6 read the handoff"]
   H --> D["7 deploy your app on the ready guest"]
@@ -292,7 +292,13 @@ Add `secrets: {}` and `workload: {enabled: true}` (the guide's `workload-expose`
 
 ## Step 3 — Register the slug, plan, apply
 
-Apply needs a registered slug (a VLAN assigned to it). If `plan` or `apply` exits 7 with `slug_not_registered`, register the slug. The host-index rows for the database guest and the workload guest are derived from the `database` and `workload` blocks. Registering with the manifest the project will need adds them in one step. If you add a `database` or a `workload` later, `apply` exits 7 with `ledger_rows_missing`; run `register --wait` again and it opens a small `ledger/<slug>` merge request that holds only the missing rows and the manifest. After the merge, apply again:
+**Local mode** (`registration_mode: local` in the result, the default): you do not register anything. Apply records the slug in the
+clone itself (a VLAN above every one in the registry and on the cluster, the host-index rows, the `_TEMPLATE/` copy) and adds the
+host-index rows a new `database` or workload needs. `apply --install-missing` also installs the platform services the manifest
+needs, in order, and lists them in `installs`. Go straight to plan and apply below. `vlan_in_use` (exit 2) means the VLAN this clone
+would use already holds another project's guests: stop and report it, because the clone's registry is behind the cluster.
+
+**GitLab mode** (`registration_mode: gitlab`): apply needs a registered slug (a VLAN assigned to it). If `plan` or `apply` exits 7 with `slug_not_registered`, register the slug. The host-index rows for the database guest and the workload guest are derived from the `database` and `workload` blocks. Registering with the manifest the project will need adds them in one step. If you add a `database` or a `workload` later, `apply` exits 7 with `ledger_rows_missing`; run `register --wait` again and it opens a small `ledger/<slug>` merge request that holds only the missing rows and the manifest. After the merge, apply again:
 
 <!-- doctest: display-only -->
 ```bash
@@ -306,8 +312,10 @@ Then plan (read-only, shows what apply would do), and apply:
 <!-- doctest: display-only -->
 ```bash
 <launcher> plan  --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json
-<launcher> apply --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json
+<launcher> apply --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json --install-missing
 ```
+Leave out `--install-missing` in GitLab mode: apply refuses it there (exit 2, `usage_error`). In local mode, `plan` also shows
+`local.registration` (`would_register`, `vlan_id`) and `local.installs` (what apply would install, in order).
 
 Read the `changes` of `plan`. `destructive: true` marks the two removals: unlisted `sso.roles`, and `expose.enabled: false`. Apply **converges up** and never deletes anything else. Removing a block, a bucket purpose or an app from the manifest leaves it in place.
 Apply is idempotent: run it again after an edit or a failure and it completes the rest.
@@ -320,10 +328,10 @@ The JSON result has `exit_code`, `outcome`, `errors` and, when the handoff was w
 |---|---|---|---|
 | 0 | `succeeded` | Every block is `created`, `reused` or `pending`. | Read the handoff (Step 4). `pending` is normal for `expose` until your app answers. |
 | 1 | `invalid_manifest` | Validation errors. | Go back to Step 2. |
-| 2 | `cannot_run` | Missing or invalid cluster env file, `platform_domain_missing`, `slug_path_mismatch`, `policy_unavailable`. | Fix the argument or tell the operator. Do not retry blindly. |
+| 2 | `cannot_run` | Missing or invalid cluster env file, `platform_domain_missing`, `slug_path_mismatch`, `policy_unavailable`. Local mode: `vlan_in_use` (the clone's registry is behind the cluster), `workstation_route_missing` (the workstation does not reach the platform network). | Fix the argument or tell the operator. For `workstation_route_missing` give the user the `remedy.command` (it needs sudo, once). Do not retry blindly. |
 | 3 | `policy_denied` | Only policy errors, or `register` was denied. | Remove the denied item, or ask the user. |
-| 4 | `missing_platform_service` | A platform service is not installed. Nothing changed. | Stop. Give the operator the `remedy.command` of each error. |
-| 5 | `run_failed` | A step failed part-way. Earlier steps stay. `context.reason: host_unreachable` means a guest could not be reached over SSH. | If the error has `retryable: true`, run the same command again, up to three times. Otherwise stop and report the code and `context.step` (or `context.reason`). |
+| 4 | `missing_platform_service` | A platform service is not installed. Nothing changed. | Local mode: run the same apply with `--install-missing`. GitLab mode: stop, give the operator the install command of each missing service. |
+| 5 | `run_failed` | A step failed part-way. Earlier steps stay. `context.reason: host_unreachable` means a guest could not be reached over SSH; `install_failed` or `install_timeout` (with `context.service`) means a platform install of `--install-missing` failed. | If the error has `retryable: true`, run the same command again, up to three times. Otherwise stop and report the code and `context.step` (or `context.reason`). |
 | 6 | `lock_held` | Another apply holds the lock. | Wait and run the same command again. A second apply for the same slug fails at once. |
 | 7 | `slug_not_registered` | The slug is not registered, or (`errors[0].code: ledger_rows_missing`) it is registered but the manifest needs host-index rows (a `database` or a workload) that the ledger lacks. | Run `register --wait` (for missing rows it opens a ledger merge request), then the command again. |
 | 8 | `platform_service_unreachable` | A service is installed but silent (for example OpenBao is sealed). `retryable: true`. | Wait a minute and retry. If it stays, report it to the operator. |
@@ -334,7 +342,9 @@ The JSON result has `exit_code`, `outcome`, `errors` and, when the handoff was w
 
 Apply checks, before it changes anything, that every platform service your blocks need is installed (the platform foundation, OpenBao, Traefik, ZITADEL, Garage as needed). If one is not, apply **stops with exit 4**,
 changes nothing, and gives one error `missing_platform_service` per missing service in install order. Each error has `context.service`, `context.required_by` (the block), and `remedy.command`: the exact install command.
-**You do not install platform services.** Installing needs operator credentials that you must not hold. Give the user the list of commands, in order, and wait. After the operator has run them, run apply again.
+**Local mode:** run the same apply with `--install-missing`. It installs every missing service in the proven order (also DNS and PKI when the manifest has `expose` or `sso`), under the apply lock and with a time limit per install, and lists each one in `installs`. If an install fails (exit 5, `install_failed`), run the same command again: installed services are skipped. Never run a per-service command from an error yourself.
+
+**GitLab mode:** you do not install platform services. Installing needs operator credentials that you must not hold. Give the user the list of commands, in order, and wait. After the operator has run them, run apply again.
 Things a service installs for itself (the project's database guest, its network slice, ZITADEL's backing database) are never an error. A service that is installed but not answering is exit 8, not 4.
 
 ---

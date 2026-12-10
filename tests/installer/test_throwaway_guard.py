@@ -399,3 +399,12 @@ def test_p4_decide_never_raises_and_returns_decision(
     assert isinstance(decision, g.Decision)
     assert isinstance(decision.authorized, bool)
     assert isinstance(decision.reason, str) and decision.reason
+
+
+def test_the_identity_resolves_without_an_api_token(tmp_path):  # quick-start-simplification, found live Q5
+    path = tmp_path / "c.env"
+    path.write_text("PROXMOX_ENDPOINT=https://192.0.2.1:8006\nPROXMOX_NODE_NAME=n1\nPROXMOX_LXC_TEMPLATE=local:vztmpl/t.tar.zst\n")
+    identity = g._resolve_identity(str(path))
+    assert identity is not None and identity.node_name == "n1"
+    path.write_text("PROXMOX_ENDPOINT=https://192.0.2.1:8006\nPROXMOX_LXC_TEMPLATE=local:vztmpl/t.tar.zst\n")
+    assert g._resolve_identity(str(path)) is None, "a missing node still fails closed"

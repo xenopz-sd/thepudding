@@ -6,6 +6,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [0.20.0] — 2026-12-10
+One developer on one workstation now goes from a bare Proxmox host to a running, signed-in example app with three commands: the
+discovery wizard, `apply --install-missing` and the notes app's deploy tool. Local mode (the new default) registers the project in the
+clone and installs the platform services the manifest needs; GitLab mode keeps the v0.19.0 team flow. Verified live on a throwaway
+cluster from a bare host in a fresh clone (`.kiro/specs/quick-start-simplification/validation.md`).
+### Upgrade notes
+- **A cluster env file without `REGISTRATION_MODE` is now local mode.** A cluster shared by a team must set `REGISTRATION_MODE=gitlab`
+  before the next apply, or apply registers projects in the clone instead of through a merge request.
+- **The first local-mode apply on a file without an API token replaces the host's token of that name.** Every other clone or env file
+  that used the old token must copy the new `PROXMOX_API_TOKEN` line.
+- The platform prerequisites no longer need `PROXMOX_ADMIN_PASSWORD` (they use root SSH); you can remove it from cluster env files.
+- The sample app moved from `tests/e2e/sample-app` to `examples/notes-app/`.
+### Known issues
+- The first apply reports `secrets` as `reused` although it created them (WS-C78).
+- The consumer clean-slate cannot finish once the platform services are gone; tear projects down before the platform (WS-C81).
+- The workstation reaches the platform over `10.0.0.0/16`; a VPN or other route over that range makes the platform unreachable.
+### Local mode: one apply from a bare Proxmox host (consumer-local-mode, ADR-0032 amendment)
+- New cluster env key `REGISTRATION_MODE`: `local` (default, one developer and one workstation) or `gitlab` (a team; the v0.19.0
+  behaviour, unchanged).
+- In local mode `apply` registers a new slug in the clone (registry row, host-index rows, `_TEMPLATE/` copy, uncommitted) with a VLAN
+  above every id in the registry and every project VNet on the cluster, and adds missing host-index rows. A VLAN whose guests belong to
+  another slug stops the run (`vlan_in_use`, exit 2) before anything is written. `register` does the same locally.
+- `apply --install-missing` installs what the manifest needs first: the platform prerequisites (the PVE identity only without an API
+  token; one `10.0.0.0/16` workstation route), then the missing services in the proven order, plus DNS and PKI for `expose` or `sso`,
+  with SVC-08's re-runs. Time limit per install (`--install-timeout`, 2700 s), resume by running the same command, `installs[]` in the
+  result. `plan` in local mode lists what apply would register and install.
+- Verified live from a bare cluster in a fresh clone: one `apply --install-missing` for `database`, `secrets`, `workload` and `expose`
+  installed six times and applied the project in 774 s; a second run installed nothing (`.kiro/specs/consumer-local-mode/validation.md`).
+  The first run without an API token and `sso` and `object_storage` through it were verified later by the quick-start run below. Not
+  verified live: adding the workstation route.
+- **Behaviour change:** a cluster env file without `REGISTRATION_MODE` is now local mode. A team cluster sets `REGISTRATION_MODE=gitlab`.
+- The AI guide allows an agent to use `--install-missing` in local mode.
+### Quick start: from a bare Proxmox host to a signed-in user (quick-start-simplification)
+- `cluster_env_wizard.py --discover --host <ip> --domain <domain>` reads the Proxmox instance over root SSH and writes a complete
+  local-mode cluster env file without questions. It asks for the root password once only when the host does not accept your SSH key,
+  installs the key with it and keeps nothing. `ADMIN_SOURCE_CIDR` is the workstation's /32. It downloads the newest Debian 12 standard
+  template when the host has none (`--no-template-download` stops instead).
+- The platform prerequisites need no admin password: the PVE identity is created with `pveum` over root SSH. In local mode, a file
+  without an API token gets a new one. **This replaces the host's existing token of that name**, so other clones must copy it.
+- The notes app moved from `tests/e2e/sample-app` to `examples/notes-app/` (slug `notes`: database, secrets, sso, object storage,
+  workload, expose). `examples/notes-app/deploy.py` deploys it to its guest, waits until it answers, creates the user `demo` with role
+  `editor` and updates the handoff.
+- Fixes found live: the platform preflight and the throwaway guard no longer stop on a cluster env file without an API token.
+- README quick start rewritten: clone, tooling, wizard, the notes manifest, `apply --install-missing`, deploy, use. Verified live from a
+  bare cluster in a fresh clone: apply exit 0 in 1215 s (eight installs), deploy rc 0 in 63 s, `/db-check` and `/bucket-check` 200,
+  browser sign-in as `demo` with role `editor` (`.kiro/specs/quick-start-simplification/validation.md`).
 
 ## [0.19.0] — 2026-12-08
 A consumer project is now one manifest and one command. The v2 manifest contract, the apply entry point

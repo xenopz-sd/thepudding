@@ -20,12 +20,19 @@
 #   install     the install command: playbook, extra variables. A variable applies in the listed
 #               `environments` (all when absent) and, with `when`, only when the root CA is present or absent.
 #               <address> is a placeholder the operator fills; it is never guessed.
+#               `unless_present: <node>`: the variable is a stand-in for that node and is left out once it is installed.
+#   local_auto_install  local mode only (consumer-local-mode D-4): `apply --install-missing` also installs this node when the
+#               manifest declares one of `blocks`. It does not make the node a dependency: GitLab mode and exit 4 are unchanged.
+#   rerun_after_install  local mode only: after this node is installed in a run, each listed node that is installed is run again once.
+#   install_order  the proven platform order (docs/TESTING.md "Dependency order"); `apply --install-missing` installs in it.
 #
 # Closure does not follow edges OUT of an internal node: what a block needs from the platform is
 # declared on the block (the `blocks` lists below).
 schema_version: 1
 
 command_prefix: "~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml"
+
+install_order: [platform-foundation, SVC-07, SVC-10, SVC-08, SVC-09, SVC-06, mailcatcher, SVC-03, SVC-17-18]
 
 nodes:
   platform-foundation:
@@ -71,6 +78,7 @@ nodes:
     evidence: {type: file, path: ansible/inventory/svc-10-internal-dns.generated.yml}
     probe: {id: svc10_health, class: ssh_command, status: existing}
     install: {playbook: svc-10-bootstrap.yml, extra_vars: []}
+    local_auto_install: {blocks: [expose, sso]}
 
   SVC-08:
     title: SVC-08 internal PKI
@@ -82,6 +90,8 @@ nodes:
     evidence: {type: file, path: ansible/inventory/svc-08-internal-pki.generated.yml}
     probe: {id: root_ca_file, class: local_file, status: existing}
     install: {playbook: svc-08-bootstrap.yml, extra_vars: []}
+    local_auto_install: {blocks: [expose, sso]}
+    rerun_after_install: [SVC-07, SVC-09, SVC-17-18]
 
   SVC-09:
     title: SVC-09 Traefik reverse proxy
@@ -103,6 +113,7 @@ nodes:
         - {value: "traefik_dashboard_auth_disabled=true", environments: [dev]}
         - {value: "traefik_tls_self_signed=true", environments: [dev], when: root_ca_absent}
         - {value: "traefik_dashboard_forward_auth_address=<address>", environments: [acc, prod]}
+    local_auto_install: {blocks: [sso]}
 
   SVC-06:
     title: SVC-06 ZITADEL identity provider
@@ -120,8 +131,8 @@ nodes:
       playbook: svc-06-bootstrap.yml
       extra_vars:
         - {value: "svc06_zitadel_vmid=1103"}
-        - {value: "zitadel_tls_self_signed=true", environments: [dev]}
-        - {value: "zitadel_mock_edge_network=true", environments: [dev]}
+        - {value: "zitadel_tls_self_signed=true", environments: [dev], unless_present: SVC-09}
+        - {value: "zitadel_mock_edge_network=true", environments: [dev], unless_present: SVC-09}
 
   SVC-03:
     title: SVC-03 Garage object storage

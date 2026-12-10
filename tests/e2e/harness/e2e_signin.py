@@ -42,60 +42,22 @@ def _password() -> str:
     return "Aa1!" + core
 
 
-def _env_value(env_file: Path, key: str) -> str:
-    for line in env_file.read_text(encoding="utf-8").splitlines():
-        if line.startswith(f"{key}="):
-            return line.split("=", 1)[1].strip().strip('"')
-    return ""
+sys.path.insert(0, str(REPO / "scripts" / "installer"))
+import zitadel_app_user as zau  # noqa: E402  (one implementation of the user and grant steps, shared with the notes app deploy)
+
+_env_value = zau.env_value
 
 
 def _bao_field(env_file: Path, path: str, field: str) -> str:
-    """Operator read of one KV field on the OpenBao primary. The admin token travels on stdin, never on argv."""
-    token = _env_value(env_file, "OPENBAO_ADMIN_TOKEN")
-    remote = ("read -r BAO_TOKEN; export BAO_TOKEN; docker exec -e BAO_ADDR=https://127.0.0.1:8200 -e BAO_TOKEN -e BAO_SKIP_VERIFY=true "
-              f"openbao-openbao-1 bao kv get -field={field} {path}")
-    out = subprocess.run(["ssh", *SSH_OPTS, "root@10.0.20.10", remote], input=token, capture_output=True, text=True, timeout=60, check=False)
-    if out.returncode != 0:
-        raise RuntimeError(f"operator read of {path} failed (rc {out.returncode})")
-    return out.stdout.strip()
+    return zau.bao_field(env_file, path, field, SSH_OPTS[4:])
 
 
 def create_user(slug: str, env_file: Path, username: str, password: str, domain: str) -> None:
-    env = {**os.environ, "ZITADEL_NEW_USER_PASSWORD": password, "OPENBAO_ADMIN_TOKEN": _env_value(env_file, "OPENBAO_ADMIN_TOKEN"),
-           "ANSIBLE_CONFIG": str(REPO / "ansible.cfg"), "ANSIBLE_ROLES_PATH": str(REPO / "ansible" / "roles")}
-    argv = [str(Path.home() / "venv/devinfra/bin/ansible-playbook"), "-i", "ansible/inventory/localhost.yml",
-            "ansible/playbooks/zitadel-user-provision.yml", "-e", f"zup_project_slug={slug}", "-e", "zup_openbao_addr=10.0.20.10",
-            "-e", f"zup_platform_domain={domain}",
-            "-e", f"zup_username={username}", "-e", "zup_first_name=E2E", "-e", "zup_last_name=Editor",
-            "-e", f"zup_email={username}@example.invalid", "-e", "zup_password_change_required=false",
-            "-e", f"cluster_env_file={env_file}"]
-    out = subprocess.run(argv, cwd=REPO, env=env, capture_output=True, text=True, timeout=600, check=False)
-    if out.returncode != 0:
-        tail = " | ".join(line for line in out.stdout.splitlines()[-8:] if "fatal" in line or "FAILED" in line)[:400]
-        raise RuntimeError(f"zitadel-user-provision failed (rc {out.returncode}): {tail}")
-
-
-def _api(base: str, token: str, method: str, path: str, org_id: str, body: Any, ctx: ssl.SSLContext) -> Any:
-    req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Authorization": f"Bearer {token}", "x-zitadel-orgid": org_id, "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:  # noqa: S310 (the platform issuer)
-        raw = resp.read()
-        return json.loads(raw) if raw else {}
+    zau.create_user(slug, env_file, username, password, domain, first="E2E", last="Editor", repo=REPO)
 
 
 def grant_editor(issuer: str, token: str, org_id: str, project_id: str, username: str, ctx: ssl.SSLContext) -> str:
-    found = _api(issuer, token, "POST", "/management/v1/users/_search", org_id,
-                 {"queries": [{"userNameQuery": {"userName": username, "method": "TEXT_QUERY_METHOD_EQUALS"}}]}, ctx)
-    users = found.get("result") or []
-    if not users:
-        raise RuntimeError("the test user was not found in the project org")
-    user_id = users[0]["id"]
-    try:
-        _api(issuer, token, "POST", f"/management/v1/users/{user_id}/grants", org_id, {"projectId": project_id, "roleKeys": ["editor"]}, ctx)
-    except urllib.error.HTTPError as exc:
-        if exc.code != 409:  # an existing grant is fine (idempotent re-run)
-            raise
-    return user_id
+    return zau.grant_role(issuer, token, org_id, project_id, username, ctx, "editor")
 
 
 def browser_sign_in(app_url: str, username: str, password: str) -> dict[str, Any]:

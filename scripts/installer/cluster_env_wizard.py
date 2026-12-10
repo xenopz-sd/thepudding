@@ -59,6 +59,7 @@ import argparse
 import getpass
 import os
 import sys
+from pathlib import Path
 
 # Schema reuse (Req 2.1): drive the EXISTING cluster_env schema + validation, never
 # a second schema. ``cluster_env.py`` is a sibling module in this same package
@@ -584,8 +585,33 @@ def main(argv: list[str] | None = None) -> int:
             "edit, not wipe). Stays gitignored; never committed."
         ),
     )
+    discover = parser.add_argument_group(
+        "discovery (--discover)", "Read the Proxmox instance over root SSH and write a complete local-mode file without questions "
+        "(quick-start-simplification). The root password is asked once only when the instance does not accept your SSH key yet.")
+    discover.add_argument("--discover", action="store_true", help="Discover the instance instead of asking for each value.")
+    discover.add_argument("--host", help="The Proxmox instance address (its LAN IP).")
+    discover.add_argument("--domain", help="The platform domain (PLATFORM_DOMAIN), for example lab.example.test.")
+    discover.add_argument("--ssh-key", help="The SSH public key to use (default ~/.ssh/id_ed25519.pub, or the only ~/.ssh/*.pub).")
+    discover.add_argument("--environment", default="dev", help="PLATFORM_ENVIRONMENT to write (default dev).")
+    discover.add_argument("--mode", default="local", help="REGISTRATION_MODE to write (default local).")
+    discover.add_argument("--no-template-download", action="store_true",
+                          help="Stop instead of downloading the default Debian 12 template when none is on the instance.")
+    discover.add_argument("--ssh-option", action="append", default=[], help="An extra ssh -o option (repeatable).")
     args = parser.parse_args(argv)
-
+    if args.discover:
+        import proxmox_discover as pd
+        if not args.host or not args.domain:
+            parser.error("--discover needs --host and --domain")
+        try:
+            pd.discover(host=args.host, domain=args.domain, env_file=Path(args.env_file), ssh_key=args.ssh_key,
+                        environment=args.environment, mode=args.mode, download=not args.no_template_download,
+                        ssh_options=args.ssh_option)
+        except (pd.DiscoverError, cluster_env.ValidationError) as exc:
+            print(f"cluster_env_wizard: {exc}", file=sys.stderr)
+            if getattr(exc, "command", ""):
+                print(f"  run: {exc.command}", file=sys.stderr)
+            return 1
+        return 0
     return run_wizard(args.env_file)
 
 

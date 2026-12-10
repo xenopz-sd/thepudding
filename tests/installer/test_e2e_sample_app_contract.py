@@ -8,7 +8,7 @@ import urllib.parse
 from pathlib import Path
 import pytest
 REPO = Path(__file__).resolve().parents[2]
-APP_DIR = REPO / "tests" / "e2e" / "sample-app"
+APP_DIR = REPO / "examples" / "notes-app"
 sys.path.insert(0, str(APP_DIR))
 import app as sample  # noqa: E402
 
@@ -129,3 +129,14 @@ def test_the_s3_client_trusts_the_platform_ca_through_ssl_cert_file(monkeypatch)
     """boto3 ignores SSL_CERT_FILE and uses its own bundle, so the app passes the file as `verify` (or the default when unset)."""
     assert sample.s3_verify({"SSL_CERT_FILE": "/etc/platform-ca.pem"}) == "/etc/platform-ca.pem"
     assert sample.s3_verify({}) is True
+
+
+def test_the_quick_start_manifest_validates_and_uses_every_block(tmp_path):  # quick-start-simplification QS-APP-01
+    import yaml
+    import consumer_manifest as cm
+    text = (APP_DIR / "consumer-manifest.yml").read_text(encoding="utf-8")
+    result = cm.validate_text(text, environment="dev", platform_domain="lab.example.test", projects_dir=tmp_path)
+    assert result.valid, [f.to_dict() for f in result.errors]
+    manifest = yaml.safe_load(text)
+    assert manifest["slug"] == "notes" and {"database", "secrets", "sso", "object_storage", "workload", "expose"} <= set(manifest)
+    assert manifest["expose"]["port"] == 8080 and manifest["object_storage"]["buckets"] == ["attachments"]

@@ -211,6 +211,62 @@
             "boolean",
             "null"
           ]
+        },
+        "registered_locally": {
+          "type": "boolean",
+          "description": "local mode: this run wrote the registry row (consumer-local-mode LM-REG-05)."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "local mode: the working-tree files this run wrote (uncommitted)."
+        }
+      }
+    },
+    "registration_mode": {
+      "enum": [
+        "local",
+        "gitlab",
+        null
+      ],
+      "description": "The cluster's REGISTRATION_MODE (consumer-local-mode LM-MODE-03). Null when the cluster env file could not be read."
+    },
+    "installs": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "local mode: the platform installs this run made, in order (consumer-local-mode LM-INS-07). Null when none was attempted.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "service",
+          "command",
+          "outcome",
+          "seconds"
+        ],
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "outcome": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "timed_out"
+            ]
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       }
     }
@@ -326,7 +382,9 @@
             "gitlab_unavailable",
             "registration_pending",
             "credential_refresh_unavailable",
-            "ledger_rows_missing"
+            "ledger_rows_missing",
+            "vlan_in_use",
+            "workstation_route_missing"
           ]
         },
         "message": {
@@ -359,7 +417,9 @@
               "limit",
               "attempts",
               "missing",
-              "status"
+              "status",
+              "guests",
+              "tags"
             ]
           },
           "additionalProperties": {

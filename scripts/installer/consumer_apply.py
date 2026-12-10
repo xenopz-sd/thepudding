@@ -34,10 +34,13 @@ import consumer_apply_lock as lock_mod
 import consumer_apply_result as res
 import consumer_handoff as ch
 import consumer_handoff_facts as chf
+import consumer_install as ci
+import consumer_local as cl
 import consumer_manifest as cm
 import consumer_plan as cp
 import consumer_policy
 import consumer_register as creg
+import proxmox_read as pr
 __all__ = ["main", "run_apply", "run_read", "run_register", "run_refresh", "playbook_argv", "REPO_ROOT"]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLAYBOOK = "ansible/playbooks/project-consumer-bootstrap.yml"
@@ -109,7 +112,7 @@ def _finish(result: dict[str, Any], fmt: str, out) -> int:
     """Validate the result against its schema (a violation is exit 9), print it, and return the exit code."""
     problems = res.validate_result(result)
     if problems:
-        result = res.build_result(slug=None, environment=None, exit_code=9, validation=None, facts=None, handoff_path=None, handoff_written=False,
+        result = res.build_result(registration_mode=result.get("registration_mode"), slug=None, environment=None, exit_code=9, validation=None, facts=None, handoff_path=None, handoff_written=False,
                                   handoff_result=None, errors=[res.error_object("internal_error", "The result failed its schema.", retryable=False,
                                                                                 context={"reason": problems[0][:150]})])
     if fmt == "json":
@@ -119,9 +122,9 @@ def _finish(result: dict[str, Any], fmt: str, out) -> int:
     return result["exit_code"]
 
 
-def _cannot_run(code: str, message: str, fmt: str, out, slug: str | None = None, environment: str | None = None) -> int:
+def _cannot_run(code: str, message: str, fmt: str, out, slug: str | None = None, environment: str | None = None, mode: str | None = None) -> int:
     err = res.error_object(code, message, retryable=False, remedy_kind="operator", description=message)
-    return _finish(res.build_result(slug=slug, environment=environment, exit_code=2, validation=None, facts=None, handoff_path=None,
+    return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=2, validation=None, facts=None, handoff_path=None,
                                     handoff_written=False, handoff_result=None, errors=[err]), fmt, out)
 
 
@@ -168,6 +171,31 @@ def _closure_from(facts: Mapping[str, Any] | None, exit_code: int) -> dict[str, 
     return {"required": [e["service"] for e in listed], "missing": listed if exit_code == 4 else [], "unreachable": listed if exit_code == 8 else []}
 
 
+def _register_locally(repo_root: Path, effective: Mapping[str, Any], env: Mapping[str, str], proxmox, today) -> dict[str, Any]:
+    """Local mode: read the cluster, decide, write (consumer_local). Returns the result's ``registration`` object."""
+    cluster = cl.read_cluster(proxmox(env))
+    plan = cl.plan_registration(repo_root, effective, cluster, today=today)
+    registration = cl.apply_registration(repo_root, plan)
+    registration["paths"] = list(cl.paths_written(plan))
+    return registration
+
+
+def _local_error(exc: "cl.LocalError", slug: str, manifest_rel: str, cluster_env_rel: str, retry: str, repo_root: Path) -> dict[str, Any]:
+    if exc.code == "slug_not_registered":
+        return _not_registered_error(slug, manifest_rel, cluster_env_rel, repo_root)
+    if exc.code == "vlan_in_use":
+        return res.error_object("vlan_in_use", str(exc), retryable=False, remedy_kind="operator", context=exc.context,
+                                description="The VLAN this clone's registry gives the project already holds another project's guests on the "
+                                            "cluster, so this clone's projects.yaml is behind the cluster (for example a fresh clone). Restore "
+                                            "projects.yaml from the clone that created those guests. Nothing was changed.")
+    if exc.code == "platform_service_unreachable":
+        return res.error_object("platform_service_unreachable", str(exc), retryable=True, remedy_kind="retry", command=retry,
+                                context=exc.context, description="Check that the Proxmox API answers with the token of the cluster env "
+                                                                 "file, then run this command again. Nothing was changed.")
+    return res.error_object(exc.code, str(exc), retryable=False, remedy_kind="operator", context=exc.context,
+                            description="No VLAN id is left for a new project. Ask the platform operator.")
+
+
 def _ledger_rows_missing_error(manifest_rel: str, cluster_env_rel: str) -> dict[str, Any]:
     """exit 7: the slug is registered but its ledger lacks rows the manifest now needs (item 3). `register` opens the ledger merge request."""
     return res.error_object("ledger_rows_missing", "The manifest needs host-index rows that the ledger does not have yet.", retryable=False,
@@ -194,15 +222,16 @@ def _not_registered_error(slug: str, manifest_rel: str, cluster_env_rel: str, re
 def run_register(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", wait: float = 0, lock_timeout: float = DEFAULT_LOCK_TIMEOUT, *,
                  out=None, gitlab: "creg.GitLab | None" = None, state_dir: Path = STATE_DIR, repo_root: Path = REPO_ROOT,
                  environ: Mapping[str, str] | None = None, today=None, sleep=time.sleep, clock=time.monotonic,
-                 update_checkout=None) -> int:
+                 update_checkout=None, proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead) -> int:
     """``register`` (AP-REG-01 to AP-REG-09). Contacts GitLab only. Takes the lock only for the final checkout update."""
+    mode: str | None = None
     out = out or sys.stdout
     environ = dict(os.environ if environ is None else environ)
     manifest = (repo_root / manifest_arg).resolve() if not Path(manifest_arg).is_absolute() else Path(manifest_arg)
     cluster_env_path = (repo_root / cluster_env_arg).resolve() if not Path(cluster_env_arg).is_absolute() else Path(cluster_env_arg)
 
     def finish(exit_code, *, slug=None, env=None, validation=None, errors=(), registration=None):
-        return _finish(res.build_result(slug=slug, environment=env, exit_code=exit_code, validation=validation, facts=None, handoff_path=None,
+        return _finish(res.build_result(registration_mode=mode, slug=slug, environment=env, exit_code=exit_code, validation=validation, facts=None, handoff_path=None,
                                         handoff_written=False, handoff_result=None, errors=list(errors), action="register",
                                         registration=registration), fmt, out)
 
@@ -211,6 +240,7 @@ def run_register(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", wai
     try:
         env = cluster_env.load_env_file(str(cluster_env_path))
         environment = cluster_env.resolve_platform_environment(env)
+        mode = cluster_env.resolve_registration_mode(env)
     except (cluster_env.EnvFileNotFoundError, cluster_env.ValidationError):
         return finish(2, errors=[res.error_object("cluster_env_invalid", "The cluster env file cannot be read or is not valid.", retryable=False)])
     code, validation = _validate(manifest, cluster_env_path)
@@ -222,6 +252,24 @@ def run_register(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", wai
         return finish(2, slug=slug, env=environment, validation=validation,
                       errors=[res.error_object("slug_path_mismatch", "The manifest directory differs from the slug.", retryable=False)])
     manifest_rel = str(manifest.relative_to(repo_root))
+    if mode == "local":  # consumer-local-mode LM-REG-06: the same local registration as apply, under the lock
+        lock = lock_mod.ApplyLock(state_dir, slug, "register")
+        try:
+            lock.acquire(lock_timeout)
+        except lock_mod.LockError as exc:
+            return finish(6, slug=slug, env=environment, validation=validation,
+                          errors=[res.error_object(exc.code, "Another apply holds the lock.", retryable=True, remedy_kind="retry",
+                                                   description="Wait for the other run to finish, then run this command again.",
+                                                   context=exc.context)])
+        try:
+            registration = _register_locally(repo_root, effective, env, proxmox, today)
+        except cl.LocalError as exc:
+            return finish(exc.exit_code, slug=slug, env=environment, validation=validation,
+                          errors=[_local_error(exc, slug, manifest_rel, cluster_env_arg, res.register_command(manifest_rel, cluster_env_arg),
+                                               repo_root)])
+        finally:
+            lock.release()
+        return finish(0, slug=slug, env=environment, validation=validation, registration=registration)
     try:
         policy = consumer_policy.load_policy(repo_root / "infra/platform-foundation/consumer-policy.yaml")
         gl = gitlab or creg.GitLab(environ)
@@ -267,8 +315,12 @@ def run_register(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", wai
 
 def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_timeout: float = DEFAULT_LOCK_TIMEOUT, *, out=None,
               runner: Runner = default_runner, state_dir: Path = STATE_DIR, repo_root: Path = REPO_ROOT,
-              probe: Callable[..., Any] = chf.probe_platform, environ: Mapping[str, str] | None = None) -> int:
+              probe: Callable[..., Any] = chf.probe_platform, environ: Mapping[str, str] | None = None,
+              proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead, today=None, install_missing: bool = False,
+              install_timeout: float = ci.DEFAULT_INSTALL_TIMEOUT, installer: Any = ci.default_installer, route_probe: Any = ci.default_route_probe,
+              sudo_ok: Any = ci.default_sudo_ok, interactive: bool | None = None) -> int:
     """The whole ``apply`` action. Returns the process exit code. Every collaborator is injectable for the offline tests."""
+    mode: str | None = None
     out = out or sys.stdout
     environ = dict(os.environ if environ is None else environ)
     manifest = (repo_root / manifest_arg).resolve() if not Path(manifest_arg).is_absolute() else Path(manifest_arg)
@@ -278,7 +330,10 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
     # --- the cluster env file, read through the one parser (AP-IN-02). Only the two keys are used; no value is printed. ---
     try:
         env = cluster_env.load_env_file(str(cluster_env_path))
-        cluster_env.validate(env)
+        mode = cluster_env.resolve_registration_mode(env)
+        # Local mode, first run: the prerequisites install mints PROXMOX_API_TOKEN, so it may be absent here (LM-INS-02).
+        first_run = mode == "local" and install_missing and not (env.get("PROXMOX_API_TOKEN") or "").strip()
+        cluster_env.validate({**env, "PROXMOX_API_TOKEN": "minted-by-the-prerequisites"} if first_run else env)
         domain = cluster_env.resolve_platform_domain(env)
         environment = cluster_env.resolve_platform_environment(env)
     except cluster_env.EnvFileNotFoundError:
@@ -288,20 +343,22 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         code = "platform_domain_invalid" if "PLATFORM_DOMAIN" in text else "cluster_env_invalid"
         return _cannot_run(code, text.splitlines()[0][:200] if code == "platform_domain_invalid" else "The cluster env file is not valid.", fmt, out)
     if domain is None:
-        return _cannot_run("platform_domain_missing", "PLATFORM_DOMAIN is not set in the cluster env file.", fmt, out)
+        return _cannot_run("platform_domain_missing", "PLATFORM_DOMAIN is not set in the cluster env file.", fmt, out, mode=mode)
+    if install_missing and mode != "local":
+        return _cannot_run("usage_error", "--install-missing is a local-mode option; this cluster is in gitlab mode.", fmt, out, mode=mode)
     # --- validation (AP-IN-03): the same validator, the same inputs. Exit 1, 2, 3 stop here: no lock, no registry, no playbook. ---
     code, validation = _validate(manifest, cluster_env_path)
     effective = validation.get("effective") or {}
     slug = effective.get("slug") if isinstance(effective.get("slug"), str) else None
     if code in (1, 2, 3):
-        return _finish(res.build_result(slug=slug, environment=environment, exit_code=code, validation=validation, facts=None, handoff_path=None,
+        return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=code, validation=validation, facts=None, handoff_path=None,
                                         handoff_written=False, handoff_result=None, errors=[]), fmt, out)
     if manifest.parent.name != slug:
-        return _cannot_run("slug_path_mismatch", f"The manifest directory '{manifest.parent.name}' differs from the slug '{slug}'.", fmt, out, slug, environment)
+        return _cannot_run("slug_path_mismatch", f"The manifest directory '{manifest.parent.name}' differs from the slug '{slug}'.", fmt, out, slug, environment, mode)
     try:
         manifest_rel = str(manifest.relative_to(repo_root))
     except ValueError:
-        return _cannot_run("slug_path_mismatch", "The manifest must be inside the repository (infra/projects/<slug>/).", fmt, out, slug, environment)
+        return _cannot_run("slug_path_mismatch", "The manifest must be inside the repository (infra/projects/<slug>/).", fmt, out, slug, environment, mode)
     try:
         cluster_env_rel = str(cluster_env_path.relative_to(repo_root))
     except ValueError:
@@ -316,10 +373,31 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
     except lock_mod.LockError as exc:
         err = res.error_object(exc.code, f"Another apply holds the lock ({exc.context['holder_slug']}).", retryable=True, remedy_kind="retry",
                                command=retry, description="Wait for the other run to finish, then run this command again.", context=exc.context)
-        return _finish(res.build_result(slug=slug, environment=environment, exit_code=6, validation=validation, facts=None, handoff_path=None,
+        return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=6, validation=validation, facts=None, handoff_path=None,
                                         handoff_written=False, handoff_result=None, errors=[err]), fmt, out)
     started = time.time()
     try:
+        registration, installs = None, None
+        if mode == "local":  # consumer-local-mode: prerequisites, route, registration, installs; under the lock, before the playbook
+            try:
+                prepared = ci.prepare(repo_root=repo_root, effective=effective, cluster_env_path=cluster_env_path,
+                                      cluster_env_rel=cluster_env_rel, environment=environment, install_missing=install_missing, retry=retry,
+                                      environ=environ, pass_fds=[lock.fileno()], proxmox=proxmox, installer=installer,
+                                      route_probe=route_probe, sudo_ok=sudo_ok, interactive=interactive, timeout=install_timeout, today=today)
+                registration, installs = prepared["registration"], prepared["installs"]
+            except cl.LocalError as exc:
+                return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=exc.exit_code,
+                                                validation=validation, facts=None, handoff_path=None, handoff_written=False,
+                                                handoff_result=None, errors=[_local_error(exc, slug, manifest_rel, cluster_env_rel, retry,
+                                                                                          repo_root)]), fmt, out)
+            except ci.InstallStop as exc:
+                err = res.error_object(exc.code, str(exc), retryable=exc.retryable,
+                                       remedy_kind="retry" if exc.code in ("run_failed", "missing_platform_service") and exc.command
+                                       and "--install-missing" in exc.command else "operator",
+                                       command=exc.command, description=exc.description, context=exc.context)
+                return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=exc.exit_code,
+                                                validation=validation, facts={"mutated": bool(exc.installs)}, handoff_path=None,
+                                                handoff_written=False, handoff_result=None, errors=[err], installs=exc.installs), fmt, out)
         facts_dir = state_dir / "facts"
         facts_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd, facts_name = tempfile.mkstemp(prefix="facts-", suffix=".json", dir=facts_dir)
@@ -336,6 +414,11 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         errors: list[dict[str, Any]] = []
         written = False
         handoff_summary = None
+        if exit_code == 4 and mode == "local":  # LM-INS-08: the per-service commands stay in `closure`; one remedy for all of them
+            errors.append(res.error_object("missing_platform_service", "The manifest needs platform services that are not installed.",
+                                           retryable=False, remedy_kind="retry", command=f"{retry} --install-missing",
+                                           description="Run apply with --install-missing: it installs them in order, then applies. The "
+                                                       "closure lists each service and its own install command."))
         if exit_code in (4, 8) and facts is not None:
             written = _write_preflight_handoff(slug=slug, effective=effective, facts=facts, exit_code=exit_code, environment=environment, domain=domain,
                                                manifest_rel=manifest_rel, manifest_abs=manifest, handoff_path=handoff_path, retry=retry,
@@ -371,9 +454,9 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
             errors = [res.error_object("internal_error", "The handoff and the process disagree on the exit code.", retryable=False)]
         if exit_code in res.NO_HANDOFF:
             written = False
-        result = res.build_result(slug=slug, environment=environment, exit_code=exit_code, validation=validation, facts=facts,
+        result = res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=exit_code, validation=validation, facts=facts,
                                   handoff_path=handoff_rel if written else None, handoff_written=written, handoff_result=handoff_summary,
-                                  errors=errors, closure=_closure_from(facts, exit_code))
+                                  errors=errors, closure=_closure_from(facts, exit_code), registration=registration, installs=installs)
         return _finish(result, fmt, out)
     finally:
         lock.release()
@@ -406,7 +489,8 @@ def _finish_plan(result: dict[str, Any], fmt: str, out) -> int:
 
 def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str = "text", update_handoff: bool = False,
              lock_timeout: float = DEFAULT_LOCK_TIMEOUT, *, out=None, runner: Runner = default_runner, state_dir: Path = STATE_DIR,
-             repo_root: Path = REPO_ROOT, environ: Mapping[str, str] | None = None, clock=None) -> int:
+             repo_root: Path = REPO_ROOT, environ: Mapping[str, str] | None = None, clock=None,
+             proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead, today=None) -> int:
     """``plan`` and ``status`` (MC-LIFE-04, MC-LIFE-05). Read-only; ``status --update-handoff`` rewrites only the expose status."""
     out = out or sys.stdout
     environ = dict(os.environ if environ is None else environ)
@@ -420,7 +504,10 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
         return fail("file_unreadable", "The manifest file cannot be read.")
     try:
         env = cluster_env.load_env_file(str(cluster_env_path))
-        cluster_env.validate(env)
+        mode = cluster_env.resolve_registration_mode(env)
+        # Local mode, plan, first run: the prerequisites are not installed, so there is no API token yet (LM-PLAN-01).
+        first_run = mode == "local" and operation == "plan" and not (env.get("PROXMOX_API_TOKEN") or "").strip()
+        cluster_env.validate({**env, "PROXMOX_API_TOKEN": "minted-by-the-prerequisites"} if first_run else env)
         domain = cluster_env.resolve_platform_domain(env)
         environment = cluster_env.resolve_platform_environment(env)
     except cluster_env.EnvFileNotFoundError:
@@ -457,6 +544,18 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
                          "context": {k: str(v) for k, v in held.items()}})
     try:
         handoff_path = repo_root / f"infra/projects/{slug}/consumer-handoff.yml"
+        local = None
+        if operation == "plan" and mode == "local":  # LM-PLAN-01: what apply --install-missing would do first, read-only
+            try:
+                local = ci.preview(repo_root=repo_root, effective=effective, cluster_env_path=cluster_env_path, cluster_env_rel=cluster_env_rel,
+                                   environment=environment, proxmox=proxmox, today=today)
+            except cl.LocalError as exc:
+                return _finish_plan(_plan_result(operation, slug, environment, exc.exit_code, validation, None, warnings,
+                                                 [{"code": exc.code, "message": str(exc)[:300], "context": dict(exc.context)}]), fmt, out)
+            if local["installs"] or local["registration"]["would_register"]:
+                observed = ci.absent_observation(effective, local["registration"]["vlan_id"])
+                result = _plan_result(operation, slug, environment, 0, validation, cp.compute(effective, observed, slug, operation), warnings, [])
+                return _finish_plan({**result, "local": local, "registration_mode": mode}, fmt, out)
         if update_handoff:
             try:
                 existing = yaml.safe_load(handoff_path.read_text(encoding="utf-8"))
@@ -511,7 +610,8 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
                 ch.write_atomic(handoff_path, promoted)
             except (ch.HandoffError, ch.HandoffWriteError) as exc:
                 return fail("handoff_unreadable", str(exc)[:300], 2, slug, environment, validation)
-        return _finish_plan(_plan_result(operation, slug, environment, 0, validation, computed, warnings, errors), fmt, out)
+        result = _plan_result(operation, slug, environment, 0, validation, computed, warnings, errors)
+        return _finish_plan({**result, "local": local, "registration_mode": mode} if local is not None else result, fmt, out)
     finally:
         if lock is not None:
             lock.release()
@@ -522,13 +622,14 @@ def run_refresh(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock
                 environ: Mapping[str, str] | None = None) -> int:
     """``refresh-credential`` (AP-CRED-03). Takes the lock. The child gets NO OPENBAO_ADMIN_TOKEN in its environment and the
     playbook path reads no admin token: the project's refresh token is the only credential used."""
+    mode: str | None = None
     out = out or sys.stdout
     environ = {k: v for k, v in dict(os.environ if environ is None else environ).items() if k != "OPENBAO_ADMIN_TOKEN"}
     manifest = (repo_root / manifest_arg).resolve() if not Path(manifest_arg).is_absolute() else Path(manifest_arg)
     cluster_env_path = (repo_root / cluster_env_arg).resolve() if not Path(cluster_env_arg).is_absolute() else Path(cluster_env_arg)
 
     def finish(exit_code, *, slug=None, env=None, validation=None, errors=()):
-        return _finish(res.build_result(slug=slug, environment=env, exit_code=exit_code, validation=validation, facts=None, handoff_path=None,
+        return _finish(res.build_result(registration_mode=mode, slug=slug, environment=env, exit_code=exit_code, validation=validation, facts=None, handoff_path=None,
                                         handoff_written=False, handoff_result=None, errors=list(errors), action="refresh-credential"), fmt, out)
 
     if not manifest.is_file():
@@ -536,6 +637,7 @@ def run_refresh(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock
     try:
         env = cluster_env.load_env_file(str(cluster_env_path))
         environment = cluster_env.resolve_platform_environment(env)
+        mode = cluster_env.resolve_registration_mode(env)
         tls_skip = str(env.get("OPENBAO_TLS_SELF_SIGNED", "")).strip().strip('"').lower() in ("true", "1", "yes")
         del env  # only the environment name and the TLS opt-in are used; nothing else from the file is kept
     except (cluster_env.EnvFileNotFoundError, cluster_env.ValidationError):
@@ -598,6 +700,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lock-timeout", type=float, default=DEFAULT_LOCK_TIMEOUT)
     parser.add_argument("--update-handoff", action="store_true", help="status only: rewrite the expose status of the handoff file.")
     parser.add_argument("--wait", type=float, default=0, help="register only: seconds to wait for the merge.")
+    parser.add_argument("--install-missing", action="store_true",
+                        help="apply (local mode): install the platform services the manifest needs first, the prerequisites included.")
+    parser.add_argument("--install-timeout", type=float, default=ci.DEFAULT_INSTALL_TIMEOUT, help="apply: seconds per install (default 2700).")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -611,7 +716,11 @@ def main(argv: list[str] | None = None) -> int:
         return run_register(args.manifest, args.cluster_env, args.format, args.wait, args.lock_timeout)
     if args.action in ("plan", "status"):
         return run_read(args.action, args.manifest, args.cluster_env, args.format, args.update_handoff, args.lock_timeout)
-    return run_apply(args.manifest, args.cluster_env, args.format, args.lock_timeout)
+    if args.install_missing and args.action != "apply":
+        print("--install-missing is an apply option", file=sys.stderr)
+        return 2
+    return run_apply(args.manifest, args.cluster_env, args.format, args.lock_timeout, install_missing=args.install_missing,
+                     install_timeout=args.install_timeout)
 
 
 if __name__ == "__main__":

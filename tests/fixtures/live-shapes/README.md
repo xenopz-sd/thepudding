@@ -30,6 +30,8 @@ recorded real shape, the test fails.
 |---|---|---|
 | `openbao-kv-v2-read.json` | KV v2 read path `secret/data/<slug>/<sub>` + `.Data.data.<field>` nesting (vs bare `bao kv` logical path) | `scripts/installer/workload_auth.py::render_agent_hcl` / `openbao-agent/templates/agent.hcl.j2` |
 | `zitadel-login-version.json` | per-app `loginVersion` oneof + the instance `loginV2.required` lever at `/v2/features/instance` | `scripts/installer/zitadel_provision.py` |
+| `proxmox-discover.json` | the `pvesh` reads of the discovery wizard over root SSH (cluster status, storage, `vztmpl` content, `aplinfo`) and `ip -j route get`, recorded on PVE 9.2.5 | `scripts/installer/proxmox_discover.py` (paired test in `tests/installer/test_proxmox_discover.py`) |
+| `proxmox-read.json` | the version, SDN VNet list and guest list (`/cluster/resources?type=vm`, `;`-separated `tags`) of the Proxmox API, recorded on PVE 9.2.5 | `scripts/installer/proxmox_read.py` (paired test in `tests/installer/test_proxmox_read.py`) |
 | `zitadel-user-management.json` | machine-user create, org-member `ORG_USER_MANAGER`, PAT mint/search/delete, human `_import`, user search/delete, and the observed least-privilege refusals (404/403) | `scripts/installer/zitadel_user_provision.py` (paired test in `tests/installer/test_zitadel_user_roles.py`) |
 
 ## How these are maintained

@@ -204,8 +204,13 @@ def install_command(
     *,
     environment: str = "prod",
     root_ca_present: bool = False,
+    present: Sequence[str] = (),
 ) -> str:
-    """The exact install command of a service, with the cluster env path substituted (AP-DEP-05)."""
+    """The exact install command of a service, with the cluster env path substituted (AP-DEP-05).
+
+    ``present`` names the installed nodes: a variable marked ``unless_present: <node>`` (a stand-in for that node) is left out when
+    the node is installed (consumer-local-mode LM-INS-11). The default (nothing known) keeps every stand-in, as before.
+    """
     node = graph["nodes"][node_id]
     install = node.get("install")
     if install is None:
@@ -216,6 +221,8 @@ def install_command(
             continue
         when = extra.get("when")
         if (when == "root_ca_present" and not root_ca_present) or (when == "root_ca_absent" and root_ca_present):
+            continue
+        if extra.get("unless_present") in present:
             continue
         parts.append(f"-e {extra['value']}")
     return " ".join(parts)

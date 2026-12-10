@@ -46,11 +46,10 @@
 # ============================================================ #
 - name: "Preflight | Resolve + validate the cluster env file ({{ cluster_env_file }})"
   ansible.builtin.command:
-    argv:
-      - "{{ platform_venv_python }}"
-      - "{{ platform_cluster_env_helper }}"
-      - "--env-file"
-      - "{{ cluster_env_file }}"
+    # The opt-in PVE-identity step mints PROXMOX_API_TOKEN in this run: it may be absent then (found live, Q5).
+    argv: >-
+      {{ [platform_venv_python, platform_cluster_env_helper, '--env-file', cluster_env_file]
+         + (['--allow-missing-token'] if (bootstrap_pve_identity | default(false) | bool) else []) }}
   args:
     chdir: "{{ platform_repo_root }}"
   register: platform_env_resolve
@@ -140,28 +139,11 @@
     success_msg: "Host-bucket params present (host LAN IP + admin source CIDR)."
   when: "'host' in platform_selected_buckets"
 
-# host + opt-in PVE identity requires an Admin_Bootstrap_Credential (Req 2.5).
-# When bootstrap_pve_identity is requested but neither PROXMOX_ADMIN_PASSWORD nor
-# PROXMOX_ADMIN_TOKEN resolved, halt naming the credential — never fall back to a
-# lower-privilege path. The assert reads the NON-secret presence flag, so the
-# credential value is never echoed. (no_log so the flag's evaluation context
-# cannot leak the underlying value through verbose task args.)
-- name: "Preflight | Assert an Admin_Bootstrap_Credential is present when PVE identity is requested"
-  ansible.builtin.assert:
-    that:
-      - "platform_admin_credential_present | bool"
-    fail_msg: >-
-      bootstrap_pve_identity=true was requested but no Admin_Bootstrap_Credential
-      resolved from {{ cluster_env_file }}. Supply PROXMOX_ADMIN_PASSWORD or
-      PROXMOX_ADMIN_TOKEN (bootstrap-only, no_log, never persisted — see the
-      "# --- Host prep (bootstrap)" subsection of cluster.env.example) and
-      re-run, or leave bootstrap_pve_identity=false for routine host runs.
-    success_msg: "Admin_Bootstrap_Credential present for the opt-in PVE-identity step."
-  when:
-    - "'host' in platform_selected_buckets"
-    - "bootstrap_pve_identity | bool"
-  no_log: true
-
+# host + opt-in PVE identity: NO admin password or token is required (quick-start-simplification QS-ID-01).
+# platform_pve_identity runs `pveum` ON THE HOST AS root@pam over SSH and asserts, before any change, that the
+# host is reachable as root: root SSH IS the admin capability (Req 2.5 is honoured there). A supplied
+# PROXMOX_ADMIN_PASSWORD / PROXMOX_ADMIN_TOKEN is still accepted, read no_log, and not used. The presence assert
+# that stood here (it checked a credential nothing used) was removed on 2026-12-09.
 # ---- api bucket ----
 # The api bucket always needs a reachable endpoint + node for the
 # platform-foundation terraform apply.

@@ -239,7 +239,8 @@ def test_missing_gitlab_variables_are_named_not_valued():
 
 
 ENV_TEXT = ("PROXMOX_ENDPOINT=https://192.0.2.1:8006\nPROXMOX_API_TOKEN=SENTINEL-token-ABC123\nPROXMOX_NODE_NAME=node1\n"
-            "PROXMOX_LXC_TEMPLATE=local:vztmpl/debian-12.tar.zst\nPLATFORM_DOMAIN=platform.example.test\nPLATFORM_ENVIRONMENT=dev\n")
+            "PROXMOX_LXC_TEMPLATE=local:vztmpl/debian-12.tar.zst\nPLATFORM_DOMAIN=platform.example.test\nPLATFORM_ENVIRONMENT=dev\n"
+            "REGISTRATION_MODE=gitlab\n")  # the v0.19.0 behaviour these tests assert; local mode: test_local_mode_*.py
 
 
 @pytest.fixture()

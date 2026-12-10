@@ -342,7 +342,9 @@ def _resolve_identity(env_file: str) -> ClusterIdentity | None:
     guard's identity-resolved gate refuses rather than the process aborting.
     """
     try:
-        resolved = cluster_env.resolve_env_file(env_file)
+        # The identity is the endpoint and the node: an absent API token (minted later in this run) does not change it, so it may be
+        # missing here; every other rule still applies (found live, quick-start Q5).
+        resolved = cluster_env.validate(cluster_env.load_env_file(env_file), allow_missing_token=True)
         endpoint = resolved["TF_VAR_proxmox_endpoint"]
         node = resolved["TF_VAR_proxmox_node_name"]
     except (cluster_env.EnvFileNotFoundError, cluster_env.ValidationError, KeyError):

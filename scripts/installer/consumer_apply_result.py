@@ -72,7 +72,8 @@ def map_exit(*, validation_exit: int = 0, lock_error: str | None = None, facts: 
 def build_result(*, slug: str | None, environment: str | None, exit_code: int, validation: Mapping[str, Any] | None,
                  facts: Mapping[str, Any] | None, handoff_path: str | None, handoff_written: bool,
                  handoff_result: Mapping[str, Any] | None, errors: list[dict[str, Any]], closure: Mapping[str, Any] | None = None,
-                 action: str = "apply", registration: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                 action: str = "apply", registration: Mapping[str, Any] | None = None,
+                 registration_mode: str | None = None, installs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The JSON result (AP-RES-02). ``result`` is the handoff's run summary verbatim, only when this run wrote the file."""
     mutated = bool(facts and facts.get("mutated")) and exit_code in (0, 5, 9)
     return {
@@ -90,6 +91,8 @@ def build_result(*, slug: str | None, environment: str | None, exit_code: int, v
         "handoff": {"path": handoff_path, "written": bool(handoff_written)},
         "errors": errors,
         "registration": dict(registration) if registration is not None else None,
+        "registration_mode": registration_mode,
+        "installs": list(installs) if installs is not None else None,
     }
 
 

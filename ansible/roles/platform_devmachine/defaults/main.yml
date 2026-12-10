@@ -52,3 +52,11 @@ platform_devmachine_iface: eth0
 # hand-edited ssh_config is preserved outside them.
 platform_devmachine_ssh_config_path: "{{ ansible_env.HOME }}/.ssh/config"
 platform_devmachine_ssh_config_marker: "# {mark} ANSIBLE MANAGED BLOCK — platform_devmachine SDN ssh identity pin"
+
+# Route scope (consumer-local-mode D-1).
+#   per_vlan       (default, the documented manual run): one 10.0.<vlan>.0/24 route per served VLAN.
+#   platform_range ONE 10.0.0.0/16 route via the Proxmox host for every platform and project VLAN,
+#                  so a new project needs no new route (the consumer launcher passes it in local mode).
+# A VPN that also claims 10.0.0.0/16 ties with it; every installer's route check detects that and
+# prints the more specific /24 command.
+platform_devmachine_route_scope: per_vlan

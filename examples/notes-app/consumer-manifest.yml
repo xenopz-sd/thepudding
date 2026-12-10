@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=../../scripts/installer/consumer-manifest.schema.json
+# The quick-start project (README "Quick start"): the notes app of this directory. Copy this file to
+# infra/projects/notes/consumer-manifest.yml and apply it. The same blocks ran live in the end-to-end AI scenario (AT-LV-15).
+schema_version: 2
+slug: notes
+database: {}                     # a PostgreSQL guest on the project's VLAN; DATABASE_URL in the rendered secrets file
+sso:                             # a ZITADEL organization with one web app (sign-in with the authorization-code flow)
+  app_registrations:
+    - name: notes-web
+      app_type: confidential-web
+      redirect_uris:
+        - "https://${expose.host}.${platform_domain}/auth/callback"
+  roles:
+    - editor
+    - reader
+  login_policy:
+    allow_register: false
+secrets: {}                      # the OpenBao path and the credential the app's sidecar uses to render the secrets file
+object_storage:
+  buckets:
+    - attachments                # an S3 bucket and a key scoped to it
+workload:
+  enabled: true                  # a guest with Docker, the platform CA and the OpenBao agent sidecar
+  tier: small
+expose:
+  enabled: true                  # https://notes.<PLATFORM_DOMAIN> to port 8080 of the app
+  port: 8080
+  health_path: /healthz

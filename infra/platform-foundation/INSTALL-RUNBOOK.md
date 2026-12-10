@@ -244,9 +244,8 @@ cp cluster.env.example cluster.dev.env
 #      writes it back here at 0600, section 2)
 #   # Host prep (bootstrap) section:
 #     PROXMOX_HOST_LAN_IP  (the ansible_host + devmachine via-gateway)
-#     PROXMOX_ADMIN_PASSWORD *or* PROXMOX_ADMIN_TOKEN  (bootstrap-only admin cred,
-#      needed ONLY for -e bootstrap_pve_identity=true; no_log, never persisted,
-#      remove it from the file after a successful mint)
+#     (no admin password: -e bootstrap_pve_identity=true mints the token with
+#      pveum over root SSH to the host; PROXMOX_ADMIN_PASSWORD is not needed)
 #     ADMIN_SOURCE_CIDR  (your workstation/LAN CIDR the gateway permits)
 #   # Dev machine section:
 #     PLATFORM_SERVED_VLAN_IDS  (defaults to 20 when unset)
@@ -254,11 +253,11 @@ cp cluster.env.example cluster.dev.env
 # cluster.dev.env, which is gitignored and never echoed.
 ```
 
-> **Credential handling (Req 2.4, 6.4; security-standards).** The
-> Admin_Bootstrap_Credential (`PROXMOX_ADMIN_PASSWORD` / `PROXMOX_ADMIN_TOKEN`) is
-> **bootstrap-only**: it is read `no_log`, used only by the opt-in PVE-identity
-> step, and **never persisted or echoed**. Remove it from `cluster.dev.env` after a
-> successful mint. The **minted** `terraform@pve` token is written back to
+> **Credential handling (Req 2.4, 6.4; security-standards).** The opt-in
+> PVE-identity step needs **no admin password or token**: it runs `pveum` on the host
+> as `root@pam` over SSH, and checks that root SSH works before any change (since
+> 2026-12-09, quick-start-simplification QS-ID-01). A `PROXMOX_ADMIN_PASSWORD` or
+> `PROXMOX_ADMIN_TOKEN` in the file is still accepted and unused; remove it. The **minted** `terraform@pve` token is written back to
 > `PROXMOX_API_TOKEN` at mode `0600` and is referenced by name only, never shown.
 
 ### 1b. Agent-driven live runs (throwaway guard)

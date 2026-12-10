@@ -4,14 +4,27 @@
   "description": "Schema of scripts/installer/consumer-dependency-graph.yaml (manifest-apply-entrypoint AP-DEP-01). Every object is closed.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "command_prefix", "nodes", "outside_graph"],
+  "required": [
+    "schema_version",
+    "command_prefix",
+    "nodes",
+    "outside_graph"
+  ],
   "properties": {
-    "schema_version": {"const": 1},
-    "command_prefix": {"description": "How every install command starts.", "type": "string", "minLength": 1},
+    "schema_version": {
+      "const": 1
+    },
+    "command_prefix": {
+      "description": "How every install command starts.",
+      "type": "string",
+      "minLength": 1
+    },
     "nodes": {
       "type": "object",
       "minProperties": 1,
-      "additionalProperties": {"$ref": "#/$defs/node"}
+      "additionalProperties": {
+        "$ref": "#/$defs/node"
+      }
     },
     "outside_graph": {
       "description": "Appendix edges that are not install dependencies.",
@@ -19,36 +32,109 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["edge", "from", "to", "note"],
+        "required": [
+          "edge",
+          "from",
+          "to",
+          "note"
+        ],
         "properties": {
-          "edge": {"type": "string", "pattern": "^E[0-9]+$"},
-          "from": {"type": "string"},
-          "to": {"type": "string"},
-          "note": {"type": "string"}
+          "edge": {
+            "type": "string",
+            "pattern": "^E[0-9]+$"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
         }
+      }
+    },
+    "install_order": {
+      "description": "The proven platform install order (consumer-local-mode D-4).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
       }
     }
   },
   "$defs": {
-    "environment": {"type": "string", "enum": ["dev", "ci", "acc", "prod"]},
+    "environment": {
+      "type": "string",
+      "enum": [
+        "dev",
+        "ci",
+        "acc",
+        "prod"
+      ]
+    },
     "node": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["title", "kind", "blocks", "requires"],
+      "required": [
+        "title",
+        "kind",
+        "blocks",
+        "requires"
+      ],
       "properties": {
-        "title": {"type": "string", "minLength": 1},
-        "kind": {"type": "string", "enum": ["platform", "report_only", "internal"]},
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "platform",
+            "report_only",
+            "internal"
+          ]
+        },
         "blocks": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["block", "strength"],
+            "required": [
+              "block",
+              "strength"
+            ],
             "properties": {
-              "block": {"type": "string", "enum": ["database", "sso", "secrets", "workload", "expose", "object_storage", "object_storage.website"]},
-              "strength": {"type": "string", "enum": ["hard", "conditional"]},
-              "on_in": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/environment"}},
-              "note": {"type": "string"}
+              "block": {
+                "type": "string",
+                "enum": [
+                  "database",
+                  "sso",
+                  "secrets",
+                  "workload",
+                  "expose",
+                  "object_storage",
+                  "object_storage.website"
+                ]
+              },
+              "strength": {
+                "type": "string",
+                "enum": [
+                  "hard",
+                  "conditional"
+                ]
+              },
+              "on_in": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/environment"
+                }
+              },
+              "note": {
+                "type": "string"
+              }
             }
           }
         },
@@ -57,64 +143,205 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["node", "strength", "edge", "status"],
+            "required": [
+              "node",
+              "strength",
+              "edge",
+              "status"
+            ],
             "properties": {
-              "node": {"type": "string"},
-              "strength": {"type": "string", "enum": ["hard", "conditional"]},
-              "on_in": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/environment"}},
-              "when": {"type": "string", "enum": ["root_ca_present"]},
-              "edge": {"type": "string", "pattern": "^E[0-9]+$"},
-              "status": {"description": "The status text of the appendix edges table.", "type": "string", "minLength": 1},
-              "note": {"type": "string"}
+              "node": {
+                "type": "string"
+              },
+              "strength": {
+                "type": "string",
+                "enum": [
+                  "hard",
+                  "conditional"
+                ]
+              },
+              "on_in": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/environment"
+                }
+              },
+              "when": {
+                "type": "string",
+                "enum": [
+                  "root_ca_present"
+                ]
+              },
+              "edge": {
+                "type": "string",
+                "pattern": "^E[0-9]+$"
+              },
+              "status": {
+                "description": "The status text of the appendix edges table.",
+                "type": "string",
+                "minLength": 1
+              },
+              "note": {
+                "type": "string"
+              }
             }
           }
         },
         "evidence": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["type"],
+          "required": [
+            "type"
+          ],
           "properties": {
-            "type": {"type": "string", "enum": ["file", "api"]},
-            "path": {"type": "string", "pattern": "^ansible/inventory/[a-z0-9.-]+\\.generated\\.yml$"},
-            "check": {"type": "string"}
+            "type": {
+              "type": "string",
+              "enum": [
+                "file",
+                "api"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^ansible/inventory/[a-z0-9.-]+\\.generated\\.yml$"
+            },
+            "check": {
+              "type": "string"
+            }
           }
         },
         "probe": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "class", "status"],
+          "required": [
+            "id",
+            "class",
+            "status"
+          ],
           "properties": {
-            "id": {"type": "string"},
-            "class": {"type": "string", "enum": ["api", "ssh_command", "http", "tcp", "local_file"]},
-            "status": {"type": "string", "enum": ["existing", "proposed"]}
+            "id": {
+              "type": "string"
+            },
+            "class": {
+              "type": "string",
+              "enum": [
+                "api",
+                "ssh_command",
+                "http",
+                "tcp",
+                "local_file"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "existing",
+                "proposed"
+              ]
+            }
           }
         },
         "install": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["playbook", "extra_vars"],
+          "required": [
+            "playbook",
+            "extra_vars"
+          ],
           "properties": {
-            "playbook": {"type": "string", "pattern": "^[a-z0-9-]+\\.yml$"},
+            "playbook": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+\\.yml$"
+            },
             "extra_vars": {
               "type": "array",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["value"],
+                "required": [
+                  "value"
+                ],
                 "properties": {
-                  "value": {"type": "string", "pattern": "^[A-Za-z0-9_]+=[A-Za-z0-9_.,<>-]+$"},
-                  "environments": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/environment"}},
-                  "when": {"type": "string", "enum": ["root_ca_present", "root_ca_absent"]}
+                  "value": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_]+=[A-Za-z0-9_.,<>-]+$"
+                  },
+                  "environments": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/$defs/environment"
+                    }
+                  },
+                  "when": {
+                    "type": "string",
+                    "enum": [
+                      "root_ca_present",
+                      "root_ca_absent"
+                    ]
+                  },
+                  "unless_present": {
+                    "type": "string"
+                  }
                 }
               }
             }
+          }
+        },
+        "local_auto_install": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "blocks"
+          ],
+          "properties": {
+            "blocks": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "database",
+                  "sso",
+                  "secrets",
+                  "workload",
+                  "expose",
+                  "object_storage",
+                  "object_storage.website"
+                ]
+              }
+            }
+          }
+        },
+        "rerun_after_install": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
           }
         }
       },
       "allOf": [
         {
-          "if": {"properties": {"kind": {"enum": ["platform", "report_only"]}}},
-          "then": {"required": ["evidence", "probe", "install"]}
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "platform",
+                  "report_only"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "evidence",
+              "probe",
+              "install"
+            ]
+          }
         }
       ]
     }

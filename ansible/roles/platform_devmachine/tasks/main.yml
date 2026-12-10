@@ -88,18 +88,23 @@
     platform_devmachine_artefacts: >-
       {{ platform_devmachine_artefacts | default([]) + [{
            'vlan': item,
-           'subnet': '10.0.' ~ item ~ '.0/24',
-           'route_cmd': 'sudo ip route add 10.0.' ~ item ~ '.0/24 via '
-                        ~ platform_devmachine_lan_ip,
+           'subnet': ('10.0.0.0/16' if item == 'platform' else '10.0.' ~ item ~ '.0/24'),
+           'route_cmd': 'sudo ip route add ' ~ ('10.0.0.0/16' if item == 'platform' else '10.0.' ~ item ~ '.0/24')
+                        ~ ' via ' ~ platform_devmachine_lan_ip,
            'persist_file': platform_devmachine_persist_dir
                            ~ '/sdn-route-' ~ item ~ '.cfg',
            'persist_lines': [
              'iface ' ~ platform_devmachine_iface ~ ' inet manual',
-             '    up   ip route add 10.0.' ~ item ~ '.0/24 via ' ~ platform_devmachine_lan_ip,
-             '    down ip route del 10.0.' ~ item ~ '.0/24 via ' ~ platform_devmachine_lan_ip
+             '    up   ip route add ' ~ ('10.0.0.0/16' if item == 'platform' else '10.0.' ~ item ~ '.0/24')
+               ~ ' via ' ~ platform_devmachine_lan_ip,
+             '    down ip route del ' ~ ('10.0.0.0/16' if item == 'platform' else '10.0.' ~ item ~ '.0/24')
+               ~ ' via ' ~ platform_devmachine_lan_ip
            ]
          }] }}
-  loop: "{{ platform_devmachine_served_vlans }}"
+  # D-1 (consumer-local-mode): `platform_range` is one 10.0.0.0/16 route; `per_vlan` one /24 per served VLAN.
+  loop: >-
+    {{ ['platform'] if platform_devmachine_route_scope == 'platform_range'
+       else platform_devmachine_served_vlans }}
 
 # The ~/.ssh/config identity-pin block, exactly as TESTING.md section (c): a
 # wildcard Host 10.0.* block (covers VLAN 20 + every project VLAN per NET-00)

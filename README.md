@@ -24,9 +24,11 @@
 ## Table of contents
 
 - [What is The Pudding?](#what-is-the-pudding)
+- [Quick start](#quick-start)
+- [Use the platform from your project](#use-the-platform-from-your-project)
 - [Design principles](#design-principles)
 - [What's in the box](#whats-in-the-box)
-- [Quick start](#quick-start)
+- [Implemented services](#implemented-services)
 - [Architecture at a glance](#architecture-at-a-glance)
   - [Addressing by example](#addressing-by-example)
   - [How Terraform keeps projects apart](#how-terraform-keeps-projects-apart)
@@ -59,6 +61,157 @@ will actually run, from the very start of its development lifecycle.
 > happens on the private primary repository at [git.xenopz.com](https://git.xenopz.com).
 > See [Contributing](#contributing) for how to get involved.
 
+## Quick start
+
+> [!WARNING]
+> The quick start **creates real infrastructure**. Run it on a throwaway Proxmox instance first, never on a shared or production one.
+
+This takes a bare Proxmox VE host to a running example project, the [notes app](./examples/notes-app/README.md), with **one
+apply command** and one deploy command. The project uses a PostgreSQL database, OpenBao secrets, ZITADEL sign-in, an S3 bucket, a
+workload guest with Docker and an HTTPS route. On the throwaway test cluster, apply took 20 minutes from a bare host and deploy one
+more minute.
+
+**You need:** a Proxmox VE host (one node is enough) whose `root` password you know or that already accepts your SSH key, and a
+Linux workstation on the same LAN with Python 3, git and [Terraform](https://developer.hashicorp.com/terraform/install) 1.6 or newer
+(below 2.0). Your workstation must not route `10.0.0.0/16` elsewhere (a company VPN, for example): the platform uses that range.
+
+**1. Get the code and the tooling** (once). Run every later command from the repository root.
+
+<!-- doctest: display-only -->
+```bash
+git clone https://github.com/xenopz-sd/thepudding.git && cd thepudding
+python3 -m venv ~/venv/devinfra
+~/venv/devinfra/bin/pip install -r requirements.txt
+~/venv/devinfra/bin/ansible-galaxy collection install -r ansible/requirements.yml
+```
+
+**2. Describe your Proxmox instance.** The wizard reads it over SSH and writes `cluster.dev.env` without asking questions. Use
+your Proxmox host's LAN IP and the domain your platform services will use.
+
+<!-- doctest: display-only -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/cluster_env_wizard.py --discover \
+  --host <proxmox-ip> --domain lab.example.test --env-file cluster.dev.env
+```
+
+- If the host does not accept your SSH key yet, the wizard asks for the `root` password once, installs the key with it and
+  forgets it. Nothing stores the password.
+- It reads the node, storage and template, and downloads the newest Debian 12 standard template when the host has none
+  (`--no-template-download` stops instead).
+- It allows admin access from your workstation's address only (`ADMIN_SOURCE_CIDR`, a /32), and writes `PLATFORM_ENVIRONMENT=dev`
+  and `REGISTRATION_MODE=local`. **Local mode** is for one developer on one workstation: apply registers projects and installs
+  platform services itself. A team sharing the cluster uses GitLab mode instead (see the end of this section).
+- The file is gitignored and stays mode 0600. Apply later adds the API token, the OpenBao admin token and the platform CA path to it.
+
+**3. Take the example manifest.** It asks for every block: `database`, `secrets`, `sso` (an OIDC web application with the roles
+`editor` and `reader`), `object_storage`, `workload` and `expose` (`https://notes.<PLATFORM_DOMAIN>`).
+
+<!-- doctest: display-only -->
+```bash
+mkdir -p infra/projects/notes
+cp examples/notes-app/consumer-manifest.yml infra/projects/notes/
+```
+
+**4. Apply it** (about 20 minutes the first time):
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/consumer_apply.py apply --install-missing \
+  --manifest infra/projects/notes/consumer-manifest.yml --cluster-env cluster.dev.env
+```
+
+For this manifest apply installs, in order: the platform prerequisites (API token, template, SDN, gateway), SVC-07 secrets, SVC-10
+DNS, SVC-08 PKI, SVC-07 again (to trust the new CA), SVC-09 reverse proxy, SVC-06 identity and SVC-03 object storage. Then it
+registers `notes` in your clone (its VLAN, host-index rows and the `_TEMPLATE/` copy, uncommitted) and creates the project's
+resources. The result lists every install.
+
+- Exit code 0 means done. Run apply again after any change to the manifest; with an unchanged manifest it installs nothing.
+- The first apply creates the Proxmox API token and writes it into `cluster.dev.env`. It replaces an earlier token of the same name
+  on the host, so another clone that used that token must copy the new one.
+- If an install fails, the result names it (exit 5). Fix the cause and run the same command: what is installed is skipped.
+- `workstation_route_missing` (exit 2): your workstation does not reach the platform network yet. Run the `sudo ip route add`
+  command the result gives, once, then apply again. (Apply adds the route itself when sudo works without a password, or asks
+  for the password when you run it in a terminal.)
+- The other exit codes are in the [apply reference](./docs/CONSUMER-APPLY-REFERENCE.md#exit-codes).
+
+Apply writes [`infra/projects/notes/consumer-handoff.yml`](./docs/CONSUMER-HANDOFF-REFERENCE.md): the status of each block, the
+guests' addresses and the secret paths, never secret values. `expose` stays `pending` until an app answers behind the route.
+
+**5. Deploy the app and use it.** The deploy tool copies the app to the workload guest, starts it with Docker Compose (its
+configuration comes only from the secrets file the platform renders on the guest), waits until it answers, creates the user `demo`
+with the role `editor` and updates the handoff (`expose` becomes `created`). It asks for the password of `demo`, or reads it from
+`NOTES_USER_PASSWORD`.
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/python examples/notes-app/deploy.py --slug notes --cluster-env cluster.dev.env
+```
+
+The tool prints the app URL and the address of the platform ingress. Your workstation must resolve `notes.<PLATFORM_DOMAIN>` and
+`auth.<PLATFORM_DOMAIN>` to that address, through the platform DNS (the handoff's `platform.dns.resolver`) or a line in
+`/etc/hosts`, for example `10.0.20.12 notes.lab.example.test auth.lab.example.test`. The platform's certificates are signed by its
+own CA, `.pki/platform-root-ca.pem`. Pass it to curl, and import it into your browser or accept the browser's warning on a test
+cluster.
+
+<!-- doctest: display-only -->
+```bash
+curl --cacert .pki/platform-root-ca.pem https://notes.lab.example.test/db-check      # {"ok": true, "nonce": "..."}
+curl --cacert .pki/platform-root-ca.pem https://notes.lab.example.test/bucket-check  # {"ok": true, "nonce": "..."}
+```
+
+`/db-check` writes a row to the database and reads it back, and `/bucket-check` does the same with an object in the bucket. Open
+`https://notes.lab.example.test/auth/login` in your browser and sign in as `demo`: ZITADEL sends you back to `/whoami`, which shows
+your user ID and the role `editor`.
+
+**6. Your own project, or a reset.** Copy the notes manifest to `infra/projects/<your-slug>/`, change the slug (lowercase letters,
+digits and single hyphens, at most 20 characters), drop the blocks you do not need and run step 4 with it. Your app reads its
+configuration from the file `/opt/compose/<slug>-openbao-agent/rendered/secrets.env` on the workload guest, as
+[`deploy.py`](./examples/notes-app/deploy.py) shows; the [consumer journey, Step 7](./docs/CONSUMER-JOURNEY.md#step-7--deploy-the-application)
+describes the deployment. To remove a project or the whole platform, see [consumer journey, Reset](./docs/CONSUMER-JOURNEY.md#reset).
+
+**A team sharing one cluster?** Set `REGISTRATION_MODE=gitlab` in the cluster env file. Steps 1 to 3 stay the same; step 4 changes:
+
+- **Platform services** are installed by whoever runs the platform. Apply refuses `--install-missing` in this mode (exit 2). Without
+  it, apply stops with exit 4 and gives the install command of each missing service, in order.
+- **A new project is registered first**, with `consumer_apply.py register --manifest ... --cluster-env ... --wait 1800`. It needs the
+  GitLab API variables `CI_API_V4_URL`, `CI_PROJECT_ID` and `GITLAB_TOKEN`, and opens one merge request that the required
+  `registry:gate` CI job checks. The request merges without a human only after the operator sets up the scheduled `registry:merge`
+  job and its protected `REGISTRY_MERGE_TOKEN`; otherwise a person merges it. Until it merges, apply exits 7.
+- Then run `apply` (without the flag) as in step 4.
+
+Details: [local mode and GitLab mode](./docs/CONSUMER-APPLY-REFERENCE.md#local-mode-and-gitlab-mode) and
+[registration](./docs/CONSUMER-APPLY-REFERENCE.md#registration).
+
+## Use the platform from your project
+
+A project gets everything it needs from **one file, the consumer manifest**: `infra/projects/<slug>/consumer-manifest.yml`.
+Only `slug` is mandatory. Each block is optional, and each one needs some platform services:
+
+| Block | What you get | Platform services it needs |
+|---|---|---|
+| `database` | A PostgreSQL guest on the project's VLAN; the connection URL in OpenBao | platform prerequisites, SVC-07 |
+| `secrets` | An OpenBao path, a policy and the credential your app reads it with | SVC-07 |
+| `workload` | A guest with Docker, the platform CA and an OpenBao agent sidecar that renders your secrets into a file | platform prerequisites (with `secrets`) |
+| `expose` | An HTTPS route `https://<host>.<PLATFORM_DOMAIN>` to the workload | SVC-09 |
+| `sso` | A ZITADEL organization, project, roles and OIDC applications | SVC-06 (and SVC-07) |
+| `object_storage` | S3 buckets and a key scoped to them; optional static-website buckets | SVC-03 (and SVC-07; SVC-09 for websites) |
+
+You never have to work out the order yourself. In local mode, `apply --install-missing` installs what is missing in the proven
+order, and also installs DNS (SVC-10) and PKI (SVC-08) when the manifest has `expose` or `sso`. Without the flag, and always in GitLab
+mode, apply stops before it changes anything and gives the install command for each missing service, in order (exit code 4).
+
+- **Write the manifest:** the [manifest reference](./docs/CONSUMER-MANIFEST-REFERENCE.md) lists every field, default and limit.
+  The [worked examples](./docs/examples/consumer-manifests/README.md) show each block, with the handoff apply writes for each one.
+- **Commands:** `register`, `plan`, `apply`, `status` and `refresh-credential` are in the
+  [apply reference](./docs/CONSUMER-APPLY-REFERENCE.md). `plan` is read-only: it lists what apply would register and install,
+  so you can check a changed manifest before you apply it.
+- **Who does what, step by step:** the [consumer journey](./docs/CONSUMER-JOURNEY.md).
+- **Using an AI agent?** Give it [`docs/AI-MANIFEST-AUTHORING.md`](./docs/AI-MANIFEST-AUTHORING.md) and the manifest JSON
+  Schema. The guide is written to be the agent's only context. An AI agent given only these two files wrote a manifest, applied it
+  and deployed an app on a throwaway cluster (the end-to-end scenario of v0.19.0).
+
 ## Design principles
 
 | | Principle | In practice |
@@ -72,7 +225,7 @@ The binding rules are in [`project-constitution.md`](./.kiro/steering/project-co
 
 ## What's in the box
 
-The platform foundation and eight shared services are released, plus a dev-only mail catcher, all live-validated on a throwaway cluster: SVC-07 (secrets), SVC-10 (internal DNS), SVC-08 (internal PKI), SVC-09 (reverse proxy), SVC-01 (SQL database), SVC-06 (identity provider), SVC-03 (object storage) and SVC-17/18 (observability). Install them in the order given in [docs/TESTING.md](./docs/TESTING.md#dependency-order-the-spine). To consume them from a project, see [Use the platform from your project](#use-the-platform-from-your-project).
+The platform foundation and eight shared services are released, plus a dev-only mail catcher, all live-validated on a throwaway cluster: SVC-07 (secrets), SVC-10 (internal DNS), SVC-08 (internal PKI), SVC-09 (reverse proxy), SVC-01 (SQL database), SVC-06 (identity provider), SVC-03 (object storage) and SVC-17/18 (observability). Install them in the order given in [docs/TESTING.md](./docs/TESTING.md#dependency-order-the-spine). To consume them from a project, see the [quick start](#quick-start) and [Use the platform from your project](#use-the-platform-from-your-project).
 
 | Component | Status | What it does | Runbook | Spec |
 |---|---|---|---|---|
@@ -100,94 +253,6 @@ are in [What's in the box](#whats-in-the-box) above; the table below adds the
 | Implemented path | What it is | Install runbook | Spec |
 |---|---|---|---|
 | **Per-project SVC-01 consumer DB + consumer onboarding orchestrator** | A per-project PostgreSQL guest on the project's own VLAN (100+) via the `db/` SVC01_Consumer_Root, plus the manifest-driven `project-consumer-bootstrap.yml` orchestrator that wires a project's declared DB + SSO + secrets by composing the per-service onboarders. First per-project-VLAN SVC-01 consumer; validated end-to-end live (per-project DB coexisting with the shared VLAN-20 services, OpenBao isolation triple + workload AppRole, and a two-client SSO org — public SPA + API — in one ZITADEL org/project). | [Install runbook](./infra/projects/dronefleet/INSTALL-RUNBOOK.md) | [`project-consumer-onboarding`](./.kiro/specs/project-consumer-onboarding/) |
-
-## Use the platform from your project
-
-Once the shared services are running, a project gets its own database, SSO organization and apps, OpenBao secrets, S3 buckets
-and a workload guest from **one file: the consumer manifest**, `infra/projects/<slug>/consumer-manifest.yml`.
-
-1. **Declare what you need** in the manifest. Only `slug` is mandatory, and every block (`database`, `sso`, `secrets`,
-   `object_storage`, `workload`, `expose`) is optional: [manifest reference](./docs/CONSUMER-MANIFEST-REFERENCE.md), with worked
-   examples in [`docs/examples/consumer-manifests/`](./docs/examples/consumer-manifests/README.md).
-2. **Validate it offline**, before anything changes:
-
-   <!-- doctest: offline -->
-   <!-- cwd: . -->
-   ```bash
-   ~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
-     --check infra/projects/dronefleet/consumer-manifest.yml
-   ```
-
-3. **Apply it.** Today the platform operator reserves the slug (see [Onboarding a project](#onboarding-a-project)) and runs
-   `project-consumer-bootstrap.yml`; the [consumer journey](./docs/CONSUMER-JOURNEY.md) starts with who does what, the services that
-   must already be running and the cluster env keys the run reads. **New (implemented on `main`, unreleased, offline-tested only):** `register`, `plan` and one `apply`
-   command, [documented here](./docs/CONSUMER-APPLY-REFERENCE.md).
-4. **Consume the result.** Today: where the DB URL, the OIDC client credentials and the workload AppRole live, and how the OpenBao
-   agent sidecar renders them ([consumer journey, Steps 6 and 7](./docs/CONSUMER-JOURNEY.md#step-6--read-the-handoff)). **New (implemented on `main`, unreleased, offline-tested only):**
-   apply writes a machine-readable [handoff file](./docs/CONSUMER-HANDOFF-REFERENCE.md) with the status, endpoints and secret
-   paths (never values) of everything it installed.
-5. **Tear down or reset**: [consumer journey, Reset](./docs/CONSUMER-JOURNEY.md#reset).
-
-**Using an AI agent?** Give it [`docs/AI-MANIFEST-AUTHORING.md`](./docs/AI-MANIFEST-AUTHORING.md) (implemented on `main`, unreleased, offline-tested only) and the manifest
-JSON Schema. The guide is written to be the agent's only context: the minimal manifest, the error codes and their fixes, what apply
-does, how to read the handoff, and where the platform stops and the app begins.
-
-The worked example project is `dronefleet`: its
-[install runbook](./infra/projects/dronefleet/INSTALL-RUNBOOK.md) runs every step on a throwaway cluster and its
-live test suite.
-
-## Quick start
-
-> [!WARNING]
-> The quick start **creates real infrastructure**. Try it first on a throwaway
-> Proxmox instance — never on a shared or production one.
-
-**Requirements:** a reachable Proxmox VE instance (1–3 nodes), Terraform 1.6 or newer,
-Python 3, and Ansible.
-
-**1. Create the tooling virtualenv** (one time — the tooling calls it by absolute path):
-
-<!-- doctest: offline -->
-<!-- cwd: . -->
-```bash
-python3 -m venv ~/venv/devinfra
-~/venv/devinfra/bin/pip install --upgrade pip
-~/venv/devinfra/bin/pip install pytest hypothesis pyyaml
-```
-
-**2. Describe your Proxmox instance** with the guided wizard:
-
-<!-- doctest: display-only -->
-```bash
-~/venv/devinfra/bin/python scripts/installer/cluster_env_wizard.py --env-file cluster.dev.env
-```
-
-**3. Bootstrap the platform prerequisites** (identity, template, SDN fabric, gateway).
-On a completely clean Proxmox instance, `bootstrap_pve_identity=true` creates the `terraform@pve` token for you:
-
-<!-- doctest: requires-infra -->
-<!-- cwd: . -->
-```bash
-~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
-  ansible/playbooks/platform-bootstrap.yml \
-  -e cluster_env_file=cluster.dev.env \
-  -e bootstrap_scope=all \
-  -e bootstrap_pve_identity=true
-```
-
-**4. Deploy a service** — SVC-07, the secrets manager:
-
-<!-- doctest: requires-infra -->
-<!-- cwd: . -->
-```bash
-~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
-  ansible/playbooks/svc-07-bootstrap.yml \
-  -e cluster_env_file=cluster.dev.env
-```
-
-For the full provision-then-test walkthrough, clean-slate reset and troubleshooting,
-see the [platform install runbook](./infra/platform-foundation/INSTALL-RUNBOOK.md)
-and the [SVC-07 install runbook](./infra/projects/svc-07-secrets-manager/INSTALL-RUNBOOK.md).
 
 ## Architecture at a glance
 
@@ -277,12 +342,12 @@ PYTHONPATH=infra/platform-foundation/scripts \
   --slug my-project --registry /tmp/projects.scratch.yaml --no-mr
 ```
 
-The script allocates the next free VLAN ID, appends it to `projects.yaml`, and —
-without `--no-mr` — opens a merge request so a human reviews the record. Then copy
-`infra/projects/_TEMPLATE/` to `infra/projects/<slug>/`, add the project's host-index rows to
-`infra/platform-foundation/host-indices.yaml`, write its `consumer-manifest.yml` and run the consumer orchestrator,
-as described in the [consumer journey](./docs/CONSUMER-JOURNEY.md). (New, implemented on `main`, unreleased, offline-tested only: `register` opens this merge request without a human step; a person still merges it until the gate is required.) Details on the registry are in the
-[foundation README](./infra/platform-foundation/README.md#onboarding-a-new-project).
+The script allocates the next free VLAN ID and appends it to `projects.yaml`; without `--no-mr` it opens a merge request so a
+human reviews the record. You rarely need it: in local mode (the default) `apply` registers a new project in your clone itself,
+with a VLAN above every one in the registry and on the cluster. In GitLab mode, `consumer_apply.py register` opens one merge
+request with the registry row, the host-index rows and the `_TEMPLATE/` copy, and the `registry:gate` CI job checks it
+([registration](./docs/CONSUMER-APPLY-REFERENCE.md#registration)). Details on the registry are in
+the [foundation README](./infra/platform-foundation/README.md#onboarding-a-new-project).
 
 ## Roadmap
 
@@ -315,11 +380,11 @@ Services are delivered in tiers from the [service catalog](./00-developer-servic
 | [SVC-06 install runbook](./infra/projects/svc-06-identity-provider/INSTALL-RUNBOOK.md) | ZITADEL (+ backing DB) provision-then-test |
 | [SVC-17/18 install runbook](./infra/projects/svc-17-18-observability/INSTALL-RUNBOOK.md) | Observability stack (Prometheus + Grafana + Loki) provision-then-test |
 | [Consumer DB install runbook](./infra/projects/dronefleet/INSTALL-RUNBOOK.md) | Per-project SVC-01 consumer database provision-then-test |
-| [Consumer journey runbook](./docs/CONSUMER-JOURNEY.md) | End-to-end: declare a manifest → validate → register → plan → apply → read the handoff → deploy the app |
+| [Consumer journey runbook](./docs/CONSUMER-JOURNEY.md) | End-to-end: declare a manifest → validate → (GitLab mode: register) → plan → apply → read the handoff → deploy the app |
 | [Consumer manifest reference](./docs/CONSUMER-MANIFEST-REFERENCE.md) | The Consumer_Manifest schema (fields + enumerated consumable services) |
-| [AI manifest authoring guide](./docs/AI-MANIFEST-AUTHORING.md) | For an AI agent: write a manifest, validate, apply, read the handoff, deploy the app (implemented on `main`, unreleased, offline-tested only) |
-| [Consumer apply reference](./docs/CONSUMER-APPLY-REFERENCE.md) | `register`, `plan`, `apply`, `status`, `refresh-credential`: arguments, exit codes, locking (implemented on `main`, unreleased, offline-tested only) |
-| [Consumer handoff reference](./docs/CONSUMER-HANDOFF-REFERENCE.md) | Every field of `consumer-handoff.yml`, the file apply writes (implemented on `main`, unreleased, offline-tested only) |
+| [AI manifest authoring guide](./docs/AI-MANIFEST-AUTHORING.md) | For an AI agent: write a manifest, validate, apply, read the handoff, deploy the app |
+| [Consumer apply reference](./docs/CONSUMER-APPLY-REFERENCE.md) | `register`, `plan`, `apply`, `status`, `refresh-credential`: arguments, exit codes, locking |
+| [Consumer handoff reference](./docs/CONSUMER-HANDOFF-REFERENCE.md) | Every field of `consumer-handoff.yml`, the file apply writes |
 | [Manifest examples](./docs/examples/consumer-manifests/README.md) | Valid and invalid manifests with their expected handoffs and errors |
 | [Maintainer README](./docs/README.md) | The in-depth Developer-A guide: quick starts, principles, network foundation, onboarding, docs map |
 | [TESTING.md](./docs/TESTING.md) | Offline and live test tiers, and the CI offline merge gate (`.gitlab-ci.yml`) |

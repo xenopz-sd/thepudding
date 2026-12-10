@@ -1,0 +1,17 @@
+{
+  "shape": "proxmox-read",
+  "description": "The three read-only Proxmox API calls of scripts/installer/proxmox_read.py, recorded on the throwaway cluster (PVE 9.2.5) on 2026-12-08. Values are placeholders; only the keys and the forms the code reads are kept.",
+  "version": {"path": "/api2/json/version", "status": 200, "data": {"release": "9.2", "repoid": "<id>", "version": "9.2.5"}},
+  "vnets": {"path": "/api2/json/cluster/sdn/vnets", "status": 200,
+            "data": [{"digest": "<d>", "tag": 20, "type": "vnet", "vnet": "p20", "zone": "<zone>"},
+                     {"digest": "<d>", "tag": 103, "type": "vnet", "vnet": "p103", "zone": "<zone>"}]},
+  "guests": {"path": "/api2/json/cluster/resources?type=vm", "status": 200,
+             "note": "tags is one string, `;`-separated when there are several; the service part of a tag may hold hyphens",
+             "data": [{"id": "lxc/1103", "vmid": 1103, "name": "<name>", "node": "<node>", "type": "lxc", "status": "running", "template": 0,
+                       "tags": "proj-shared-zitadel", "cpu": 0, "disk": 0, "diskread": 0, "diskwrite": 0, "maxcpu": 1, "maxdisk": 0,
+                       "maxmem": 0, "mem": 0, "memhost": 0, "netin": 0, "netout": 0, "uptime": 0},
+                      {"id": "lxc/1102", "vmid": 1102, "name": "<name>", "node": "<node>", "type": "lxc", "status": "running", "template": 0,
+                       "tags": "proj-shared-zitadel-postgres"},
+                      {"id": "lxc/103001", "vmid": 103001, "name": "<name>", "node": "<node>", "type": "lxc", "status": "running", "template": 0,
+                       "tags": "proj-e2e-notes-workload"}]}
+}

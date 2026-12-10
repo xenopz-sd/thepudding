@@ -315,7 +315,7 @@ def run(args: argparse.Namespace) -> int:
     if not args.resume:
         if manifest.exists():
             manifest.unlink()  # the agent writes it; restored from git by the operator after the run
-        shutil.copytree(REPO / "tests/e2e/sample-app", workspace / "sample-app", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(REPO / "examples/notes-app", workspace / "sample-app", ignore=shutil.ignore_patterns("__pycache__"))
         e2e_agent_profile.write(workspace, "e2e-ai-agent", args.model, transcript, slug, workload_ip)
         state_file.write_text(json.dumps({"vlan_id": info["vlan_id"], "policy_sha": policy_sha, "git_before": sorted(git_before)}))
     report["precondition_ok"] = True

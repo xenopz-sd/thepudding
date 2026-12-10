@@ -357,7 +357,7 @@ _DATASTORE_SPEC = next(v for v in SCHEMA if v.logical == "Datastore")
 assert not _DATASTORE_SPEC.mandatory and _DATASTORE_SPEC.logical == "Datastore"
 
 
-def validate(env: dict[str, str]) -> dict[str, str]:
+def validate(env: dict[str, str], *, allow_missing_token: bool = False) -> dict[str, str]:
     """Validate a parsed env dict and return the resolved canonical mapping.
 
     Raises a single :class:`ValidationError` collecting ALL missing mandatory
@@ -370,6 +370,9 @@ def validate(env: dict[str, str]) -> dict[str, str]:
     sentinel.
     """
     resolved, missing, conflicts = resolve(env)
+    if allow_missing_token:
+        # The opt-in PVE-identity step mints the token in this run (quick-start-simplification, found live Q5): only it may be absent.
+        missing = [m for m in missing if m != "API token"]
 
     if missing or conflicts:
         parts: list[str] = []
@@ -464,6 +467,25 @@ def resolve_platform_environment(env: dict[str, str]) -> str:
     return value
 
 
+# --- Registration mode (consumer-local-mode LM-MODE-01) --------------------------
+# ONE optional key, REGISTRATION_MODE: `local` (one developer, one workstation: apply registers the slug in the working tree and
+# may install missing platform services) or `gitlab` (a team: registration through a reviewed merge request, as v0.19.0).
+# Absent means local. Not a SCHEMA row (no Terraform consumer), like PLATFORM_ENVIRONMENT.
+REGISTRATION_MODE_KEY = "REGISTRATION_MODE"
+REGISTRATION_MODES = ("local", "gitlab")
+DEFAULT_REGISTRATION_MODE = "local"
+
+
+def resolve_registration_mode(env: dict[str, str]) -> str:
+    """Return the validated REGISTRATION_MODE, or ``local`` when the key is absent. Another value raises :class:`ValidationError`."""
+    value = _present(env, REGISTRATION_MODE_KEY)
+    if value is None:
+        return DEFAULT_REGISTRATION_MODE
+    if value not in REGISTRATION_MODES:
+        raise ValidationError(f"{REGISTRATION_MODE_KEY} must be one of {', '.join(REGISTRATION_MODES)}")
+    return value
+
+
 def resolve_env_file(path: str) -> dict[str, str]:
     """End-to-end: load ``path``, parse, resolve, and validate.
 
@@ -503,6 +525,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Validate only; do not emit resolved values to stdout.",
     )
     parser.add_argument(
+        "--allow-missing-token",
+        action="store_true",
+        help="Accept an absent PROXMOX_API_TOKEN (the PVE-identity step of this run mints it); every other rule applies.",
+    )
+    parser.add_argument(
         "--platform-domain",
         action="store_true",
         help="Print only the validated PLATFORM_DOMAIN (empty line when absent); "
@@ -522,7 +549,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        resolved = resolve_env_file(args.env_file)
+        resolved = (validate(load_env_file(args.env_file), allow_missing_token=True) if args.allow_missing_token
+                    else resolve_env_file(args.env_file))
     except EnvFileNotFoundError as exc:
         print(str(exc), file=sys.stderr)
         return 2

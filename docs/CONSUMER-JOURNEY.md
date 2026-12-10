@@ -255,6 +255,8 @@ The codes and what to do about each are in the [AI guide](AI-MANIFEST-AUTHORING.
 
 ## Step 3 — Register the slug (once per project)
 
+**Local mode** (`REGISTRATION_MODE` absent or `local`, one developer and one workstation): skip this step. `apply` registers the slug in your clone itself (registry row, host-index rows, `_TEMPLATE/` copy, uncommitted) with a VLAN above every one in the registry and on the cluster. The rest of this step is **GitLab mode** (`REGISTRATION_MODE=gitlab`, a team sharing the cluster).
+
 **From v0.19.0.** `register` opens one merge request that carries the registry row, the derived host-index rows, your manifest and a copy of `infra/projects/_TEMPLATE/`.
 A CI job merges it without a human if every gate rule holds, and `--wait` then brings your checkout current. No cluster credential is needed for this step.
 
@@ -291,6 +293,8 @@ roles it leaves out, and an explicit `expose.enabled: false`. `orphaned[]` lists
 ---
 
 ## Step 5 — Apply the manifest
+
+**Local mode:** add `--install-missing` and apply also installs the platform services the manifest needs first, the prerequisites included, in the proven order (and DNS and PKI for `expose` or `sso`). It is the README quick start's one command; the [apply reference](CONSUMER-APPLY-REFERENCE.md#local-mode-and-gitlab-mode) has the details.
 
 **From v0.19.0.** One command, two required arguments. No `-e` flag, no second command to publish a route:
 

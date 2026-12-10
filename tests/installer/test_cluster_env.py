@@ -959,3 +959,15 @@ def test_platform_environment_key():
         assert "PLATFORM_ENVIRONMENT" in str(exc.value)
     # Like PLATFORM_DOMAIN it is not a schema row: the TF_VAR mapping is unchanged.
     assert "PLATFORM_ENVIRONMENT" not in {k for spec in ce.SCHEMA for k in (spec.proxmox_alias, spec.tfvar_alias)}
+
+
+def test_allow_missing_token_accepts_only_the_absent_token(tmp_path, capsys):  # quick-start-simplification, found live Q5
+    import json as _json
+    path = tmp_path / "c.env"
+    path.write_text("PROXMOX_ENDPOINT=https://192.0.2.1:8006\nPROXMOX_NODE_NAME=n1\nPROXMOX_LXC_TEMPLATE=local:vztmpl/t.tar.zst\n")
+    assert cluster_env.main(["--env-file", str(path)]) == 3
+    capsys.readouterr()
+    assert cluster_env.main(["--env-file", str(path), "--allow-missing-token"]) == 0
+    assert _json.loads(capsys.readouterr().out).get("TF_VAR_proxmox_api_token", "") == ""
+    path.write_text("PROXMOX_ENDPOINT=https://192.0.2.1:8006\nPROXMOX_LXC_TEMPLATE=local:vztmpl/t.tar.zst\n")
+    assert cluster_env.main(["--env-file", str(path), "--allow-missing-token"]) == 3, "every other mandatory variable still counts"
