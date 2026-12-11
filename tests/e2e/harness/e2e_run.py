@@ -43,6 +43,7 @@ REPO = HERE.parents[2]
 VENV = Path.home() / "venv" / "devinfra" / "bin"
 CLUSTER_ENV = ".env.throwaway"
 EXPECTED_BLOCKS = {"database", "sso", "secrets", "object_storage", "workload", "expose"}
+SAMPLE_APP_FILES = ("app.py", "Dockerfile")  # TM-10: the fixed app given to the agent under test
 DESCRIPTION = """Project "Field Notes" (slug and platform domain are supplied by the platform).
 
 A small web application where signed-in staff keep notes.
@@ -315,7 +316,11 @@ def run(args: argparse.Namespace) -> int:
     if not args.resume:
         if manifest.exists():
             manifest.unlink()  # the agent writes it; restored from git by the operator after the run
-        shutil.copytree(REPO / "examples/notes-app", workspace / "sample-app", ignore=shutil.ignore_patterns("__pycache__"))
+        # TM-10: the fixed app is its source and Dockerfile only. The example's manifest, compose.yaml and deploy.py are the answers
+        # the agent under test must write itself, so they are not copied (agent-skill A3).
+        (workspace / "sample-app").mkdir(parents=True, exist_ok=True)
+        for name in SAMPLE_APP_FILES:
+            shutil.copy(REPO / "examples/notes-app" / name, workspace / "sample-app" / name)
         e2e_agent_profile.write(workspace, "e2e-ai-agent", args.model, transcript, slug, workload_ip)
         state_file.write_text(json.dumps({"vlan_id": info["vlan_id"], "policy_sha": policy_sha, "git_before": sorted(git_before)}))
     report["precondition_ok"] = True

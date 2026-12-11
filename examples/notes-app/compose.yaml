@@ -1,0 +1,12 @@
+# The notes app's own Compose project (agent-skill AS-DEP-10). `consumer_apply.py deploy` adds compose.pudding.yaml from the handoff:
+# the rendered secrets file (env_file, and mounted at /run/pudding/secrets.env), the public values (OIDC_ISSUER, OIDC_CLIENT_ID,
+# OIDC_REDIRECT_URI, AWS_ENDPOINT_URL_S3, AWS_REGION, S3_BUCKET), SSL_CERT_FILE with the platform CA, and the platform resolver.
+# This file only names what the app itself needs.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      APP_SECRETS_FILE: /run/pudding/secrets.env   # the app waits for the file the platform's sidecar renders
+    ports:
+      - "8080:8080"

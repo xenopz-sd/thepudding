@@ -191,7 +191,8 @@ def _secrets(eff: Mapping[str, Any], slug: str, cap: Mapping[str, Any], refs: li
         credential["on_expiry"] = {
             "symptom": "The sidecar logs an authentication failure, writes no rendered file, and the workload never becomes healthy.",
             "retry_interval_seconds": 30, "render_timeout_seconds": 120}
-        credential["refresh"] = {"mode": "command", "command": f"<apply-command> refresh-credential --slug {slug}",
+        # The launcher has no --slug: the refresh takes the same arguments as every other action.
+        credential["refresh"] = {"mode": "command", "command": "<apply-command> refresh-credential --manifest <manifest> --cluster-env <cluster-env-file>",
                                  "needs_admin_token": False, "scope": f"update auth/approle/role/{role}/secret-id", "reload": "sidecar_restart"}
     app_refs = []
     for r in refs:

@@ -8,6 +8,8 @@
 | **Owner** | Platform operator (repository owner). |
 | **Review trigger** | A new action, flag, exit code, error code, probe or dependency node. |
 
+> **Unreleased (agent-skill):** the manifest may live outside the clone, for example in the app's repository ([The manifest outside the clone](#the-manifest-outside-the-clone)), and the `deploy` action ships the app's own Compose project to its workload guest ([`deploy`](#deploy)). The [Agent Skill](../skills/thepudding/SKILL.md) uses both.
+
 > **`apply`, `plan`, `status`, `register` and `refresh-credential`, from v0.19.0.** The launcher is `scripts/installer/consumer_apply.py`.
 > It is tested offline and was run on a throwaway cluster by the operator and by an AI agent (the end-to-end scenario AT-LV-15). Which live
 > checks ran is in `.kiro/specs/manifest-apply-entrypoint/validation.md` section 6. The older way, running the
@@ -110,6 +112,7 @@ There is no `-e` flag, no environment override and no policy-path override on an
 | `status` | Reports per block `converged`, `drifted`, `absent`, `pending` or `unknown`. Read-only. Exits 0 whenever it produced a result. | no | no, except `--update-handoff` |
 | `register` | Registers a new slug: opens a merge request with the registry row, the derived host-index rows, the manifest and the `_TEMPLATE/` copy. Does not call Terraform, Proxmox, OpenBao or ZITADEL. | the checkout, after the merge | no |
 | `refresh-credential` | Mints a new `secret_id` for the workload AppRole with a narrow refresh identity, and re-stages it. Does not read the admin token. | yes | rewrites three fields |
+| `deploy` | Copies the app's own Compose project to the ready workload guest, adds the platform's values in an override, starts it, waits for the health path and updates `expose`. See [`deploy`](#deploy). | the workload guest | `expose` only |
 
 <!-- doctest: display-only -->
 ```bash
@@ -120,9 +123,20 @@ There is no `-e` flag, no environment override and no policy-path override on an
 <launcher> status --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--update-handoff]
 <launcher> register --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> [--wait 1800]
 <launcher> refresh-credential --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file>
+<launcher> deploy --manifest <manifest> --cluster-env <cluster-env-file> --compose <compose file> --format json
 ```
 
-The manifest must be at `infra/projects/<slug>/consumer-manifest.yml`. A directory name that differs from `slug` stops with `slug_path_mismatch` (exit 2).
+### The manifest outside the clone
+
+Inside the clone the manifest must be at `infra/projects/<slug>/consumer-manifest.yml`; a directory name that differs from `slug` stops with `slug_path_mismatch` (exit 2). **Outside the clone** (an app repository, for example `thepudding/consumer-manifest.yml`) any directory works. The clone stays the owner of the registry, the Terraform roots and the state.
+
+| Action | With a manifest outside the clone |
+|---|---|
+| `apply` | After validation and under the lock, writes the manifest into the clone at `infra/projects/<slug>/consumer-manifest.yml` (after a local registration, which needs that directory absent), runs on that copy, and writes the handoff in the clone **and** as `consumer-handoff.yml` beside the manifest. If the clone's copy was changed after the last apply (it differs from the manifest and from the handoff's `manifest.sha256`) it stops with `manifest_source_conflict` (exit 2) and writes nothing. In GitLab mode an unregistered slug is exit 7 before the copy is written. |
+| `plan`, `status`, `refresh-credential` | Run the playbook on a private snapshot under `.apply-state/manifests/` (removed after the run) and never touch the clone's copy. `status --update-handoff` compares the handoff with the manifest you passed and copies the updated handoff beside it. |
+| `register` | Reads the manifest you passed (GitLab mode: commits its content as `infra/projects/<slug>/consumer-manifest.yml`). |
+
+Relative `--manifest` and `--cluster-env` resolve against the working directory when the file is there, else against the clone, so existing command lines keep working. For a manifest outside the clone, every command in a result names the launcher, the manifest and the cluster env file by absolute paths (the home directory as `~`), so it runs from any directory; those paths may hold only letters, digits and `_ . / -` (`manifest_path_unsupported`, exit 2).
 
 ### What is derived, so no `-e` flag is needed
 
@@ -146,13 +160,13 @@ Codes 0 to 3 keep the meaning they have in the validator. The `outcome` string i
 
 | Exit | `outcome` | Meaning | Mutation | Handoff written | Actions |
 |---|---|---|---|---|---|
-| 0 | `succeeded` | Every declared block is `created`, `reused` or `pending`. A `pending` section does not fail a run. | possibly | yes (`apply`) | all |
+| 0 | `succeeded` | Every declared block is `created`, `reused` or `pending`. A `pending` section does not fail a run. | possibly | yes (`apply`) | all, `deploy` |
 | 1 | `invalid_manifest` | At least one non-policy validation error. | no | no | all |
-| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `platform_domain_missing`, `slug_path_mismatch`, `policy_unavailable`, an unknown environment name. Local mode: `vlan_in_use`, `workstation_route_missing`. | no | no | all |
+| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `platform_domain_missing`, `slug_path_mismatch`, `manifest_source_conflict`, `manifest_path_unsupported`, `policy_unavailable`, an unknown environment name. Local mode: `vlan_in_use`, `workstation_route_missing`. `deploy`: its preconditions (see [`deploy`](#deploy)). | no | no | all, `deploy` |
 | 3 | `policy_denied` | Every validation error is policy-class, or a `register` request is denied by the registration gate. | no | no | all |
 | 4 | `missing_platform_service` | A platform service in the closure is not installed. | no | **yes** | `apply`, `plan` |
-| 5 | `run_failed` | A step failed after mutation could have started. `result.status` is `partial` or `failed`. A host lost over SSH ends the play without its rescue: then there is no new handoff and the error carries `context.reason: host_unreachable`. A failed `--install-missing` install: `context.reason: install_failed` or `install_timeout`. | possibly | **yes** | `apply`, `refresh-credential` |
-| 6 | `lock_held` | The lock was not obtained (`lock_held` or `lock_timeout`). | no | no | `apply`, `refresh-credential`, `register` |
+| 5 | `run_failed` | A step failed after mutation could have started. `result.status` is `partial` or `failed`. A host lost over SSH ends the play without its rescue: then there is no new handoff and the error carries `context.reason: host_unreachable`. A failed `--install-missing` install: `context.reason: install_failed` or `install_timeout`. | possibly | **yes** | `apply`, `refresh-credential`, `deploy` |
+| 6 | `lock_held` | The lock was not obtained (`lock_held` or `lock_timeout`). | no | no | `apply`, `refresh-credential`, `register`, `deploy` |
 | 7 | `slug_not_registered` | The slug is absent from the registry, or `decommissioned`. | no | no | `apply`, `plan`, `status`, `refresh-credential` |
 | 8 | `platform_service_unreachable` | A platform service is installed but a bounded probe failed. `retryable: true`. | no | **yes** | `apply`, `plan` |
 | 9 | `internal_error` | The launcher or the playbook ended without a readable result, or the result failed its own schema. | unknown | best effort | all |
@@ -190,7 +204,9 @@ for `plan`, `blocks[]` with `{block, state, detail}` for `status`.
 
 | Code | Meaning |
 |---|---|
-| `slug_path_mismatch` | The manifest directory name differs from `slug`. |
+| `slug_path_mismatch` | The manifest is inside the clone and its directory name differs from `slug`. |
+| `manifest_source_conflict` | Exit 2. A manifest outside the clone, and the clone's copy was changed after the last apply. Merge the change or delete the clone's copy. |
+| `manifest_path_unsupported` | Exit 2. A manifest outside the clone, or its cluster env file, has a path with characters a command cannot carry. |
 | `platform_domain_missing`, `platform_domain_invalid` | `PLATFORM_DOMAIN` is absent or not a DNS name. |
 | `lock_held`, `lock_timeout` | The lock is held by the same slug (at once), or by another slug past `--lock-timeout`. |
 | `slug_not_registered` | The slug is not in the registry. The remedy is the `register` command. |
@@ -271,8 +287,56 @@ files), never with the admin token. It mints, replaces the guest file atomically
 and `generated_at`. If the token is absent or denied it exits 5 with `credential_refresh_unavailable` and an operator remedy. Apply itself mints a new `secret_id` only when the guest has no
 staged file, the staged file is older than half of `secret_id_ttl`, or the action is `refresh-credential`. Otherwise the credential is `reused`.
 
-> **Spec conflict, to resolve before implementation.** The handoff design writes `credential.refresh.command` as `<apply-command> refresh-credential --slug <slug>`. The apply requirements
-> give the command line above, which has no `--slug` and takes `--manifest` and `--cluster-env`. This page follows the apply requirements.
+The handoff's `services.secrets.credential.refresh.command` gives the same command as a template, `<apply-command> refresh-credential --manifest <manifest> --cluster-env <cluster-env-file>`: replace `<apply-command>` with the launcher and the two placeholders with the paths you pass to `apply`. (Handoffs written before this release name `--slug <slug>`, which the launcher never accepted; use the command above.)
+
+## `deploy`
+
+<!-- doctest: display-only -->
+```bash
+<launcher> deploy --manifest <manifest> --cluster-env <cluster-env-file> --compose <compose file> [--service <name>] \
+                  [--context <dir>] [--no-git] [--max-context-mb 200] [--health-timeout 300] [--ssh-user <user>] \
+                  [--ssh-option <option>] [--lock-timeout 900] --format json
+```
+
+It ships the app's **own** Compose project to the project's workload guest: the step after apply, on the platform side of
+[the ready guest](#the-ready-guest) boundary. Code: `scripts/installer/consumer_deploy.py`. The result follows
+`scripts/installer/consumer-deploy-result.schema.json`.
+
+1. **Preconditions, before any change:** the manifest validates; the handoff exists and its `manifest.sha256` equals the manifest
+   (else `handoff_stale`: run apply); `workload` is `created` or `reused` and `ready`; an SSH user (the handoff's, or `--ssh-user`); the
+   Compose file parses and lies inside the context; one service publishes `expose.port` (or `--service`; without `expose`, the only
+   service); with `secrets`, the rendered file exists and is not empty on the guest (`test -s`; deploy never reads it).
+2. **The override `compose.pudding.yaml`**, from the handoff only, for that service: the rendered secrets file as `env_file`; the
+   `public_env` values, `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI` (one application), `S3_BUCKET_<PURPOSE>` and `S3_BUCKET` (one bucket),
+   `SSL_CERT_FILE` and `PUDDING_SECRETS_FILE`; the CA at `/etc/pudding/ca.pem` and the rendered file at `/run/pudding/secrets.env`; the
+   platform resolver as `dns`. A key the app's service sets is left out, so the app's file wins. The table is in the
+   [AI guide](AI-MANIFEST-AUTHORING.md#deploy-your-app).
+3. **What is copied:** the context (`--context`, default the Compose file's directory). In a git work tree only tracked and untracked,
+   not ignored files (`git ls-files --cached --others --exclude-standard`), so `.env` stays on the workstation; outside git only with
+   `--no-git`. The handoff copy is never sent. Above `--max-context-mb`: `context_too_large`.
+4. **Ship and start** under the apply lock: one tar stream over SSH into `<stack_dir>`, the new copy swapped in as `src/`, then
+   `docker compose -p <slug>-app -f src/<compose> -f compose.pudding.yaml up -d --build --remove-orphans`. On failure the previous copy
+   is restored and started again, and deploy exits 5 `deploy_failed` with the last output lines.
+5. **Health:** with `expose`, `backend.health_path` through the platform ingress with the platform CA, every 10 s up to
+   `--health-timeout`. Then the `status --update-handoff` step (`expose` becomes `created`; the handoff copy beside an outside manifest
+   is updated too). A second deploy with nothing changed exits 0.
+
+No secret value passes through deploy: the override names file paths only, and every output line that contains the name of a rendered
+secret variable (`app_secret_refs[].env`) is dropped from the result.
+
+| Code | Exit | Meaning |
+|---|---|---|
+| `invalid_manifest` | 1 | The manifest does not validate. |
+| `handoff_missing`, `handoff_stale` | 2 | No handoff, or the manifest changed after the last apply. |
+| `workload_not_ready`, `ssh_user_unknown` | 2 | No ready workload guest, or no SSH user for it. |
+| `compose_invalid`, `compose_outside_context`, `compose_service_missing` | 2 | The Compose file cannot be used; `context.candidates` lists the services. |
+| `context_not_git`, `context_too_large` | 2 | The context is not a git work tree (use `--no-git`), or above the size limit. |
+| `secrets_not_rendered` | 2 | The sidecar has not rendered `secrets.env` yet. `retryable: true`. |
+| `ingress_unreachable` | 2 | No HTTP answer from the ingress during the whole wait: the workstation does not reach `10.0.0.0/16` through the Proxmox host. |
+| `deploy_failed` | 5 | Copying, building or starting failed; `context.output` has the last lines. |
+| `health_timeout` | 5 | The app answered but never 200; `context.output` has `docker compose ps` and the service's last log lines. |
+| `status_update_failed` | 5 | The app answers; the handoff update failed. `commands.status` repeats it. |
+| `lock_held`, `lock_timeout` | 6 | Another run holds the lock. |
 
 ---
 
@@ -284,6 +348,7 @@ Every mutating action holds one cluster-wide mutation lock, per control node, fo
 |---|---|
 | A second caller for the **same** slug | Exits at once with `lock_held` (exit 6). A second apply of one slug is redundant. |
 | A second caller for a **different** slug | Waits up to `--lock-timeout` (default 900 s), then `lock_timeout` (exit 6). |
+| `deploy` | Holds the lock for the copy, start and health wait, then releases it for the `status --update-handoff` step, which takes it again. |
 | `plan`, `status`, the validator | Take no lock. They warn `apply_in_progress` when the lock is held, because the state they read may be changing. |
 
 `lock_held` and `lock_timeout` carry `context = {holder_slug, holder_action, since}` and nothing else. The lock is taken after offline validation and before the registry is read.
@@ -318,7 +383,8 @@ reports `applied: false` for it. The bot credential that merges is a protected C
 
 The only required inputs are the manifest and the cluster env file. That file holds the OpenBao admin token and the Proxmox token. **In the first release the agent runs as the operator's own OS user on the control node, so it can read that file.**
 The gates (validator, policy, lock, closure, registration gate) stop mistakes and prompt-injected manifests. **They are guard rails, not a sandbox against an agent that bypasses the launcher.**
-A dedicated OS user with a `sudo` rule for exactly the five actions, or a network service, would give a real boundary and are later options. Auto-installing missing platform services needs that boundary first, plus a policy gate, the lock and install bounds.
+A dedicated OS user with a `sudo` rule for exactly the launcher's actions, or a network service, would give a real boundary and are later options.
+**Installing platform services** (`apply --install-missing`) is allowed only in local mode: one developer on their own workstation and cluster, who already holds the root SSH access and the tokens it uses. It runs under the apply lock, in the proven order, with a time limit per install, and lists every install in the result. It adds no boundary of its own. In GitLab mode, where a cluster is shared, apply refuses the flag and only reports the install commands for the operator.
 
 ## Known limits
 

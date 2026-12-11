@@ -204,13 +204,20 @@ mode, apply stops before it changes anything and gives the install command for e
 
 - **Write the manifest:** the [manifest reference](./docs/CONSUMER-MANIFEST-REFERENCE.md) lists every field, default and limit.
   The [worked examples](./docs/examples/consumer-manifests/README.md) show each block, with the handoff apply writes for each one.
-- **Commands:** `register`, `plan`, `apply`, `status` and `refresh-credential` are in the
+- **Commands:** `register`, `plan`, `apply`, `status`, `refresh-credential` and `deploy` are in the
   [apply reference](./docs/CONSUMER-APPLY-REFERENCE.md). `plan` is read-only: it lists what apply would register and install,
-  so you can check a changed manifest before you apply it.
+  so you can check a changed manifest before you apply it. `deploy` copies your app's own Compose project to the workload guest,
+  adds the platform's values (secrets file, sign-in and bucket settings, CA, DNS) and waits until it answers.
+- **Keep the manifest in your app's repository** if you like, for example `thepudding/consumer-manifest.yml`: every command
+  accepts a manifest outside the clone, copies it into the clone on apply and writes the handoff beside it.
 - **Who does what, step by step:** the [consumer journey](./docs/CONSUMER-JOURNEY.md).
-- **Using an AI agent?** Give it [`docs/AI-MANIFEST-AUTHORING.md`](./docs/AI-MANIFEST-AUTHORING.md) and the manifest JSON
-  Schema. The guide is written to be the agent's only context. An AI agent given only these two files wrote a manifest, applied it
-  and deployed an app on a throwaway cluster (the end-to-end scenario of v0.19.0).
+- **Using a coding agent?** Install the [Agent Skill](./skills/thepudding/SKILL.md): copy or link `skills/thepudding/` into the
+  agent's skills directory (Claude Code, Codex, Copilot, Cursor, Gemini CLI, Kiro and other clients of the open Agent Skills format),
+  and export `PUDDING_HOME` (this clone) and `PUDDING_CLUSTER_ENV` (your cluster env file). The agent then works from the app's
+  repository: manifest, apply, Compose file, deploy. The full guide behind it is
+  [`docs/AI-MANIFEST-AUTHORING.md`](./docs/AI-MANIFEST-AUTHORING.md); an AI agent given only that guide and the manifest schema
+  wrote a manifest, applied it and deployed an app on a throwaway cluster (the end-to-end scenario of v0.19.0). The skill itself has
+  not had that trial yet. An agent that works on The Pudding itself reads [`AGENTS.md`](./AGENTS.md).
 
 ## Design principles
 

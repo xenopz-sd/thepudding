@@ -163,7 +163,7 @@
           },
           "refresh": {
             "mode": "command",
-            "command": "<apply-command> refresh-credential --slug example-web",
+            "command": "<apply-command> refresh-credential --manifest <manifest> --cluster-env <cluster-env-file>",
             "needs_admin_token": false,
             "scope": "update auth/approle/role/example-web-workload/secret-id",
             "reload": "sidecar_restart"

@@ -45,39 +45,49 @@ class Fake:
         return R()
 
 
-def test_the_compose_project_comes_from_the_handoff_and_holds_no_secret():  # QS-APP-02
-    app = deploy.compose_project(HANDOFF)["services"]["app"]
+def notes_service() -> dict:
+    """The app service as Compose would merge it: the example's own compose.yaml plus the overlay deploy writes."""
+    import consumer_deploy as cdep
+    own = yaml.safe_load((REPO / "examples" / "notes-app" / "compose.yaml").read_text(encoding="utf-8"))["services"]["app"]
+    handoff = {**HANDOFF, "services": {**HANDOFF["services"], "secrets": {"status": "created", "app_secret_refs": []}}}
+    over = cdep.overlay(handoff, "app", own)["services"]["app"]
+    return {**own, **over, "environment": {**own["environment"], **over["environment"]}}
+
+
+def test_the_compose_file_and_the_overlay_hold_no_secret():  # QS-APP-02, AS-DEP-10
+    app = notes_service()
     assert app["env_file"] == ["/opt/compose/notes-openbao-agent/rendered/secrets.env"]
     env = app["environment"]
     assert env["OIDC_CLIENT_ID"] == "333" and env["S3_BUCKET"] == "proj-notes-attachments" and env["OIDC_ISSUER"].startswith("https://auth.")
-    assert env["APP_SECRETS_FILE"] == "/run/app/secrets.env" and env["SSL_CERT_FILE"] == "/etc/platform-ca.pem"
+    assert env["APP_SECRETS_FILE"] == "/run/pudding/secrets.env" and env["SSL_CERT_FILE"] == "/etc/pudding/ca.pem"
+    assert "/opt/compose/notes-openbao-agent/rendered/secrets.env:/run/pudding/secrets.env:ro" in app["volumes"]
     assert app["ports"] == ["8080:8080"] and app["dns"] == ["10.0.20.25"]
     assert not any(k in env for k in ("DATABASE_URL", "OIDC_CLIENT_SECRET", "AWS_SECRET_ACCESS_KEY")), "secrets arrive only in the file"
 
 
 def test_the_environment_matches_the_app_contract():
     contract = (REPO / "examples" / "notes-app" / "app.py").read_text(encoding="utf-8")
-    for name in deploy.compose_project(HANDOFF)["services"]["app"]["environment"]:
-        assert name in contract or name == "SSL_CERT_FILE", name
+    for name in notes_service()["environment"]:
+        assert name in contract or name in ("SSL_CERT_FILE", "PUDDING_SECRETS_FILE", "S3_BUCKET_ATTACHMENTS"), name
 
 
-def test_ship_copies_the_project_and_starts_it():  # QS-APP-02
-    fake = Fake()
-    deploy.ship(HANDOFF, ["-o", "IdentityAgent=none"], run=fake)
-    ssh, scp, up = fake.calls
-    assert ssh[-2:] == ["root@10.0.105.11", "mkdir -p /opt/compose/notes-workload"] and "IdentityAgent=none" in ssh
-    assert scp[0] == "scp" and scp[-1] == "root@10.0.105.11:/opt/compose/notes-workload/"
-    assert up[-1] == "cd /opt/compose/notes-workload && docker compose up -d --build"
+def test_the_notes_deploy_is_the_general_deploy_of_this_directory(tmp_path):  # AS-DEP-10
+    seen = {}
+
+    def fake(manifest, cluster_env, compose, fmt, **kw):
+        seen.update(manifest=manifest, compose=compose, fmt=fmt, **kw)
+        print(json.dumps({"exit_code": 0, "app_url": "https://notes.lab.example.test", "handoff": {"updated": True}}), file=kw["out"])
+        return 0
+
+    result = deploy.deploy("notes", tmp_path / "c.env", ["IdentityAgent=none"], run_deploy=fake)
+    assert result["exit_code"] == 0 and seen["manifest"] == "infra/projects/notes/consumer-manifest.yml" and seen["fmt"] == "json"
+    assert seen["compose"] == str(REPO / "examples" / "notes-app" / "compose.yaml") and seen["context_arg"] == str(REPO / "examples" / "notes-app")
+    assert seen["ssh_options"] == ["IdentityAgent=none"]
 
 
-def test_the_health_wait_goes_through_the_ingress_with_the_ca(tmp_path):
-    ca = tmp_path / "ca.pem"
-    ca.write_text("CERT")
-    fake = Fake(codes=["502", "200"])
-    assert deploy.wait_healthy(HANDOFF, ca, timeout=60, run=fake, sleep=lambda _s: None)
-    curl = fake.calls[-1]
-    assert "notes.lab.example.test:443:10.0.20.12" in curl and curl[curl.index("--cacert") + 1] == str(ca)
-    assert curl[-1] == "https://notes.lab.example.test/healthz"
+def test_the_ai_harness_gives_the_agent_only_the_fixed_app():  # TM-10
+    source = (REPO / "tests" / "e2e" / "harness" / "e2e_run.py").read_text(encoding="utf-8")
+    assert 'SAMPLE_APP_FILES = ("app.py", "Dockerfile")' in source and 'copytree(REPO / "examples/notes-app"' not in source
 
 
 def test_the_password_comes_from_the_environment_or_a_confirmed_prompt():  # QS-APP-03

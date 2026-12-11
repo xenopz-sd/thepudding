@@ -248,3 +248,22 @@ def test_an_exit_4_from_the_playbook_names_the_flag_in_local_mode(repo):  # LM-I
     code, doc, _ = apply(repo, manifest_with(repo), cluster, FakeInstaller(repo, cluster), install_missing=False, runner=runner)
     assert code == 4 and any(e["code"] == "missing_platform_service" and e["remedy"]["command"].endswith("--install-missing")
                              for e in doc["errors"])
+
+
+def test_an_outside_manifest_gives_the_installs_the_cluster_env_relative_to_the_clone(repo, tmp_path):  # agent-skill A1, found live at A7
+    """The roles join cluster_env_file onto the clone; an absolute path became <clone>//<path> and the prerequisites failed."""
+    inside = repo / manifest_with(repo)
+    outside = tmp_path / "my-app" / "thepudding" / "consumer-manifest.yml"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(inside.read_bytes())
+    inside.unlink()
+    inside.parent.rmdir()  # the local registration copies _TEMPLATE/ into an absent slug directory
+    (repo / "cluster.dev.env").write_text(FIRST_RUN_ENV)
+    cluster = FakeCluster(vnets=[])
+    installer = FakeInstaller(repo, cluster)
+    code, doc, runner = apply(repo, str(outside), cluster, installer)
+    assert code == 0, doc["errors"]
+    for call in installer.calls:
+        assert "cluster_env_file=cluster.dev.env" in call["argv"], call["argv"]
+    assert "cluster_env_file=cluster.dev.env" in runner.calls[0]["argv"]
+    assert (outside.parent / "consumer-handoff.yml").exists() or doc["handoff"]["written"] is False

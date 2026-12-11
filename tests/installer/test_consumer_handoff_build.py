@@ -594,3 +594,16 @@ def test_size_for_the_largest_allowed_manifest():  # HT-133
 def test_the_largest_golden_is_far_below_the_limit():  # HT-133
     size = max(len(p.read_bytes()) for p in EXAMPLES.glob("*.handoff.yml"))
     assert size < 16 * 1024
+
+
+@pytest.mark.parametrize("name", ["api-and-secrets", "full-dronefleet", "workload-expose"])
+def test_the_refresh_command_is_one_the_launcher_accepts(name, monkeypatch, capsys):  # the handoff named `--slug`, which it never had
+    import consumer_apply as ca
+    doc = yaml.safe_load((REPO / "docs" / "examples" / "consumer-manifests" / f"{name}.handoff.yml").read_text(encoding="utf-8"))
+    command = doc["services"]["secrets"]["credential"]["refresh"]["command"]
+    assert command.startswith("<apply-command> refresh-credential ")
+    seen = {}
+    monkeypatch.setattr(ca, "run_refresh", lambda manifest, cluster_env, *a, **k: seen.update(manifest=manifest, env=cluster_env) or 0)
+    argv = [{"<manifest>": "m.yml", "<cluster-env-file>": "c.env"}.get(a, a) for a in command.split()[1:]]
+    assert ca.main(argv) == 0, (command, capsys.readouterr().err[-200:])
+    assert seen == {"manifest": "m.yml", "env": "c.env"}, "the placeholders are the manifest and the cluster env file"

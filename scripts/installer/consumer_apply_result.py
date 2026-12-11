@@ -28,9 +28,13 @@ _VALIDATOR = Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf
 PHASE_ORDER = ("preflight", "provision", "bootstrap", "handoff")
 
 
-def retry_command(manifest_rel: str, cluster_env: str) -> str:
+#: The launcher as a command names it inside the clone (v0.19.0). An external manifest names it by absolute path (agent-skill AS-MAN-04).
+LAUNCHER = "~/venv/devinfra/bin/python scripts/installer/consumer_apply.py"
+
+
+def retry_command(manifest_rel: str, cluster_env: str, launcher: str = LAUNCHER, action: str = "apply") -> str:
     """The command that repeats this run (HO-ERR-02): the launcher's own command line, paths only."""
-    return f"~/venv/devinfra/bin/python scripts/installer/consumer_apply.py apply --manifest {manifest_rel} --cluster-env {cluster_env}"
+    return f"{launcher} {action} --manifest {manifest_rel} --cluster-env {cluster_env}"
 
 
 def error_object(code: str, message: str, *, retryable: bool, remedy_kind: str = "none", command: str | None = None,
@@ -96,10 +100,9 @@ def build_result(*, slug: str | None, environment: str | None, exit_code: int, v
     }
 
 
-def register_command(manifest_rel: str, cluster_env: str) -> str:
+def register_command(manifest_rel: str, cluster_env: str, launcher: str = LAUNCHER) -> str:
     """The command that registers the slug of a manifest (AP-REG-10)."""
-    return (f"~/venv/devinfra/bin/python scripts/installer/consumer_apply.py register --manifest {manifest_rel} "
-            f"--cluster-env {cluster_env} --wait 1800")
+    return f"{launcher} register --manifest {manifest_rel} --cluster-env {cluster_env} --wait 1800"
 
 
 def validate_result(result: Mapping[str, Any]) -> list[str]:

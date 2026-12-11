@@ -288,6 +288,8 @@
             "platform_service_unreachable",
             "slug_not_registered",
             "slug_path_mismatch",
+            "manifest_source_conflict",
+            "manifest_path_unsupported",
             "platform_domain_missing",
             "platform_domain_invalid",
             "file_unreadable",

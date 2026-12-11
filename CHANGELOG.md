@@ -6,6 +6,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [0.21.0] — 2026-12-11
+A coding agent can now build an app in its own repository and deploy it on The Pudding: the manifest lives in the app's repository,
+the new `deploy` action ships the app's own Compose project to its guest with the platform's values wired in, and the Agent Skill
+`skills/thepudding/` teaches an agent the whole loop. Verified live from a bare cluster with every command run from a separate app
+repository (`.kiro/specs/agent-skill/validation.md`); the skill has not yet been tried by a fresh agent.
+### Upgrade notes
+- **The handoff's refresh command changed.** `services.secrets.credential.refresh.command` is now `<apply-command> refresh-credential
+  --manifest <manifest> --cluster-env <cluster-env-file>`. A handoff written by an earlier release still names `--slug <slug>`, which
+  never worked; run apply once to rewrite it, or use the new form.
+- Nothing else changes for a manifest inside the clone. To move a manifest to the app's repository, pass its new path to every
+  command; the first apply from there replaces the clone's copy when the clone's copy is unchanged since the last apply.
+- To use the skill, copy or link `skills/thepudding/` into the agent's skills directory and export `PUDDING_HOME` and
+  `PUDDING_CLUSTER_ENV`.
+### Known issues
+- The first apply reports `secrets` as `reused` although it created them (WS-C78).
+- The consumer clean-slate cannot finish once the platform services are gone; tear projects down before the platform (WS-C81).
+- The workstation reaches the platform over `10.0.0.0/16`; a VPN or other route over that range makes the platform unreachable
+  (`deploy` reports `ingress_unreachable`).
+- `deploy` creates no app users: an app that needs sign-in needs a user created in its organisation (the notes app's `deploy.py`
+  does this for `demo`).
+### Coding agents: build and deploy an app from its own repository (agent-skill, WS-C82)
+- **The manifest may live outside the clone**, for example `thepudding/consumer-manifest.yml` in the app's repository. `apply` copies
+  it into the clone (the clone keeps the registry, the Terraform roots and the state) and writes `consumer-handoff.yml` beside it;
+  `plan`, `status` and `refresh-credential` run on a private snapshot and never touch the clone's copy. A clone copy edited after the
+  last apply stops apply with `manifest_source_conflict` (exit 2). Commands in results name absolute paths for such a manifest. A
+  manifest inside the clone behaves as before.
+- **New action `consumer_apply.py deploy --compose <file>`**: copies the app's own Compose project to the workload guest (only files git
+  tracks or does not ignore), adds the platform's values in an override (`compose.pudding.yaml`: the rendered secrets file, the public
+  sign-in and bucket values, the CA, the platform DNS; the app's own file wins on every key), starts it with Docker Compose, restores
+  the previous copy if the start fails, waits for the health path through the ingress, and updates the handoff. Result schema
+  `scripts/installer/consumer-deploy-result.schema.json`, its own error codes, no secret value in its output.
+- The notes app's `deploy.py` now uses `deploy` with `examples/notes-app/compose.yaml`; the quick start command is unchanged.
+- **Agent Skill `skills/thepudding/`** in the open Agent Skills format: the loop from the app's repository (manifest, validate, plan,
+  apply, handoff, Compose file, deploy, status), with reference files generated from the AI guide by `scripts/docs/skill_refs.py`. A
+  test checks that every command, flag, exit code and code it names exists.
+- **`AGENTS.md`** at the root for agents that work on The Pudding itself: setup, the CI's checks, how changes are made, the live-run rules.
+- Fix: the AI end-to-end harness gave the agent under test the whole `examples/notes-app/` (with the finished manifest and deploy
+  tool); it now gives only `app.py` and `Dockerfile`, as decision TM-10 states.
+- Fix found live: with an outside manifest the playbooks got the cluster env file as an absolute path and the prerequisites failed;
+  they now get it relative to the clone.
+- **Fix: the handoff's refresh command.** `services.secrets.credential.refresh.command` was `<apply-command> refresh-credential --slug
+  <slug>`, which the launcher never accepted (exit 2). It is now `<apply-command> refresh-credential --manifest <manifest>
+  --cluster-env <cluster-env-file>`; a test runs it through the launcher's parser. The apply reference's trust model now describes
+  `--install-missing` as it works (local mode only, under the lock, bounded), and its stale "spec conflict" note is gone.
+- Verified live on a throwaway cluster from a bare host, every command run from a separate app repository: apply exit 0 (eight
+  installs), `deploy` exit 0 (healthy; an ignored `.env` stayed on the workstation), a second deploy and a second apply changed
+  nothing, `status` all `converged`, the app's database and bucket checks and a browser sign-in passed, the conflict guard refused an
+  edited clone copy (`.kiro/specs/agent-skill/validation.md`). Not verified live: a fresh agent using only the skill (later), GitLab
+  mode with an outside manifest, and deploy's failure paths.
 ## [0.20.0] — 2026-12-10
 One developer on one workstation now goes from a bare Proxmox host to a running, signed-in example app with three commands: the
 discovery wizard, `apply --install-missing` and the notes app's deploy tool. Local mode (the new default) registers the project in the

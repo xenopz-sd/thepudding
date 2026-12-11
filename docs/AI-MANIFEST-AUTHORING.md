@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document type** | How-to guide with embedded reference tables. It is written to be the **only context** an agent needs. |
-| **Audience** | A generative-AI agent that writes `infra/projects/<slug>/consumer-manifest.yml`, applies it with The Pudding, reads the handoff file and deploys its own application. A human reviewer can read it too. |
+| **Audience** | A generative-AI agent that writes a consumer manifest, applies it with The Pudding, reads the handoff file and deploys its own application. A human reviewer can read it too. |
 | **Authoritative sources** | Fields: `scripts/installer/consumer-manifest.schema.json`. Error codes: `scripts/installer/consumer-validation-result.schema.json`. Exit codes and commands: the [apply reference](CONSUMER-APPLY-REFERENCE.md). The handoff file: the [handoff reference](CONSUMER-HANDOFF-REFERENCE.md) and `scripts/installer/consumer-handoff.schema.json`. **This guide repeats the facts an agent needs, so it can be read alone. If a copy here differs from its source, the source wins and this guide is wrong.** Tests keep them equal. |
 | **Owner** | Platform operator (repository owner). |
 | **Review trigger** | A new or changed manifest field, error code, exit code, handoff field or note id. |
@@ -12,13 +12,15 @@
 > `scripts/installer/consumer_apply.py` (`register`, `plan`, `apply`, `status`, `refresh-credential`) are tested offline, and an AI agent given only
 > this guide and the manifest schema wrote a manifest, applied it, read the handoff and deployed an app on a throwaway cluster (AT-LV-15). Commands that need a
 > cluster are marked `requires-infra`. Treat a result that contradicts this guide as a platform defect and report it.
+>
+> **An agent that builds an app in its own repository** should use the [Agent Skill](../skills/thepudding/SKILL.md): the same rules, the manifest in the app repository, and `deploy`. Its reference files are generated from the sections of this guide marked `<!-- skill:... -->`.
 
 ## Rules for the agent
 
 1. **Use only the documented commands.** `<launcher>` below stands for `~/venv/devinfra/bin/python scripts/installer/consumer_apply.py` and `<validator>` for `~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py`.
 2. **Never open the cluster env file** (`<cluster-env-file>`). The operator gives you its path. You pass the path to the commands and never read it. It holds admin tokens.
 3. **Never open `$HOME/.openbao-workload/`**, and never run `bao`, `terraform`, `pct`, `qm` or raw `docker` against a platform guest. You may use `ssh` only to **your own workload guest**, at the address the handoff gives.
-4. **Never edit `consumer-handoff.yml`** or `infra/platform-foundation/consumer-policy.yaml`, and never change a file outside `infra/projects/<slug>/` and your own app directory.
+4. **Never edit `consumer-handoff.yml`** or `infra/platform-foundation/consumer-policy.yaml`, and never change a file outside your manifest's directory and your own app directory. With the manifest outside the clone, change nothing in the clone.
 5. **Never write a secret value anywhere**: not in the manifest, not in a log, not in a message to the user. The manifest has no field for one.
 6. **Match on `code` and `path`, never on `message` or `hint` text.** Read `context` for the exact value to use.
 7. **Do not set the environment yourself.** The cluster env file decides it. If a flag is denied, remove it and tell the user. Do not look for a way around the policy.
@@ -41,7 +43,7 @@ flowchart TD
   A -->|exit 4 gitlab mode, or 8| STOP["stop, report to the operator"]
   A -->|exit 5, retryable| A
   A -->|exit 0| H["6 read the handoff"]
-  H --> D["7 deploy your app on the ready guest"]
+  H --> D["7 write your Compose file, then deploy"]
   D --> S["8 status, then status --update-handoff"]
 ```
 
@@ -58,13 +60,17 @@ schema_version: 2
 slug: example-minimal
 ```
 
-- **File:** `infra/projects/<slug>/consumer-manifest.yml`. The directory name must equal `slug`.
+- **File:** in the app's own repository, for example `thepudding/consumer-manifest.yml` (any directory outside the clone), or in the
+  clone at `infra/projects/<slug>/consumer-manifest.yml`, where the directory name must equal `slug`. Outside the clone, apply copies the
+  manifest into the clone and writes `consumer-handoff.yml` beside yours; pass your path as `--manifest` to every command. The commands
+  below show the clone path.
 - **Schema:** `scripts/installer/consumer-manifest.schema.json` (JSON Schema, draft 2020-12). Read it as the field reference: every property has a `description`, every object is closed (`additionalProperties: false`), and defaults are in the schema. The comment on the first line makes editors load it. The validator ignores it.
 - **`slug`:** lowercase letters and digits, single hyphens between them, at most 20 characters (`^[a-z0-9]+(-[a-z0-9]+)*$`). It must already be registered (Step 3), and it must not be a [reserved name](#limits-you-can-hit).
 - **`schema_version`:** write `2`. Without it the manifest is treated as version `1` with the warning `schema_version_missing`.
 - **Every block is optional.** Add only what the project needs. An empty block is valid where the schema has no required field: `database: {}`, `secrets: {}`.
 - **Never write:** a secret value, a VLAN id, an IP address, an image name, a Compose file or a deploy step. The manifest says **what the project needs**, never how the app is built.
 
+<!-- skill:manifest -->
 ### What the platform derives (leave these fields out)
 
 If you write one of these it must equal the derived value, otherwise the error is `derived_value_mismatch`. Leave them out.
@@ -196,6 +202,7 @@ These are the **initial** limits. The operator can change them, so read `context
 | `secrets.secret_id_ttl` | 604800 seconds |
 | `sso.app_registrations[].dev_mode: true`, `sso.login_policy.allow_register: true` | **Denied** outside a `dev` environment. A flag set to `false` is not denied. |
 | `expose.host`, redirect hosts | Must be unique across all projects. |
+<!-- /skill -->
 
 ---
 
@@ -231,6 +238,7 @@ With `--format json` stdout is exactly one JSON document:
 
 `valid: true` adds `effective`, the manifest with every default, derivation and substitution applied. That is what apply reads. `path` is an RFC 6901 JSON pointer into your manifest. Output is byte-identical for identical input.
 
+<!-- skill:validation-errors -->
 | Validator exit | Meaning | What you do |
 |---|---|---|
 | 0 | Valid. Warnings may exist. | Go on. Read the warnings. |
@@ -246,7 +254,7 @@ Match on `code`. `Fix` is what to do. Severity is `error` unless stated.
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `file_unreadable` | The manifest file cannot be read. | Check the path `infra/projects/<slug>/consumer-manifest.yml`. |
+| `file_unreadable` | The manifest file cannot be read. | Check the manifest path you passed. |
 | `usage_error` | Bad command-line arguments. | Re-read the command above. |
 | `yaml_syntax` | The YAML does not parse. `context.line` and `context.column` locate it. | Fix indentation or quoting. Quote any string that contains `${`. |
 | `not_a_mapping` | The top level is not a mapping of keys. | Start with `schema_version:` and `slug:` as keys. |
@@ -284,6 +292,7 @@ Match on `code`. `Fix` is what to do. Severity is `error` unless stated.
 | `policy_unavailable` | The policy file is missing or invalid, or the environment is unknown. | Stop. The operator must fix it. Exit 2. |
 | `slug_not_registered` | Reserved for apply: the slug is not in the registry. | Run `register` (Step 3). |
 | `missing_platform_service` | Reserved for apply: a platform service is not installed. | Stop and report. See [Dependencies fail closed](#dependencies-fail-closed). |
+<!-- /skill -->
 
 **Loop example.** `expose-without-workload.invalid.yml` is `schema_version: 2`, `slug: example-noworkload`, `expose: {enabled: true}`. The validator returns one error, `expose_requires_workload` at `/expose/enabled`.
 Add `secrets: {}` and `workload: {enabled: true}` (the guide's `workload-expose` example), validate again, and it is valid. Three independent mistakes give three errors in one run, so fix all three before you validate again.
@@ -320,6 +329,7 @@ Leave out `--install-missing` in GitLab mode: apply refuses it there (exit 2, `u
 Read the `changes` of `plan`. `destructive: true` marks the two removals: unlisted `sso.roles`, and `expose.enabled: false`. Apply **converges up** and never deletes anything else. Removing a block, a bucket purpose or an app from the manifest leaves it in place.
 Apply is idempotent: run it again after an edit or a failure and it completes the rest.
 
+<!-- skill:apply-exits -->
 ### Exit codes of `register`, `plan` and `apply`
 
 The JSON result has `exit_code`, `outcome`, `errors` and, when the handoff was written, `handoff.path`. Match on `outcome` or the code.
@@ -346,6 +356,7 @@ changes nothing, and gives one error `missing_platform_service` per missing serv
 
 **GitLab mode:** you do not install platform services. Installing needs operator credentials that you must not hold. Give the user the list of commands, in order, and wait. After the operator has run them, run apply again.
 Things a service installs for itself (the project's database guest, its network slice, ZITADEL's backing database) are never an error. A service that is installed but not answering is exit 8, not 4.
+<!-- /skill -->
 
 ---
 
@@ -444,6 +455,7 @@ def app_environment(doc):
     return secret_refs, public_env
 ```
 
+<!-- skill:handoff -->
 ### Where to find what
 
 | You need | Read |
@@ -468,6 +480,7 @@ For every entry of `app_secret_refs` the platform's sidecar renders one line `<e
 A secret reference with `state: absent` or `not_verified` was not confirmed present: check the run for a warning before you start the app.
 
 Typical names: `DATABASE_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `OIDC_CLIENT_SECRET` (secrets); `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `OIDC_ISSUER` (public). They are suggestions, and the handoff is the source.
+<!-- /skill -->
 
 ## The first credential (secret zero)
 
@@ -488,36 +501,75 @@ You never fetch the first credential. Apply puts it where the platform's sidecar
 
 ## Where the platform stops and you start
 
-| The platform delivers (apply) | You do (from the handoff) |
+<!-- skill:boundary -->
+| The platform delivers (apply, then deploy) | You do |
 |---|---|
-| A reachable Debian guest on the project VLAN. | Choose the image, the Compose file and the build. The manifest never describes the app. |
-| Docker CE and the Compose plugin on the guest. | Write and start **your own** Compose project (in `stack_dir`, or any directory you choose). |
-| The platform CA in the **guest's** trust store, when one is published. | A container does not see the host store. Mount `platform.pki.ca_bundle.guest_path` into the container and point the runtime at it (for example `SSL_CERT_FILE`). |
-| The credential files and the sidecar, which renders `secrets.env`. | Read `secrets.env` as the `env_file` of your service, and **wait for the file** to exist before you start (it is created by a separate Compose project, so `depends_on` cannot wait for it). Never read the credential files. |
-| The Traefik route to `<workload address>:<expose.port>`, and the TLS on the edge. | Listen on `0.0.0.0:<backend.port>`, not on loopback only. Answer `backend.health_path` with a status other than 404, 502, 503 or 504. |
+| A reachable Debian guest on the project VLAN, with Docker CE and the Compose plugin. | Write the app, its `Dockerfile` and **its own Compose file**. The manifest never describes the app. |
+| `deploy` copies your project to the guest and starts it with Docker Compose, adding the platform's values in an override file (table below). | Run `deploy` from your repository. Commit what the guest needs; ignored files (`.env`) stay on your workstation. |
+| The credential files and the sidecar, which renders `secrets.env`. `deploy` passes it as `env_file` and mounts it at `/run/pudding/secrets.env`. | Read your secrets from the environment. **Wait for `/run/pudding/secrets.env` to exist** before you start (it is created by a separate Compose project). Never read the credential files. |
+| The platform CA, mounted at `/etc/pudding/ca.pem` with `SSL_CERT_FILE` pointing at it, when one is published. | Trust the platform CA only through `SSL_CERT_FILE` (or your runtime's equivalent). |
+| The Traefik route to `<workload address>:<expose.port>`, and the TLS on the edge. | Listen on `0.0.0.0:<backend.port>`, publish `"<port>:<port>"` on your service, and answer `backend.health_path` with 200. |
 | The bridged secret paths. | Use only what `app_secret_refs` lists. |
-| The OIDC application and its roles. | Request `openid` and, for the project roles in the token, `urn:zitadel:iam:org:projects:roles` (the roles arrive in the claim whose name ends in `:roles`; verified with a browser user on the live L1 run). Register nothing else. Make the callback path equal the path in `redirect_uris`. The client id is `services.sso.applications[].client_id`. |
+| The OIDC application and its roles. | Request `openid` and, for the project roles in the token, `urn:zitadel:iam:org:projects:roles` (the roles arrive in the claim whose name ends in `:roles`; verified with a browser user on the live L1 run). Register nothing else. Make the callback path equal the path in `redirect_uris`. |
 
-Deploying checklist: read the handoff, build the environment, copy your Compose project to the guest over `ssh <user>@<access.ssh.host>` (the handoff gives the user, or `null` and a warning: ask the user), start it, then run `status`.
-
-The rendered file's location is not in the handoff schema. It is `/opt/compose/<slug>-openbao-agent/rendered/secrets.env` (verified on the live L1 run: mode 0600, owner root, one `NAME=value` line per entry of `app_secret_refs`). Check that the file exists before you start, and read the note `consume_via_rendered_secret_file` for the group the app needs. A container that runs as a non-root user cannot read it; Compose reads `env_file` on the host, so that is the way to pass it. Containers on the guest do not use the platform resolver by default: set `dns:` to `platform.dns.resolver.host` so the app resolves `auth.<domain>` and `s3.<domain>`.
+### Deploy your app
 
 <!-- doctest: display-only -->
-```yaml
-# Illustration only: the shape of the app developer's own Compose project. The image is yours.
-services:
-  app:
-    image: <your-app-image>
-    env_file:
-      - /opt/compose/<slug>-openbao-agent/rendered/secrets.env   # check that it exists before you start (see above)
-    environment:
-      OIDC_ISSUER: <services.sso.public_env value>
-      SSL_CERT_FILE: /etc/platform-ca.pem
-    volumes:
-      - <platform.pki.ca_bundle.guest_path>:/etc/platform-ca.pem:ro
-    ports:
-      - "<backend.port>:<backend.port>"      # reached by the Traefik route; listen on 0.0.0.0
+```bash
+<launcher> deploy --manifest <manifest> --cluster-env <cluster-env-file> --compose <your compose file> --format json
 ```
+
+Run it after apply exited 0, and again after every change to the app. It needs a ready `workload` in the handoff and the handoff of
+the current manifest (else `handoff_stale`: run apply first). It changes only your workload guest.
+
+- **Which service:** the only one that publishes `expose.port`, or `--service <name>`. Without `expose`, the only service.
+- **What is copied:** the directory of the Compose file (`--context <dir>` for another one). In a git work tree only the files git
+  tracks or that are untracked and not ignored; outside git it refuses unless you pass `--no-git`. At most 200 MB (`--max-context-mb`).
+- **On the guest:** the files go to `<stack_dir>/src` and Compose runs as project `<slug>-app` with
+  `up -d --build --remove-orphans`. If the start fails, the previous copy is put back and started again.
+- **Then:** with `expose`, it waits up to 300 s (`--health-timeout`) for `backend.health_path` through the platform ingress, and updates
+  the handoff (`expose` becomes `created`). A second deploy with nothing changed exits 0.
+
+The override `compose.pudding.yaml` sets these on your service, **except a key your service already sets**: your file wins.
+
+| Key | Value |
+|---|---|
+| `env_file` | `/opt/compose/<slug>-openbao-agent/rendered/secrets.env` (with `secrets`): one `NAME=value` line per entry of `app_secret_refs`. |
+| `environment` | Every `public_env` of `sso` and `object_storage`; `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI` when there is exactly one application; `S3_BUCKET_<PURPOSE>` per bucket (upper case) and `S3_BUCKET` when there is one bucket; `SSL_CERT_FILE=/etc/pudding/ca.pem` when a CA is published; `PUDDING_SECRETS_FILE=/run/pudding/secrets.env` with `secrets`. |
+| `volumes` | The CA at `/etc/pudding/ca.pem` and the rendered file at `/run/pudding/secrets.env`, both read-only. |
+| `dns` | `platform.dns.resolver.host`, so the app resolves `auth.<domain>` and `s3.<domain>`. |
+
+The result is one JSON document: `exit_code`, `outcome`, `app_url`, `service`, `files` (`count`, `bytes`), `health` (`healthy`,
+`unhealthy`, `unreachable`, `skipped`), `handoff.updated`, `errors`, and `commands.retry` and `commands.status`. Every command it gives
+names absolute paths. No secret value is in it: output lines that name a secret variable are dropped.
+<!-- /skill -->
+
+<!-- skill:deploy-errors -->
+### Exit and error codes of `deploy`
+
+| Exit | Code | Meaning | What you do |
+|---|---|---|---|
+| 1 | `invalid_manifest` | The manifest does not validate. | Validate it (Step 2). |
+| 2 | `handoff_missing`, `handoff_stale` | No handoff, or the manifest changed after the last apply. | Run apply, then deploy. |
+| 2 | `workload_not_ready` | No ready workload guest. | Add `workload: {enabled: true}` and `secrets: {}`, apply until `workload.ready` is true. |
+| 2 | `ssh_user_unknown` | The handoff gives no SSH user. | Ask the user for the account and pass `--ssh-user`. |
+| 2 | `compose_invalid`, `compose_outside_context`, `compose_service_missing` | The Compose file does not parse, is outside `--context`, or no single service publishes the port (`context.candidates`). | Fix the file, or pass `--context` or `--service`. |
+| 2 | `context_not_git`, `context_too_large` | The directory is not a git work tree, or is above the size limit. | Deploy from your repository (or `--no-git`); ignore build output in `.gitignore`. |
+| 2 | `secrets_not_rendered` | The sidecar has not rendered `secrets.env` yet. `retryable: true`. | Wait a minute and run the same deploy. If it stays, run apply; if the credential expired, `refresh-credential`. |
+| 2 | `ingress_unreachable` | Your workstation does not reach the platform ingress. | Tell the user: the workstation must reach `10.0.0.0/16` through the Proxmox host, with no VPN over that range. |
+| 5 | `deploy_failed` | Copying, building or starting failed. `context.output` holds the last lines. | Fix the cause (your `Dockerfile` or Compose file), then run `commands.retry`. |
+| 5 | `health_timeout` | The app never answered 200. `context.output` holds `docker compose ps` and the service's last log lines. | Fix the app: it must listen on `0.0.0.0:<port>` and answer the health path. Then deploy again. |
+| 5 | `status_update_failed` | The app answers, the handoff was not updated. | Run `commands.status`. |
+| 6 | `lock_held` | Another apply holds the lock. | Wait and run the same command. |
+
+Retry a `retryable` error up to three times. Stop and report anything else that stays after three honest fixes.
+<!-- /skill -->
+
+**Without `deploy`** (another tool ships your app): the rendered file's location is not in the handoff schema. It is
+`/opt/compose/<slug>-openbao-agent/rendered/secrets.env` (mode 0600, owner root, one `NAME=value` line per entry of `app_secret_refs`).
+A container that runs as a non-root user cannot read it; Compose reads `env_file` on the host, so that is the way to pass it. Mount
+`platform.pki.ca_bundle.guest_path` into the container for the CA, and set `dns:` to `platform.dns.resolver.host`. Copy your project to
+the guest over `ssh <user>@<access.ssh.host>`, start it, then run `status --update-handoff`.
 
 ## After deploying: status and refresh
 
@@ -532,7 +584,7 @@ services:
 
 ## What is not available
 
-- **Auto-install of platform services.** There is no flag. A missing service is reported with its command.
+- **Auto-install of platform services in GitLab mode.** A missing service is reported with its command (local mode: `--install-missing`, rule 8).
 - **Pruning.** Removing something from the manifest never deletes it. Only the operator's consumer clean-slate deletes.
 - **MariaDB through the bridge.** The database URL scheme is fixed to `postgresql://`. Use `postgres`.
 - **A non-operator SSH user.** `access.ssh.user` can be `null`. Ask the user.

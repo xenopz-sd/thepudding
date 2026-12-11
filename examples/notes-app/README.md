@@ -7,7 +7,9 @@ scenario (`.kiro/specs/manifest-apply-entrypoint/e2e-ai-scenario.md`, decision T
 | File | What it is |
 |---|---|
 | `consumer-manifest.yml` | The manifest (slug `notes`). Copy it to `infra/projects/notes/consumer-manifest.yml`. |
-| `app.py`, `Dockerfile` | The app. It reads its configuration from the environment the platform hands over. |
+| `app.py`, `Dockerfile` | The app. It reads its configuration from the environment the platform hands over. These two files are all the end-to-end AI scenario gives the agent under test. |
+| `compose.yaml` | The app's own Compose project. `consumer_apply.py deploy` adds the platform's values to it. |
+| `deploy.py` | The quick start's deploy: `consumer_apply.py deploy` with `compose.yaml`, then the first app user. |
 
 The contract (environment names, endpoints, the start condition) is tested offline in `tests/installer/test_e2e_sample_app_contract.py`.
 

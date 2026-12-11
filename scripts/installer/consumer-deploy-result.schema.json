@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thepudding.invalid/schemas/consumer-deploy-result.schema.json",
+  "title": "consumer_apply.py deploy result (agent-skill AS-DEP-08)",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": ["result_schema_version", "action", "slug", "exit_code", "outcome", "app_url", "service", "files", "health", "handoff",
+               "errors", "commands"],
+  "properties": {
+    "result_schema_version": {"const": 1},
+    "action": {"const": "deploy"},
+    "slug": {"type": ["string", "null"]},
+    "exit_code": {"enum": [0, 1, 2, 5, 6, 9]},
+    "outcome": {"enum": ["succeeded", "invalid_manifest", "cannot_run", "run_failed", "lock_held", "internal_error"]},
+    "app_url": {"type": ["string", "null"]},
+    "service": {"type": ["string", "null"]},
+    "files": {
+      "type": ["object", "null"],
+      "unevaluatedProperties": false,
+      "required": ["count", "bytes"],
+      "properties": {"count": {"type": "integer", "minimum": 0}, "bytes": {"type": "integer", "minimum": 0}}
+    },
+    "health": {"enum": ["healthy", "unhealthy", "unreachable", "skipped", null],
+               "description": "skipped: the manifest has no expose. null: the run stopped before the health check."},
+    "handoff": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": ["path", "updated"],
+      "properties": {"path": {"type": ["string", "null"]}, "updated": {"type": "boolean"}}
+    },
+    "errors": {"type": "array", "items": {"$ref": "#/$defs/error"}},
+    "commands": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": ["retry", "status"],
+      "properties": {"retry": {"type": ["string", "null"]}, "status": {"type": ["string", "null"]}}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": ["code", "message", "retryable", "remedy", "context"],
+      "properties": {
+        "code": {"enum": ["invalid_manifest", "file_unreadable", "cluster_env_invalid", "platform_domain_missing", "platform_domain_invalid",
+                          "slug_path_mismatch", "manifest_path_unsupported", "handoff_missing", "handoff_stale", "workload_not_ready",
+                          "ssh_user_unknown", "compose_invalid", "compose_outside_context", "compose_service_missing", "secrets_not_rendered",
+                          "context_not_git", "context_too_large", "deploy_failed", "health_timeout", "ingress_unreachable", "lock_held",
+                          "lock_timeout", "status_update_failed", "internal_error"]},
+        "message": {"type": "string", "maxLength": 300},
+        "retryable": {"type": "boolean"},
+        "remedy": {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": ["kind", "command", "description"],
+          "properties": {
+            "kind": {"enum": ["retry", "operator", "fix_input", "none"]},
+            "command": {"type": ["string", "null"], "maxLength": 600},
+            "description": {"type": "string", "maxLength": 300}
+          }
+        },
+        "context": {"type": "object", "additionalProperties": {"type": ["string", "array", "integer", "null"]}}
+      }
+    }
+  }
+}
