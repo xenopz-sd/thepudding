@@ -1,0 +1,17 @@
+{
+ "shape": "workstation-networkmanager",
+ "description": "The read-only probes of scripts/installer/workstation_network.py on the owner's workstation (elementary OS 8, NetworkManager 1.46.0, systemd-resolved, dnsmasq-base 2.91 only), recorded on 2026-12-14 (workstation-networking phase 0.2). Addresses are documentation placeholders (192.0.2.x for the LAN), the UUID is a placeholder; the keys and value forms are real.",
+ "nmcli_running": "running\n",
+ "nmcli_permissions": "org.freedesktop.NetworkManager.checkpoint-rollback:auth\norg.freedesktop.NetworkManager.enable-disable-connectivity-check:yes\norg.freedesktop.NetworkManager.enable-disable-network:yes\norg.freedesktop.NetworkManager.enable-disable-statistics:yes\norg.freedesktop.NetworkManager.enable-disable-wifi:yes\norg.freedesktop.NetworkManager.enable-disable-wimax:yes\norg.freedesktop.NetworkManager.enable-disable-wwan:yes\norg.freedesktop.NetworkManager.network-control:yes\norg.freedesktop.NetworkManager.reload:auth\norg.freedesktop.NetworkManager.settings.modify.global-dns:auth\norg.freedesktop.NetworkManager.settings.modify.hostname:auth\norg.freedesktop.NetworkManager.settings.modify.own:yes\norg.freedesktop.NetworkManager.settings.modify.system:yes\norg.freedesktop.NetworkManager.sleep-wake:no\norg.freedesktop.NetworkManager.wifi.scan:yes\norg.freedesktop.NetworkManager.wifi.share.open:yes\norg.freedesktop.NetworkManager.wifi.share.protected:yes\n",
+ "route_get_host": [{"dst": "192.0.2.69", "dev": "enp86s0", "prefsrc": "192.0.2.219", "flags": [], "uid": 1000, "cache": []}],
+ "device_show": "GENERAL.DEVICE:enp86s0\nGENERAL.STATE:100 (connected)\nGENERAL.CONNECTION:Wired connection 1\n",
+ "device_show_unmanaged": "GENERAL.DEVICE:veth0629d52\nGENERAL.STATE:10 (unmanaged)\nGENERAL.CONNECTION:\n",
+ "active_connections": "00000000-0000-4000-8000-000000000001:enp86s0:802-3-ethernet\n00000000-0000-4000-8000-000000000002:docker0:bridge\n00000000-0000-4000-8000-000000000003:lo:loopback\n",
+ "ipv4_routes": "10.0.0.0/16 192.0.2.107\n",
+ "resolv_conf_target": "/run/systemd/resolve/stub-resolv.conf",
+ "resolved_drop_ins": {
+  "citadel-lab-dns.conf": "[Resolve]\nDNS=10.0.20.25\nDomains=~lab.meridian.test\n",
+  "platform-dns.conf": "[Resolve]\nDNS=10.0.20.25\nDomains=~lab.thepudding.eu\n"
+ },
+ "sudo_n_true": "sudo: a password is required\n"
+}

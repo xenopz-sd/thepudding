@@ -181,10 +181,14 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after the `auth list` subcommand, before positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'auth', 'list']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
-         + ['-format=json'] }}
+         + ['-format=json']) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_auth_list
   no_log: "{{ openbao_no_log }}"   # exec env carries the platform-admin token
   check_mode: false
@@ -224,10 +228,14 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after the `auth enable` subcommand, before positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'auth', 'enable']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
-         + ['-path=' ~ openbao_approle_mount_path, 'approle'] }}
+         + ['-path=' ~ openbao_approle_mount_path, 'approle']) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_approle_enable
   no_log: "{{ openbao_no_log }}"
   changed_when: openbao_approle_enable.rc == 0
@@ -253,10 +261,14 @@
 - name: "3 — Re-read enabled auth methods after enabling approle/ (verify, Req 1.2)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'auth', 'list']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
-         + ['-format=json'] }}
+         + ['-format=json']) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_auth_list_verify
   no_log: "{{ openbao_no_log }}"
   check_mode: false
@@ -317,10 +329,14 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after the `policy read` subcommand, before positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'policy', 'read']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
-         + ['-format=json', openbao_project_policy_name] }}
+         + ['-format=json', openbao_project_policy_name]) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_policy_read
   no_log: "{{ openbao_no_log }}"
   check_mode: false
@@ -368,11 +384,15 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after the bare `read` subcommand, before positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'read']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
          + ['-format=json',
-            'auth/' ~ openbao_approle_mount_path ~ '/role/' ~ openbao_workload_role_name] }}
+            'auth/' ~ openbao_approle_mount_path ~ '/role/' ~ openbao_workload_role_name]) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_workload_role_read
   no_log: "{{ openbao_no_log }}"
   check_mode: false
@@ -433,18 +453,21 @@
     # token_type 'service' makes the issued token RENEWABLE (distinct from the
     # sibling <slug>-ci role which is non-renewable with a <=3600 ceiling, Req 2.4).
     argv: >-
-      {{ ['docker', 'exec', '-i', '-e', 'BAO_TOKEN=' ~ openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'write']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
          + ['auth/' ~ openbao_approle_mount_path ~ '/role/' ~ openbao_workload_role_name,
-            '-'] }}
-    stdin: >-
-      {{ {'token_policies': [openbao_project_policy_name],
-          'token_ttl': (openbao_workload_token_ttl | int),
-          'token_max_ttl': (openbao_workload_token_max_ttl | int),
-          'token_type': 'service',
-          'secret_id_ttl': (openbao_workload_secret_id_ttl | int),
-          'secret_id_num_uses': (openbao_workload_secret_id_num_uses | int)} | to_json }}
+            '-']) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+      {{ ({'token_policies': [openbao_project_policy_name],
+             'token_ttl': (openbao_workload_token_ttl | int),
+             'token_max_ttl': (openbao_workload_token_max_ttl | int),
+             'token_type': 'service',
+             'secret_id_ttl': (openbao_workload_secret_id_ttl | int),
+             'secret_id_num_uses': (openbao_workload_secret_id_num_uses | int)} | to_json) }}
   register: openbao_workload_role_write
   no_log: "{{ openbao_no_log }}"
   changed_when: openbao_workload_role_write.rc == 0
@@ -470,11 +493,15 @@
 - name: "3 — Re-read the Workload_AppRole after write (verify contract, Req 2.1/2.2)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'read']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
          + ['-format=json',
-            'auth/' ~ openbao_approle_mount_path ~ '/role/' ~ openbao_workload_role_name] }}
+            'auth/' ~ openbao_approle_mount_path ~ '/role/' ~ openbao_workload_role_name]) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_workload_role_verify
   no_log: "{{ openbao_no_log }}"
   check_mode: false
@@ -534,12 +561,16 @@
 - name: "3 — Read the Workload_AppRole Role_ID (non-secret, Req 3.1)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'read']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
          + ['-format=json',
             'auth/' ~ openbao_approle_mount_path ~ '/role/'
-            ~ openbao_workload_role_name ~ '/role-id'] }}
+            ~ openbao_workload_role_name ~ '/role-id']) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_workload_role_id_read
   # The exec env still carries the admin token, so no_log protects THAT — the
   # Role_ID itself is non-secret and is extracted into a plain fact below.
@@ -588,14 +619,18 @@
     # usage TTL + num-uses metadata. `-tls-skip-verify` after `write`, before
     # positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'write']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
          + ['-f', '-format=json',
             'auth/' ~ openbao_approle_mount_path ~ '/role/'
             ~ openbao_workload_role_name ~ '/secret-id',
             'ttl=' ~ (openbao_workload_secret_id_ttl | int),
-            'num_uses=' ~ (openbao_workload_secret_id_num_uses | int)] }}
+            'num_uses=' ~ (openbao_workload_secret_id_num_uses | int)]) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_workload_secret_id_mint
   no_log: "{{ openbao_no_log }}"   # the response body CARRIES the Secret_ID
   check_mode: false

@@ -16,18 +16,19 @@ import pytest
 import yaml
 
 from fake_bao import TOKEN, make_fake_docker
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
 
 REPO = Path(__file__).resolve().parents[2]
 ROLES = REPO / "ansible" / "roles"
-ANSIBLE = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
-needs_ansible = pytest.mark.skipif(not ANSIBLE.exists(), reason="ansible-playbook is not in the venv")
+ANSIBLE = ansible_bin.path()
+needs_ansible = ansible_bin.needs_ansible
 
 
 def play(tmp_path: Path, tasks: list, extra: dict, env: dict) -> subprocess.CompletedProcess:
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "ansible.cfg").write_text("[defaults]\nlocalhost_warning=False\n", encoding="utf-8")
     (tmp_path / "play.yml").write_text(yaml.safe_dump([{"hosts": "localhost", "connection": "local", "gather_facts": False,
-                                                         "tasks": tasks}]), encoding="utf-8")
+                                                         "tasks": [{"ansible.builtin.import_role": {"name": "platform_address"}}, *tasks]}]), encoding="utf-8")  # the index first, as every real play
     env = {**env, "ANSIBLE_CONFIG": str(tmp_path / "ansible.cfg"), "ANSIBLE_NOCOLOR": "1", "ANSIBLE_ROLES_PATH": str(ROLES)}
     return subprocess.run([str(ANSIBLE), "-i", "localhost,", str(tmp_path / "play.yml"), "-e", json.dumps(extra)],
                           capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
@@ -118,26 +119,34 @@ def test_the_sso_org_teardown_deletes_the_org_and_its_oidc_records(tmp_path):
 
 # --- consumer_clean_slate: the DB credential record and the residue gate ------------------------------------------------------
 
-def gate_tasks() -> list:
+def gate_tasks(first: str = "Clean-Slate | Remove the project DB's credential record (after the DB was destroyed, no_log)") -> list:
     tasks = yaml.safe_load((ROLES / "consumer_clean_slate" / "tasks" / "main.yml").read_text(encoding="utf-8"))
     names = [t.get("name", "") for t in tasks]
-    start = names.index("Clean-Slate | Remove the project DB's credential record (after the DB was destroyed, no_log)")
+    start = names.index(first)
     end = names.index("Clean-Slate | GATE — no OpenBao residue of the slug (a denied read fails closed)")
     return tasks[start:end + 1]
 
 
 GATE = {"project_slug": "x", "consumer_manifest": {"database": {}}, "openbao_addr": "10.0.20.10", "consumer_openbao_admin_token": TOKEN,
         "consumer_cs_openbao_primary_host": "localhost", "consumer_cs_bridge_connection": "local",
-        "consumer_cs_bridge_container": "openbao-openbao-1", "consumer_cs_tls_self_signed": False}
+        "consumer_cs_scope": {"openbao": {"action": "run", "reason": "installed"}, "db": {"action": "run", "reason": "the guest exists"}},
+        "consumer_cs_bridge_container": "openbao-openbao-1", "consumer_cs_tls_self_signed": False,
+        "consumer_cs_project_tree_purge_script": yaml.safe_load(
+            (ROLES / "consumer_clean_slate" / "defaults" / "main.yml").read_text(encoding="utf-8"))["consumer_cs_project_tree_purge_script"]}
+# The residue gate alone (from its read-back), so a record the KV-tree purge would remove still shows the gate names it.
+READ_BACK = "Clean-Slate | Read back what the slug may have left in OpenBao (read-only, no_log)"
 
 
 @needs_ansible
 def test_the_db_credential_record_goes_and_the_gate_passes_on_a_clean_slug(tmp_path):
     fake = make_fake_docker(tmp_path)
-    fake.seed({"secret/proj-x/postgres": {"app_password": "p"}, "secret/proj-y/postgres": {"app_password": "q"}})
+    fake.seed({"secret/proj-x/postgres": {"app_password": "p"}, "secret/proj-x/first-user": {"password": "f"},
+               "secret/proj-x/zitadel/oidc/web": {"c": 1}, "secret/proj-y/postgres": {"app_password": "q"},
+               "secret/proj-x2/postgres": {"app_password": "r"}, "secret/proj-shared-zitadel/zitadel": {"k": 1}})
     proc = play(tmp_path, gate_tasks(), GATE, fake.env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "secret/proj-x/postgres" not in fake.store and "secret/proj-y/postgres" in fake.store
+    left = {k for k in fake.store if k.startswith("secret/")}
+    assert left == {"secret/proj-y/postgres", "secret/proj-x2/postgres", "secret/proj-shared-zitadel/zitadel"}, left
 
 
 @needs_ansible
@@ -147,7 +156,7 @@ def test_the_db_credential_record_goes_and_the_gate_passes_on_a_clean_slug(tmp_p
 def test_the_gate_names_what_survives(tmp_path, residue):
     fake = make_fake_docker(tmp_path)
     fake.seed(residue)
-    proc = play(tmp_path, gate_tasks(), GATE, fake.env)
+    proc = play(tmp_path, gate_tasks(READ_BACK), GATE, fake.env)
     assert proc.returncode != 0 and "residue" in proc.stdout
 
 

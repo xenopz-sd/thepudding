@@ -28,15 +28,15 @@ from consumer_derivation import (
 
 def test_dronefleet_vlan100_index0_is_dot_10():
     # dronefleet, VLAN 100, host_index 0 -> 10.0.100.10 (design's worked example).
-    assert consumer_db_host_ip(100, 0) == "10.0.100.10"
+    assert consumer_db_host_ip(100, 0, platform_index=0) == "10.0.100.10"
 
 
 def test_vlan100_index1_is_dot_11():
-    assert consumer_db_host_ip(100, 1) == "10.0.100.11"
+    assert consumer_db_host_ip(100, 1, platform_index=0) == "10.0.100.11"
 
 
 def test_vlan101_index0_is_dot_10():
-    assert consumer_db_host_ip(101, 0) == "10.0.101.10"
+    assert consumer_db_host_ip(101, 0, platform_index=0) == "10.0.101.10"
 
 
 def test_host_ip_reuses_shared_netfoundation_symbol():
@@ -46,12 +46,12 @@ def test_host_ip_reuses_shared_netfoundation_symbol():
     from netfoundation.derivation import host_ip as shared_host_ip
 
     assert consumer_derivation.host_ip is shared_host_ip
-    assert consumer_db_host_ip(102, 5) == shared_host_ip(102, 5)
+    assert consumer_db_host_ip(102, 5, platform_index=0) == shared_host_ip(102, 5, platform_index=0)
 
 
 def test_host_ip_exhaustion_surfaces_shared_error():
     with pytest.raises(HostAddressExhaustionError):
-        consumer_db_host_ip(100, 245)  # 10 + 245 = 255 > 254
+        consumer_db_host_ip(100, 245, platform_index=0)  # 10 + 245 = 255 > 254
 
 
 # --- State-name golden examples (Requirement 3.5) ------------------------

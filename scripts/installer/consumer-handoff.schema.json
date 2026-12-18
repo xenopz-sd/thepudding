@@ -913,11 +913,19 @@
           }
         },
         "default_role": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "pattern": "^[A-Za-z0-9_.:-]{1,200}$"
+          "description": "The default role key of the project; null when the manifest does not set one (untouched); false when the manifest removed the platform-owned default-role grant.",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,200}$"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "const": false
+            }
+          ]
         },
         "project_role_assertion": {
           "type": "boolean"

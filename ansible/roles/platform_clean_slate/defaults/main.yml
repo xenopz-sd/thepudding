@@ -229,6 +229,10 @@ platform_clean_slate_shared_vlan_id: 20
 # requested without it, before any host mutation. Not needed on the normal
 # bring-up path.
 platform_clean_slate_proxmox_host: ""
+# Opt-in (-e platform_clean_slate_revoke_host_access=true): after the teardown, revoke the installer's API
+# token on the Proxmox host (`pveum user token remove`) and remove PROXMOX_API_TOKEN from the cluster env
+# file. Off by default: the token stays valid after a teardown (another clone on the same host may use it).
+platform_clean_slate_revoke_host_access: false
 
 # --- Fabric destroy credential + Terraform env (step (e)) -------------------- #
 # The helper that resolves + validates cluster.env into the canonical TF_VAR_*
@@ -254,8 +258,13 @@ platform_clean_slate_proxmox_validate_certs: false
 # drift.
 platform_clean_slate_tf_env:
   TF_VAR_proxmox_endpoint: "{{ platform_cs_proxmox_endpoint | default('') }}"
-  TF_VAR_proxmox_api_token: "{{ platform_cs_proxmox_api_token | default('') }}"
+  # The platform index N of 10.<N>.<vlan>.<host> (platform-address-plan R4), set by the platform_address role.
+  TF_VAR_platform_index: "{{ platform_index }}"
   TF_VAR_proxmox_insecure: "{{ (not (platform_clean_slate_proxmox_validate_certs | bool)) | lower }}"
+# The Proxmox API token for the same terraform runs. It reaches terraform on stdin (read into
+# TF_VAR_proxmox_api_token by the `sh -c` prefix of each terraform task), never in its environment:
+# Ansible puts an `environment:` value on the target's `sh -c` command line.
+platform_clean_slate_tf_proxmox_api_token: "{{ platform_cs_proxmox_api_token | default('') }}"
 
 # --- Registry served-VLAN context emitter (step (c)) ------------------------- #
 # The registry desired-state emitter (the one reader of truth for the served

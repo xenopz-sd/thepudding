@@ -194,7 +194,7 @@ class TestPlan:
             init = _first(after["initialization"])
             assert init["hostname"] == f"svc03-{_VLAN}-0{inst}"
             assert _first(_first(init["ip_config"])["ipv4"])["address"] == f"{_SUBNET[10 + idx]}/24"
-            assert after["tags"] == ["proj-shared-garage"]
+            assert after["tags"] == ["proj-shared-garage", "thepudding-n0"]
             assert after["vm_id"] == _VLAN * 1000 + idx, "ADR-0022 deterministic VMID"
             nic = _first(after["network_interface"])
             assert nic["bridge"] == "p20" and not nic.get("vlan_id")

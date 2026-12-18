@@ -37,6 +37,22 @@
     sdn_gateway_iso_deny_mgmt_comment: >-
       sdn_gateway: DENY any -> management VLAN {{ sdn_gateway_management_vlan_id }} (managed)
     sdn_gateway_iso_deny_xproj_comment: "sdn_gateway: DENY cross-project VLAN -> VLAN (managed)"
+    # The desired source/destination of the cross-project DROP: every project VLAN (100-254), as one comma list.
+    sdn_gateway_iso_xproj_cidrs: "{{ sdn_gateway_project_vlan_cidrs | join(',') }}"
+- name: "Isolation | Find the managed cross-project rule and whether its coverage differs"
+  ansible.builtin.set_fact:
+    sdn_gateway_iso_xproj_rule: >-
+      {{ (sdn_gateway_iso_rules_raw.stdout | from_json
+          | selectattr('comment', 'defined')
+          | selectattr('comment', 'equalto', sdn_gateway_iso_deny_xproj_comment) | list | first) | default({}) }}
+- name: "Isolation | Decide whether the cross-project rule must be updated (order inside the lists is not drift)"
+  ansible.builtin.set_fact:
+    sdn_gateway_iso_xproj_drift: >-
+      {{ (sdn_gateway_iso_xproj_rule | length > 0)
+         and (((sdn_gateway_iso_xproj_rule.source | default('')).split(',') | map('trim') | select | sort | list)
+                != (sdn_gateway_project_vlan_cidrs | sort | list)
+              or ((sdn_gateway_iso_xproj_rule.dest | default('')).split(',') | map('trim') | select | sort | list)
+                != (sdn_gateway_project_vlan_cidrs | sort | list)) }}
 
 # --- DENY -> management VLAN (10) --------------------------------------------
 # Any source -> the management VLAN's /24 is DROPped. Placed as a standing rule;
@@ -51,7 +67,7 @@
       - "--enable=1"
       - "--type=in"
       - "--action=DROP"
-      - "--dest=10.0.{{ sdn_gateway_management_vlan_id }}.0/24"
+      - "--dest={{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_management_vlan_id }}.0/24"
       - "--comment={{ sdn_gateway_iso_deny_mgmt_comment }}"
   when: sdn_gateway_iso_deny_mgmt_comment not in sdn_gateway_iso_comments
   register: sdn_gateway_iso_deny_mgmt
@@ -60,11 +76,10 @@
 
 # --- DENY cross-project VLAN -> VLAN -----------------------------------------
 # Deny ROUTED (forward) traffic between per-project VLAN subnets. Per-project
-# VLANs are 100+ and address as 10.0.<vlan_id>.0/24 (NET-00 §3), so the whole
-# per-project space sits inside 10.0.128.0/17 (VLAN 128–254) plus 10.0.100.0/22
-# .. — rather than enumerate that irregular range, we DROP forward traffic within
-# the project supernet `{{ sdn_gateway_project_vlan_supernet }}` (default the
-# lower-half project range). This is a `forward`-type rule so it targets
+# VLANs are 100-254 and address as 10.0.<vlan_id>.0/24 (NET-00 §3); the rule's
+# source and destination are the CIDR list `sdn_gateway_project_vlan_cidrs`
+# that covers exactly that range (Proxmox accepts a comma-separated list of
+# networks in --source/--dest). This is a `forward`-type rule so it targets
 # guest<->guest ROUTED traffic only; it does NOT touch:
 #   - the admin -> served-VLAN ALLOW (an `in`-type rule to the host), nor
 #   - the shared-services VLAN (20, 10.0.20.0/24) — which is OUTSIDE the project
@@ -83,10 +98,27 @@
       - "--enable=1"
       - "--type=forward"
       - "--action=DROP"
-      - "--source={{ sdn_gateway_project_vlan_supernet }}"
-      - "--dest={{ sdn_gateway_project_vlan_supernet }}"
+      - "--source={{ sdn_gateway_iso_xproj_cidrs }}"
+      - "--dest={{ sdn_gateway_iso_xproj_cidrs }}"
       - "--comment={{ sdn_gateway_iso_deny_xproj_comment }}"
   when: sdn_gateway_iso_deny_xproj_comment not in sdn_gateway_iso_comments
   register: sdn_gateway_iso_deny_xproj
   changed_when: sdn_gateway_iso_deny_xproj.rc == 0
+  notify: Reload pve-firewall
+# An existing platform's rule with another coverage (the fixed 10.0.64.0/18 of
+# earlier releases) is updated IN PLACE at its position, so the rule keeps its
+# place in the rule order and no second rule appears. `plan` shows this update
+# (platform.isolation, warning isolation_rule_update) before apply runs it.
+- name: "Isolation | Update the cross-project rule's coverage to every project VLAN (pvesh)"
+  ansible.builtin.command:
+    argv:
+      - sudo
+      - pvesh
+      - set
+      - "/cluster/firewall/rules/{{ sdn_gateway_iso_xproj_rule.pos }}"
+      - "--source={{ sdn_gateway_iso_xproj_cidrs }}"
+      - "--dest={{ sdn_gateway_iso_xproj_cidrs }}"
+  when: sdn_gateway_iso_xproj_drift | bool
+  register: sdn_gateway_iso_update_xproj
+  changed_when: sdn_gateway_iso_update_xproj.rc == 0
   notify: Reload pve-firewall

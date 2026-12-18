@@ -21,14 +21,16 @@
 - name: "Refresh | Mint a new secret_id with the refresh token (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_cr_container, 'bao', 'write']
          + (['-tls-skip-verify'] if (consumer_cr_tls_self_signed | bool) else [])
          + ['-field=secret_id', 'auth/approle/role/' ~ project_slug ~ '-workload/secret-id',
             'ttl=' ~ (consumer_manifest.secrets.secret_id_ttl | int),
-            'num_uses=' ~ (consumer_manifest.secrets.secret_id_num_uses | int)] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_cr_token.content | b64decode | trim }}"
+            'num_uses=' ~ (consumer_manifest.secrets.secret_id_num_uses | int)]) }}
+    stdin: |-
+      {{ (consumer_cr_token.content | b64decode | trim)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_cr_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_cr_connection }}"
@@ -88,11 +90,13 @@
 - name: "Refresh | Renew the refresh token (renew-self, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_cr_container, 'bao', 'token', 'renew']
-         + (['-tls-skip-verify'] if (consumer_cr_tls_self_signed | bool) else []) }}
-  environment:
-    BAO_TOKEN: "{{ consumer_cr_token.content | b64decode | trim }}"
+         + (['-tls-skip-verify'] if (consumer_cr_tls_self_signed | bool) else [])) }}
+    stdin: |-
+      {{ (consumer_cr_token.content | b64decode | trim)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_cr_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_cr_connection }}"

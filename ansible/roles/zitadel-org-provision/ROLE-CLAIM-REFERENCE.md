@@ -77,15 +77,15 @@ an **empty object** (or the claim is absent entirely — see Section 5).
 
 ### 2.1 Concrete example payload — flat form `[display-only]`
 
-A user who holds the `owner` and `collaborator` roles in the `proj-dronefleet`
+A user who holds the `owner` and `collaborator` roles in the `proj-acmefleet`
 organization:
 
 <!-- doctest: display-only -->
 ```json
 {
   "urn:zitadel:iam:org:project:roles": {
-    "owner":        { "277843019283456789": "proj-dronefleet.platform.example.test" },
-    "collaborator": { "277843019283456789": "proj-dronefleet.platform.example.test" }
+    "owner":        { "277843019283456789": "proj-acmefleet.platform.example.test" },
+    "collaborator": { "277843019283456789": "proj-acmefleet.platform.example.test" }
   }
 }
 ```
@@ -99,8 +99,8 @@ The same two roles, requested with the project-scoped scope for project ID
 ```json
 {
   "urn:zitadel:iam:org:project:277843019283456789:roles": {
-    "owner":        { "277843019283456789": "proj-dronefleet.platform.example.test" },
-    "collaborator": { "277843019283456789": "proj-dronefleet.platform.example.test" }
+    "owner":        { "277843019283456789": "proj-acmefleet.platform.example.test" },
+    "collaborator": { "277843019283456789": "proj-acmefleet.platform.example.test" }
   }
 }
 ```
@@ -115,7 +115,7 @@ The same two roles, requested with the project-scoped scope for project ID
 ```
 
 > The org ID / org domain values above are **illustrative placeholders**
-> (`277843019283456789`, `proj-dronefleet.platform.example.test`) — never real
+> (`277843019283456789`, `proj-acmefleet.platform.example.test`) — never real
 > tenant identifiers. The IDs you observe live will differ.
 
 ---

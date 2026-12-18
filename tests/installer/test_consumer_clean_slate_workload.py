@@ -26,6 +26,7 @@ Run:  ~/venv/devinfra/bin/pytest tests/installer/test_consumer_clean_slate_workl
 from pathlib import Path
 
 import pytest
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
 
 yaml = pytest.importorskip("yaml")
 
@@ -146,14 +147,17 @@ def _run_apply_artefact_removal(tmp_path: Path, fake, slug: str, creds: Path):
     import os
     import subprocess
 
-    ansible = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
-    if not ansible.exists():
-        pytest.skip("ansible-playbook is not in the venv")
+    ansible = ansible_bin.path()
+    if ansible_bin.find() is None and not ansible_bin.REQUIRED:
+        pytest.skip("ansible-playbook not found (THEPUDDING_ANSIBLE_PLAYBOOK, next to python, PATH, ~/venv/devinfra/bin)")
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "ansible.cfg").write_text("[defaults]\nlocalhost_warning=False\n", encoding="utf-8")
-    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": _apply_artefact_tasks()}]
+    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": [{"ansible.builtin.import_role": {"name": "platform_address"}}, *_apply_artefact_tasks()]}]  # the index first, as every real play
     (tmp_path / "play.yml").write_text(yaml.safe_dump(play), encoding="utf-8")
     extra = {
+        # teardown_scope's decision (an installed platform): every step of this slice runs
+        "consumer_cs_scope": {k: {"action": "run", "reason": "installed"} for k in ("openbao", "route", "usermgr", "org", "object_storage",
+                                                                                  "db", "workload")},
         "project_slug": slug, "consumer_cs_creds_dir": str(creds), "consumer_repo_root": str(tmp_path / "repo"), "openbao_addr": "10.0.20.10",
         "consumer_openbao_admin_token": "SENTINEL-admin-token-7c1d", "consumer_cs_openbao_primary_host": "localhost",
         "consumer_cs_bridge_connection": "local", "consumer_cs_bridge_container": "openbao-openbao-1",

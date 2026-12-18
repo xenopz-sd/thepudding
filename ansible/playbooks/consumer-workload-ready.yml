@@ -24,6 +24,9 @@
     project_slug: ""
     cluster_env_file: cluster.env
   roles:
+    # The platform index (-e platform_index=N from the orchestrator) sets the address
+    # prefix 10.<N> (platform-address-plan R5).
+    - role: platform_address
     # Docker CE and the Compose plugin, with the baseline hardening (ADR-0003). Idempotent.
     - role: common
     - role: consumer_ready_guest

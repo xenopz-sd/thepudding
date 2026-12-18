@@ -249,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--insecure", action="store_true", help="tolerate the dev self-signed cert")
     sub = ap.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint-usermgr", help=f"instance token ({INSTANCE_TOKEN_ENV})")
-    m.add_argument("--org", required=True, help="organization NAME, e.g. proj-dronefleet")
+    m.add_argument("--org", required=True, help="organization NAME, e.g. proj-acmefleet")
     m.add_argument("--user", default=DEFAULT_USERMGR_NAME)
     m.add_argument("--pat-days", type=int, default=DEFAULT_PAT_DAYS)
     m.add_argument("--have-secret", action="store_true", help="the PAT is already stored; do not re-mint")

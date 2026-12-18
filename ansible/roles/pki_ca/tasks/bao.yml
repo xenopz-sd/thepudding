@@ -5,18 +5,20 @@
 - name: "pki_ca | bao {{ pki_bao_args | join(' ') }}"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-i', '-e', 'BAO_ADDR=' ~ pki_ca_bao_addr, '-e', 'BAO_TOKEN']
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_ADDR=' ~ pki_ca_bao_addr, '-e', 'BAO_TOKEN']
          + (['-e', 'BAO_SKIP_VERIFY=true'] if (pki_ca_tls_skip_verify | bool) else [])
-         + [pki_ca_container, 'bao'] + pki_bao_args }}
-    stdin: "{{ pki_bao_stdin | default(omit) }}"
+         + [pki_ca_container, 'bao'] + pki_bao_args) }}
+    stdin: |-
+      {{ (pki_bao_token | default(pki_ca_admin_token))
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+      {{ pki_bao_stdin | default(omit) }}
   delegate_to: "{{ pki_ca_cli_host }}"
   vars:
     # The orchestrator play is `connection: local`; the delegated call must use SSH (P2).
     ansible_connection: ssh
     ansible_user: "{{ pki_ca_cli_user }}"
     ansible_python_interpreter: "{{ pki_ca_cli_python }}"
-  environment:
-    BAO_TOKEN: "{{ pki_bao_token | default(pki_ca_admin_token) }}"
   register: pki_bao_result
   changed_when: false
   failed_when: false

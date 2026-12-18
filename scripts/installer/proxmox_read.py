@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only Proxmox API reads for the apply launcher in local mode (consumer-local-mode LM-REG-02, LM-VLAN-01, LM-INS-02).
 
-Three GET calls, nothing else: the API version, the SDN VNets, and the guests of the cluster with their tags. The API token is read
+Four GET calls, nothing else: the API version, the SDN VNets, the guests of the cluster with their tags, and the cluster firewall rules. The API token is read
 from the cluster env file by name, sent in the ``Authorization`` header and never logged, returned or put on an argv. Certificate
 verification follows the consumer preflight (``consumer_validate_certs: false``: the Proxmox API uses its own self-signed
 certificate on a throwaway cluster).
@@ -11,6 +11,7 @@ A guest's VMID is ``vlan_id * 1000 + host_index`` (ADR-0022), so the guests of a
 """
 from __future__ import annotations
 import json
+import re
 import ssl
 import urllib.error
 import urllib.request
@@ -48,10 +49,11 @@ def urllib_transport(url: str, headers: Mapping[str, str]) -> tuple[int, Any]:
 
 
 class ProxmoxRead:
-    def __init__(self, env: Mapping[str, str], transport: Transport = urllib_transport):
+    def __init__(self, env: Mapping[str, str], transport: Transport | None = None):
         self._base = endpoint.canonical_base(env.get("PROXMOX_ENDPOINT") or "")
         self._token = (env.get("PROXMOX_API_TOKEN") or "").strip()
-        self._transport = transport
+        # Looked up here, not bound at definition, so the offline tests can take the network away (tests/installer/conftest.py).
+        self._transport = transport or urllib_transport
 
     @property
     def has_token(self) -> bool:
@@ -71,6 +73,25 @@ class ProxmoxRead:
 
     def vnets(self) -> list[str]:
         return sorted(str(v.get("vnet")) for v in (self._get("/cluster/sdn/vnets") or []) if isinstance(v, dict) and v.get("vnet"))
+
+    def firewall_rules(self) -> list[dict[str, Any]]:
+        """The cluster firewall rules (``GET /cluster/firewall/rules``): the isolation rule of ``plan`` and ``status`` (platform-address-plan R9a)."""
+        return [r for r in (self._get("/cluster/firewall/rules") or []) if isinstance(r, dict)]
+
+    def vnet_subnets(self, vnet: str) -> list[str]:
+        """The CIDRs of a VNet's subnets (``GET /cluster/sdn/vnets/<vnet>/subnets``): ``p20``'s tells the installed platform's index
+        (platform-address-plan R7). The CIDR is read from ``cidr``, or from the subnet id ``<zone>-<address>-<prefix>`` without it."""
+        out = []
+        for item in self._get(f"/cluster/sdn/vnets/{vnet}/subnets") or []:
+            if not isinstance(item, dict):
+                continue
+            cidr = item.get("cidr")
+            if not cidr:
+                match = re.search(r"(\d+\.\d+\.\d+\.\d+)-(\d+)$", str(item.get("subnet") or ""))
+                cidr = f"{match.group(1)}/{match.group(2)}" if match else None
+            if cidr:
+                out.append(str(cidr))
+        return sorted(out)
 
     def guests(self) -> list[Guest]:
         out = []

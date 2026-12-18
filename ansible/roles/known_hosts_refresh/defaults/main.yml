@@ -9,4 +9,8 @@ khr_marker_prefix: ""
 # Fail when an address returns no key within the timeout (the service installers); the consumer flow tolerates it.
 khr_fail_unreachable: true
 khr_timeout: 30
-khr_known_hosts: "{{ ansible_env.HOME }}/.ssh/known_hosts"
+# The known_hosts file. Empty (the default): per platform, from the address: a guest at
+# 10.<N>.x.y keeps its keys in ~/.ssh/known_hosts.d/thepudding-<N> (the managed SSH block and
+# the inventories' ansible_ssh_common_args name the same file), so a platform's teardown
+# removes them with the file. Any other address uses ~/.ssh/known_hosts. Set it to force one file.
+khr_known_hosts: ""

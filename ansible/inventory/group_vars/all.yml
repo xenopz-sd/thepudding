@@ -1,0 +1,9 @@
+---
+# Every host of every inventory in ansible/inventory/, the dynamically added ones too.
+# A guest at 10.<N>.x.y keeps its host keys in its platform's own known_hosts file (fix MR !264), the file the
+# known_hosts_refresh role writes and the platform's teardown removes; any other host (localhost, the Proxmox host)
+# keeps ssh's default. ssh expands the tilde.
+ansible_ssh_common_args: >-
+  {{ ('-o UserKnownHostsFile=~/.ssh/known_hosts.d/thepudding-'
+      ~ (ansible_host | default(inventory_hostname)).split('.')[1])
+     if (ansible_host | default(inventory_hostname) | string) is match('^10\.[0-9]+\.[0-9]+\.[0-9]+$') else '' }}

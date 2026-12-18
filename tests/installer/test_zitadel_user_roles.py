@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 import zitadel_user_provision as up
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO = Path(__file__).resolve().parents[2]
 _R = _REPO / "ansible/roles"
@@ -121,8 +122,10 @@ def test_mint_is_gated_so_a_converged_rerun_does_not_remint():
 def test_mint_uses_the_instance_token_only_for_the_mint_and_passes_it_by_env():
     tasks = _tasks("zitadel-org-provision", "tasks", "usermgr_mint.yml")
     mint = _by(tasks, "Mint/converge the per-org ORG_USER_MANAGER machine user")
-    assert mint["environment"] == {"ZITADEL_PROVISION_TOKEN": "{{ zop_provision_token }}"}
-    argv_text = json.dumps(mint["ansible.builtin.command"]["argv"])
+    # By stdin into the helper's environment, never `environment:` (token-not-on-argv).
+    assert "environment" not in mint
+    assert secret_stdin.stdin_value(mint, "ZITADEL_PROVISION_TOKEN") == "{{ zop_provision_token }}"
+    argv_text = json.dumps(secret_stdin.inner_argv(mint))
     assert "zop_provision_token" not in argv_text, "never on argv"
 
 
@@ -148,8 +151,12 @@ def test_create_reads_the_pat_from_openbao_and_the_password_from_the_environment
     assert read["no_log"] is True and read["failed_when"] is False
     run = _by(tasks, "Create the human user in org")
     assert run["no_log"] is True
-    assert set(run["environment"]) == {"ZITADEL_USERMGR_TOKEN", "ZITADEL_NEW_USER_PASSWORD"}
-    argv = run["ansible.builtin.command"]["argv"]
+    # Both reach the helper's environment from stdin, never from `environment:` (token-not-on-argv).
+    assert "environment" not in run
+    assert secret_stdin.stdin_names(run) == ["ZITADEL_USERMGR_TOKEN", "ZITADEL_NEW_USER_PASSWORD"]
+    assert "zup_pat_read" in secret_stdin.stdin_value(run, "ZITADEL_USERMGR_TOKEN")
+    assert "zup_new_user_password" in secret_stdin.stdin_value(run, "ZITADEL_NEW_USER_PASSWORD")
+    argv = secret_stdin.inner_argv(run)
     assert "zup_new_user_password" not in argv and "ZITADEL_NEW_USER_PASSWORD" not in argv, "the password is env-only"
     assert "zup_pat_read" not in argv and "ZITADEL_USERMGR_TOKEN" not in argv, "the PAT is env-only"
     pw = _by(tasks, "Bind the new user's initial password from the environment")
@@ -165,8 +172,9 @@ def test_create_fails_fast_without_a_pat_and_names_the_path():
 def test_teardown_removes_machine_user_and_secret_and_gates_on_no_residue():
     tasks = _tasks("zitadel-user-provision", "tasks", "teardown.yml")
     rm = _by(tasks, "Delete the org's user-manager machine user")
-    assert "remove-usermgr" in rm["ansible.builtin.command"]["argv"]
-    assert rm["environment"] == {"ZITADEL_PROVISION_TOKEN": "{{ zup_iam_token }}"}
+    assert "remove-usermgr" in secret_stdin.inner_argv(rm)
+    assert "environment" not in rm
+    assert secret_stdin.stdin_value(rm, "ZITADEL_PROVISION_TOKEN") == "{{ zup_iam_token }}"
     sec = _by(tasks, "Delete the user-manager secret from OpenBao")
     assert "metadata" in sec["ansible.builtin.command"]["argv"] and "delete" in sec["ansible.builtin.command"]["argv"]
     gate = _by(tasks, "GATE")
@@ -191,7 +199,7 @@ def test_role_defaults_carry_no_secret_and_action_defaults_to_create():
 
 def test_playbook_runs_the_role_on_localhost():
     play = _y(_REPO / "ansible/playbooks/zitadel-user-provision.yml")[0]
-    assert play["hosts"] == "localhost" and play["roles"] == ["zitadel-user-provision"]
+    assert play["hosts"] == "localhost" and play["roles"] == [{"role": "platform_address"}, "zitadel-user-provision"]
 
 
 # --------------------------------------------------------------------------- #
@@ -207,7 +215,11 @@ def test_consumer_clean_slate_composes_the_teardown_for_sso_projects_with_openba
     assert any("openbao_addr" in w for w in t["when"])
     d = _y(_R / "consumer_clean_slate/defaults/main.yml")
     assert d["consumer_cs_usermgr_teardown_strict"] is True, "strict by default: no silent residue"
-    assert "consumer_cs_usermgr_teardown_strict | bool" in " ".join(t["failed_when"])
+    # The run itself never fails; tasks/child_failure.yml judges it with a redacted summary and this teardown's strictness.
+    assert t["failed_when"] is False
+    summary = _by(tasks, "Summarise a failed user-manager identity teardown")
+    assert summary["ansible.builtin.include_tasks"] == "child_failure.yml"
+    assert "consumer_cs_usermgr_teardown_strict | bool" in summary["vars"]["consumer_cs_child_strict"]
 
 
 def test_consumer_clean_slate_never_calls_zitadel_or_bao_directly_for_this():

@@ -1,0 +1,298 @@
+{
+  "cluster_env": {
+    "conflicts": [],
+    "missing": [],
+    "resolved_keys": [
+      "TF_VAR_openbao_datastore_id",
+      "TF_VAR_openbao_template_file_id",
+      "TF_VAR_proxmox_api_token",
+      "TF_VAR_proxmox_endpoint",
+      "TF_VAR_proxmox_node_name"
+    ]
+  },
+  "consumer_derivation": {
+    "100/0": "10.0.100.10",
+    "100/1": "10.0.100.11",
+    "20/5": "10.0.20.15",
+    "254/1": "10.0.254.11"
+  },
+  "derivation": {
+    "10": {
+      "gateway": "10.0.10.1",
+      "hosts": {
+        "0": "10.0.10.10",
+        "1": "10.0.10.11",
+        "100": "10.0.10.110",
+        "244": "10.0.10.254",
+        "9": "10.0.10.19"
+      },
+      "subnet": "10.0.10.0/24"
+    },
+    "100": {
+      "gateway": "10.0.100.1",
+      "hosts": {
+        "0": "10.0.100.10",
+        "1": "10.0.100.11",
+        "100": "10.0.100.110",
+        "244": "10.0.100.254",
+        "9": "10.0.100.19"
+      },
+      "subnet": "10.0.100.0/24"
+    },
+    "101": {
+      "gateway": "10.0.101.1",
+      "hosts": {
+        "0": "10.0.101.10",
+        "1": "10.0.101.11",
+        "100": "10.0.101.110",
+        "244": "10.0.101.254",
+        "9": "10.0.101.19"
+      },
+      "subnet": "10.0.101.0/24"
+    },
+    "127": {
+      "gateway": "10.0.127.1",
+      "hosts": {
+        "0": "10.0.127.10",
+        "1": "10.0.127.11",
+        "100": "10.0.127.110",
+        "244": "10.0.127.254",
+        "9": "10.0.127.19"
+      },
+      "subnet": "10.0.127.0/24"
+    },
+    "128": {
+      "gateway": "10.0.128.1",
+      "hosts": {
+        "0": "10.0.128.10",
+        "1": "10.0.128.11",
+        "100": "10.0.128.110",
+        "244": "10.0.128.254",
+        "9": "10.0.128.19"
+      },
+      "subnet": "10.0.128.0/24"
+    },
+    "20": {
+      "gateway": "10.0.20.1",
+      "hosts": {
+        "0": "10.0.20.10",
+        "1": "10.0.20.11",
+        "100": "10.0.20.110",
+        "244": "10.0.20.254",
+        "9": "10.0.20.19"
+      },
+      "subnet": "10.0.20.0/24"
+    },
+    "200": {
+      "gateway": "10.0.200.1",
+      "hosts": {
+        "0": "10.0.200.10",
+        "1": "10.0.200.11",
+        "100": "10.0.200.110",
+        "244": "10.0.200.254",
+        "9": "10.0.200.19"
+      },
+      "subnet": "10.0.200.0/24"
+    },
+    "254": {
+      "gateway": "10.0.254.1",
+      "hosts": {
+        "0": "10.0.254.10",
+        "1": "10.0.254.11",
+        "100": "10.0.254.110",
+        "244": "10.0.254.254",
+        "9": "10.0.254.19"
+      },
+      "subnet": "10.0.254.0/24"
+    },
+    "30": {
+      "gateway": "10.0.30.1",
+      "hosts": {
+        "0": "10.0.30.10",
+        "1": "10.0.30.11",
+        "100": "10.0.30.110",
+        "244": "10.0.30.254",
+        "9": "10.0.30.19"
+      },
+      "subnet": "10.0.30.0/24"
+    },
+    "99": {
+      "gateway": "10.0.99.1",
+      "hosts": {
+        "0": "10.0.99.10",
+        "1": "10.0.99.11",
+        "100": "10.0.99.110",
+        "244": "10.0.99.254",
+        "9": "10.0.99.19"
+      },
+      "subnet": "10.0.99.0/24"
+    }
+  },
+  "endpoints": {
+    "platform_view": {
+      "dns": {
+        "availability": "available",
+        "data": {
+          "resolver": {
+            "host": "10.0.20.25",
+            "port": 53
+          },
+          "zone": "lab.example.test"
+        },
+        "notes": [
+          "dns_not_used_by_containers_in_dev"
+        ],
+        "remedy": null
+      },
+      "mail": {
+        "availability": "available",
+        "data": {
+          "environments": [
+            "dev"
+          ],
+          "smtp": {
+            "host": "10.0.20.21",
+            "port": 1025
+          },
+          "ui": {
+            "url": "https://mail.lab.example.test"
+          }
+        },
+        "notes": [],
+        "remedy": null
+      },
+      "observability": {
+        "availability": "available",
+        "data": {
+          "grafana": {
+            "url": "https://grafana.lab.example.test"
+          },
+          "loki": {
+            "host": "10.0.20.20",
+            "port": 3100,
+            "protocol": "http",
+            "scope": "internal"
+          },
+          "prometheus": {
+            "host": "10.0.20.18",
+            "port": 9090,
+            "protocol": "http",
+            "scope": "internal"
+          }
+        },
+        "notes": [
+          "no_per_project_scrape_or_log_shipping"
+        ],
+        "remedy": null
+      },
+      "pki": {
+        "availability": "available",
+        "data": {
+          "ca_bundle": {
+            "control_node_path": ".pki/platform-root-ca.pem",
+            "guest_path": "/usr/local/share/ca-certificates/platform-root-ca.crt"
+          },
+          "trust_mode": "platform_ca"
+        },
+        "notes": [],
+        "remedy": null
+      },
+      "reverse_proxy": {
+        "availability": "available",
+        "data": {
+          "ingress": {
+            "host": "10.0.20.12",
+            "port": 443
+          },
+          "tls": "platform_ca",
+          "wildcard": "*.lab.example.test"
+        },
+        "notes": [],
+        "remedy": null
+      }
+    },
+    "probe_targets": [
+      [
+        "10.0.20.12",
+        443
+      ],
+      [
+        "10.0.20.25",
+        53
+      ],
+      [
+        "10.0.20.18",
+        9090
+      ],
+      [
+        "10.0.20.21",
+        1025
+      ]
+    ]
+  },
+  "install_remedies": {
+    "PLATFORM_RANGE": "10.0.0.0/16",
+    "missing": {
+      "code": "workstation_route_missing",
+      "command": "sudo ip route add 10.0.0.0/16 via 192.0.2.1",
+      "description": "no route to the gateway The workstation cannot add the route itself: NetworkManager does not allow settings.modify.system without a password, and the workstation helper is not installed. Run the one-time workstation setup (it needs your sudo password, once), then run apply again.",
+      "exit": 2
+    },
+    "overlap": {
+      "code": "workstation_route_missing",
+      "command": "sudo ip route add 10.0.20.0/24 via 192.0.2.1",
+      "description": "VLAN 20: traffic goes via 10.8.0.1 on tun0. Another route overlaps the range The workstation cannot add the route itself: NetworkManager does not allow settings.modify.system without a password, and the workstation helper is not installed. Run the one-time workstation setup (it needs your sudo passw",
+      "exit": 2
+    }
+  },
+  "route_check": {
+    "evaluate/140/direct": [
+      false,
+      "VLAN 140: traffic to 10.0.140.1 goes directly on wg0, not via the Proxmox host 192.0.2.7. Another route (often a VPN claiming 10.0.0.0/16) overlaps the platform range, so every guest on this VLAN would be unreachable. Disconnect it, or add a more specific route that wins over a /16: `sudo ip route add 10.0.140.0/24 via 192.0.2.7` (WS-C64)."
+    ],
+    "evaluate/140/none": [
+      false,
+      "no route to 10.0.140.1 (VLAN 140)"
+    ],
+    "evaluate/140/via_host": [
+      true,
+      "VLAN 140: 10.0.140.1 via the Proxmox host 192.0.2.7 (dev eth0)"
+    ],
+    "evaluate/140/via_other": [
+      false,
+      "VLAN 140: traffic to 10.0.140.1 goes via 192.0.2.99 on eth0, not via the Proxmox host 192.0.2.7. Another route (often a VPN claiming 10.0.0.0/16) overlaps the platform range, so every guest on this VLAN would be unreachable. Disconnect it, or add a more specific route that wins over a /16: `sudo ip route add 10.0.140.0/24 via 192.0.2.7` (WS-C64)."
+    ],
+    "evaluate/20/direct": [
+      false,
+      "VLAN 20: traffic to 10.0.20.1 goes directly on wg0, not via the Proxmox host 192.0.2.7. Another route (often a VPN claiming 10.0.0.0/16) overlaps the platform range, so every guest on this VLAN would be unreachable. Disconnect it, or add a more specific route that wins over a /16: `sudo ip route add 10.0.20.0/24 via 192.0.2.7` (WS-C64)."
+    ],
+    "evaluate/20/local": [
+      true,
+      "VLAN 20: control node is the Proxmox host (10.0.20.1 is local on p20)"
+    ],
+    "evaluate/20/none": [
+      false,
+      "no route to 10.0.20.1 (VLAN 20)"
+    ],
+    "evaluate/20/via_host": [
+      true,
+      "VLAN 20: 10.0.20.1 via the Proxmox host 192.0.2.7 (dev eth0)"
+    ],
+    "evaluate/20/via_other": [
+      false,
+      "VLAN 20: traffic to 10.0.20.1 goes via 192.0.2.99 on eth0, not via the Proxmox host 192.0.2.7. Another route (often a VPN claiming 10.0.0.0/16) overlaps the platform range, so every guest on this VLAN would be unreachable. Disconnect it, or add a more specific route that wins over a /16: `sudo ip route add 10.0.20.0/24 via 192.0.2.7` (WS-C64)."
+    ],
+    "gateway": {
+      "100": "10.0.100.1",
+      "20": "10.0.20.1",
+      "254": "10.0.254.1"
+    }
+  },
+  "zitadel_app_user": {
+    "OPENBAO_PRIMARY": "10.0.20.10",
+    "playbook_addr": [
+      "zup_openbao_addr=10.0.20.10"
+    ],
+    "ssh_target": "root@10.0.20.10"
+  }
+}

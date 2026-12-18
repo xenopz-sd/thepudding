@@ -12,6 +12,11 @@
   become: true
   any_errors_fatal: true
   tasks:
+    # The platform index (-e platform_index=N from the orchestrator, or PLATFORM_INDEX in
+    # cluster_env_file) sets the address prefix 10.<N> (platform-address-plan R5).
+    - name: Resolve the platform index
+      ansible.builtin.import_role:
+        name: platform_address
     - name: Install + configure one Garage node (config, Compose stack)
       ansible.builtin.import_role:
         name: garage_install

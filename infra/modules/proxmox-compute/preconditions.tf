@@ -82,7 +82,7 @@ resource "terraform_data" "input_guards" {
     # ---------------------------------------------------------------------
     precondition {
       condition     = (10 + var.host_index) <= 254
-      error_message = "Requirement 2.6 (host-IP exhaustion): host_index ${var.host_index} yields last octet ${10 + var.host_index} > 254, exhausting subnet 10.0.${var.vlan_id}.0/24. The address is NOT wrapped, duplicated, or emitted out of range — the failure is surfaced. A /24 seats host indices 0..244 (addresses .10-.254)."
+      error_message = "Requirement 2.6 (host-IP exhaustion): host_index ${var.host_index} yields last octet ${10 + var.host_index} > 254, exhausting subnet ${local.subnet_cidr}. The address is NOT wrapped, duplicated, or emitted out of range — the failure is surfaced. A /24 seats host indices 0..244 (addresses .10-.254)."
     }
 
     # ---------------------------------------------------------------------
@@ -178,7 +178,7 @@ resource "terraform_data" "input_guards" {
     # ---------------------------------------------------------------------
     precondition {
       condition     = !contains(var.peer_host_indices, var.host_index)
-      error_message = "Requirement 1.2 (within-VLAN host-index collision): host_index ${var.host_index} on VLAN ${var.vlan_id} (IP 10.0.${var.vlan_id}.${10 + var.host_index}) collides with another guest already allocated that index on this VLAN — a within-VLAN host-IP collision across independent Terraform roots. Rejected at plan time before any Proxmox resource is created. Pick a distinct host_index for this guest from the per-VLAN host-index ledger (infra/platform-foundation/host-indices.yaml)."
+      error_message = "Requirement 1.2 (within-VLAN host-index collision): host_index ${var.host_index} on VLAN ${var.vlan_id} (IP 10.${var.platform_index}.${var.vlan_id}.${10 + var.host_index}) collides with another guest already allocated that index on this VLAN — a within-VLAN host-IP collision across independent Terraform roots. Rejected at plan time before any Proxmox resource is created. Pick a distinct host_index for this guest from the per-VLAN host-index ledger (infra/platform-foundation/host-indices.yaml)."
     }
 
     # ---------------------------------------------------------------------

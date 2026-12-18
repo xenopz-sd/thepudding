@@ -142,14 +142,14 @@ def test_property_2_addressing_formula_correctness(vlan_id, index_a, index_b):
 
     Validates: Requirements 2.1, 2.2, 2.3, 9.1
     """
-    cidr = subnet_cidr(vlan_id)
+    cidr = subnet_cidr(vlan_id, platform_index=0)
     assert cidr == f"10.0.{vlan_id}.0/24"
     # Third octet recovers the VLAN ID by inspection.
     assert int(cidr.split("/")[0].split(".")[2]) == vlan_id
 
-    assert gateway_ip(vlan_id) == f"10.0.{vlan_id}.1"
+    assert gateway_ip(vlan_id, platform_index=0) == f"10.0.{vlan_id}.1"
 
-    ip_a = host_ip(vlan_id, index_a)
+    ip_a = host_ip(vlan_id, index_a, platform_index=0)
     # Matches cidrhost("10.0.<vlan_id>.0/24", 10 + index).
     expected = str(ipaddress.ip_network(cidr)[FIRST_HOST_OFFSET + index_a])
     assert ip_a == expected
@@ -157,7 +157,7 @@ def test_property_2_addressing_formula_correctness(vlan_id, index_a, index_b):
     assert int(ip_a.split(".")[3]) >= FIRST_HOST_OFFSET
 
     # Distinct indices yield distinct host IPs.
-    ip_b = host_ip(vlan_id, index_b)
+    ip_b = host_ip(vlan_id, index_b, platform_index=0)
     if index_a != index_b:
         assert ip_a != ip_b
     else:
@@ -403,17 +403,17 @@ def test_property_8_determinism(
 
     first = (
         next_vlan_id(existing),
-        subnet_cidr(vlan_id),
-        gateway_ip(vlan_id),
-        host_ip(vlan_id, index),
+        subnet_cidr(vlan_id, platform_index=0),
+        gateway_ip(vlan_id, platform_index=0),
+        host_ip(vlan_id, index, platform_index=0),
         hostname(svc_code, vlan_id, instance, component=component),
         proxmox_tag(slug, service),
     )
     second = (
         next_vlan_id(existing),
-        subnet_cidr(vlan_id),
-        gateway_ip(vlan_id),
-        host_ip(vlan_id, index),
+        subnet_cidr(vlan_id, platform_index=0),
+        gateway_ip(vlan_id, platform_index=0),
+        host_ip(vlan_id, index, platform_index=0),
         hostname(svc_code, vlan_id, instance, component=component),
         proxmox_tag(slug, service),
     )
@@ -469,7 +469,7 @@ def test_property_10_host_ip_exhaustion(vlan_id, index):
     """
     assert FIRST_HOST_OFFSET + index > MAX_HOST_OCTET  # precondition of the property
     with pytest.raises(HostAddressExhaustionError):
-        host_ip(vlan_id, index)
+        host_ip(vlan_id, index, platform_index=0)
 
 
 # =========================================================================
@@ -653,10 +653,10 @@ def test_fix_collision_property_4_address_formula_preserved(vlan_id, indices):
     assert assert_unique_host_indices(vlan_id, indices) is None
 
     # ...and every allowed index still maps via the unchanged cidrhost formula.
-    cidr = subnet_cidr(vlan_id)
+    cidr = subnet_cidr(vlan_id, platform_index=0)
     for index in indices:
         expected = str(ipaddress.ip_network(cidr)[FIRST_HOST_OFFSET + index])
-        assert host_ip(vlan_id, index) == expected
+        assert host_ip(vlan_id, index, platform_index=0) == expected
 
 
 # =========================================================================

@@ -21,6 +21,7 @@ import yaml
 _ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT / "scripts" / "installer"))
 import zitadel_smtp as zs  # noqa: E402
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _FIXTURE = _ROOT / "tests" / "fixtures" / "live-shapes" / "zitadel-email-provider-smtp.json"
 _ROLE = _ROOT / "ansible" / "roles" / "zitadel_smtp_catcher"
@@ -272,15 +273,16 @@ def test_helper_run_is_no_log_and_the_token_is_only_in_the_environment():
     block = _tasks()[1]["block"]
     run = next(t for t in block if "Run the helper" in t["name"])
     assert run["no_log"] is True
-    assert "ZITADEL_PROVISION_TOKEN" in run["environment"]
-    assert "token" not in str(run["ansible.builtin.command"]["argv"]).lower().replace("--", "")
+    # The helper gets the token in its environment from stdin, never from `environment:` (token-not-on-argv).
+    assert secret_stdin.reads_from_stdin(run, "ZITADEL_PROVISION_TOKEN")
+    assert "token" not in str(secret_stdin.inner_argv(run)).lower().replace("--", "")
     for frag in ("Bind the token env override", "Read provision_token", "Resolve the access token", "Scrub the token"):
         assert next(t for t in block if frag in t["name"]).get("no_log") is True, frag
 
 
 def test_playbook_is_a_localhost_orchestrator_with_only_the_role():
     play = yaml.safe_load((_ROOT / "ansible" / "playbooks" / "zitadel-smtp.yml").read_text(encoding="utf-8"))[0]
-    assert play["hosts"] == "localhost" and play["roles"] == [{"role": "zitadel_smtp_catcher"}]
+    assert play["hosts"] == "localhost" and play["roles"] == [{"role": "platform_address"}, {"role": "zitadel_smtp_catcher"}]
 
 
 def test_no_playbook_role_or_default_ever_turns_the_flag_on():

@@ -9,6 +9,9 @@
   gather_facts: true
   become: true
   roles:
+    # The platform index (-e platform_index=N from the orchestrator) sets the address
+    # prefix 10.<N> (platform-address-plan R5).
+    - role: platform_address
     - zitadel-server
   post_tasks:
     - name: "Flush handlers so ZITADEL restarts with its final config"

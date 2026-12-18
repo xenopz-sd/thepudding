@@ -299,7 +299,7 @@ Variable reference for this root:
 | `proxmox_insecure` | default `true` | Skip TLS verification for a self-signed test-cluster cert; set `false` to enforce. Supplied via the exported `TF_VAR_proxmox_insecure` — not as `-var`. |
 | `sdn_zone_bridge` | default `vmbr0` | The local Linux/OVS bridge the VLAN zone tags onto. **Confirm your node's bridge** (`ip -br link \| grep vmbr`) — change if it is not `vmbr0`. |
 | `sdn_zone_id` | default `vlanzone` | SDN zone id (≤8 alphanumeric). |
-| `sdn_zone_nodes` | default `[]` (all nodes) | Restrict the zone to specific nodes, e.g. `["shrimp"]`; empty = cluster-wide. |
+| `sdn_zone_nodes` | default `[]` (all nodes) | Restrict the zone to specific nodes, e.g. `["<node>"]`; empty = cluster-wide. |
 | `sdn_zone_mtu` | default `null` | Zone MTU; `null` leaves the Proxmox default. **Cannot** be passed as a bare null via `-var` — a `-var="sdn_zone_mtu=<null>"` passes the *string* `"null"`, which fails the `number` type constraint. Omit the flag to keep the `null` default, or pass an integer (e.g. `-var="sdn_zone_mtu=1500"`) to set a specific MTU. |
 
 With the credentials exported as `TF_VAR_*` (above), the minimal form is just

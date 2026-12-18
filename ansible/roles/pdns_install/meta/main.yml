@@ -20,4 +20,7 @@ galaxy_info:
     - dns
     - powerdns
 # docker-compose-app is consumed via include_role.
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: pdns_install

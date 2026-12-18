@@ -67,7 +67,7 @@
     # ZITADEL never received -> SQLSTATE 28P01 crash loop — see spec
     # fix-svc06-zitadel-db-app-password-mismatch.) Override to "" ONLY for a
     # deliberate dev/offline run with an explicit zitadel_db_password_override.
-    svc06_openbao_addr: "10.0.20.10"
+    svc06_openbao_addr: "{{ platform_net_prefix }}.20.10"
 
     # --- Clean-slate reset controls (off by default). ---
     clean_slate: false
@@ -86,6 +86,12 @@
         name: platform_domain
       vars:
         platform_domain_var: svc06_platform_domain
+    # PLATFORM_INDEX in the cluster env file sets platform_index and the address
+    # prefix 10.<N> (platform-address-plan R5); an explicit -e still wins. Before
+    # any role that builds an address or runs Terraform.
+    - name: Resolve PLATFORM_INDEX from the cluster env file
+      ansible.builtin.import_role:
+        name: platform_address
     # === Clean-Slate branch — runs ONLY when clean_slate is truthy. ===
     - name: Clean-Slate reset
       when: clean_slate | default(false) | bool
@@ -157,3 +163,11 @@
               SVC-06 installer FAILED in Phase 4 (Health sanity & handoff):
               {{ ansible_failed_task.name | default('unknown step') }}
               — {{ ansible_failed_result.msg | default('see the failing task above') }}
+    # ---- Completion marker: the last step of a successful install (only this marker means "installed") ----
+    - name: "Record that SVC-06 finished installing (completion marker)"
+      when: not (clean_slate | default(false) | bool)
+      ansible.builtin.import_role:
+        name: install_marker
+      vars:
+        install_marker_service: SVC-06
+        install_marker_inventory: ansible/inventory/svc-06-identity-provider.generated.yml

@@ -4,7 +4,7 @@ This is the **provision-then-test spine** for SVC-01 (the dedicated-per-project
 SQL database): it takes you from an empty throwaway Proxmox cluster to a running
 PostgreSQL (or MariaDB) for a given project, then verifies it against the instance
 you just built. SVC-01 is a **reusable** root — the same one command stands a DB
-up for `dronefleet` on VLAN 100 or for ZITADEL's backing store on VLAN 20.
+up for `acmefleet` on VLAN 100 or for ZITADEL's backing store on VLAN 20.
 
 > To stand this service up as part of the whole platform (dependency-ordered, from
 > an empty cluster), see the [all-services walkthrough](../../../docs/TESTING.md#deploy-every-implemented-service-from-scratch-all-services-walkthrough)
@@ -85,7 +85,7 @@ Stand a dedicated PostgreSQL up for a project (`project_slug` / `vlan_id` /
 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
   ansible/playbooks/svc-01-bootstrap.yml \
   -e cluster_env_file=cluster.dev.env \
-  -e project_slug=dronefleet -e vlan_id=100 -e svc01_vmid=1101 \
+  -e project_slug=acmefleet -e vlan_id=100 -e svc01_vmid=1101 \
   -e tier=small -e enable_pgvector=true
 ```
 
@@ -123,7 +123,7 @@ To stand the MariaDB alternative up instead, add `-e db_engine=mariadb`.
 ```bash
 # The app credential is retrievable ONLY from OpenBao — never a repo/CI log.
 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/svc-01-<project-slug>.generated.yml \
-  ansible/playbooks/svc01-health.yml -e project_slug=dronefleet -e vlan_id=100
+  ansible/playbooks/svc01-health.yml -e project_slug=acmefleet -e vlan_id=100
 ```
 
 ### A.2b — TLS posture + app-role TCP connectivity check
@@ -152,7 +152,7 @@ lockout is resolved) — a **plaintext** client, NOT `sslmode=require`:
 # Default posture is plaintext (ssl = off); sslmode=require would fail with
 # "server does not support SSL".
 PGPASSWORD="$APP_PASSWORD" psql \
-  "host=10.0.100.11 port=5432 dbname=dronefleet user=dronefleet_app sslmode=disable" \
+  "host=10.0.100.11 port=5432 dbname=acmefleet user=acmefleet_app sslmode=disable" \
   -tAc "SELECT 1"
 ```
 
@@ -170,7 +170,7 @@ to `sslmode=verify-full`.
 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
   ansible/playbooks/svc-01-bootstrap.yml \
   -e clean_slate=true -e clean_slate_confirm=force \
-  -e project_slug=dronefleet -e vlan_id=100 -e svc01_vmid=1101 \
+  -e project_slug=acmefleet -e vlan_id=100 -e svc01_vmid=1101 \
   -e svc01_proxmox_host=<real-proxmox-lan-ip>
 ```
 

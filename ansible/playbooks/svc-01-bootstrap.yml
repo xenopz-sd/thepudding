@@ -13,11 +13,11 @@
 #   ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
 #     ansible/playbooks/svc-01-bootstrap.yml \
 #     -e cluster_env_file=cluster.dev.env \
-#     -e project_slug=dronefleet -e vlan_id=100 -e svc01_vmid=1101
+#     -e project_slug=acmefleet -e vlan_id=100 -e svc01_vmid=1101
 #
 # Clean-slate reset:
 #   ... -e clean_slate=true -e clean_slate_confirm=force \
-#       -e project_slug=dronefleet -e vlan_id=100 -e svc01_vmid=1101 \
+#       -e project_slug=acmefleet -e vlan_id=100 -e svc01_vmid=1101 \
 #       -e svc01_proxmox_host=<real-proxmox-lan-ip>
 - name: SVC-01 (SQL Database) automated installer — Day-0 orchestrator
   hosts: localhost
@@ -78,6 +78,12 @@
     svc01_throwaway_allowlist: scripts/installer/throwaway-clusters.yml
 
   tasks:
+    # PLATFORM_INDEX in the cluster env file sets platform_index and the address
+    # prefix 10.<N> (platform-address-plan R5); an explicit -e still wins. Before
+    # any role that builds an address or runs Terraform.
+    - name: Resolve PLATFORM_INDEX from the cluster env file
+      ansible.builtin.import_role:
+        name: platform_address
     # === Clean-Slate branch — runs ONLY when clean_slate is truthy. ===
     - name: Clean-Slate reset
       when: clean_slate | default(false) | bool

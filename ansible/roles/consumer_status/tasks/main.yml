@@ -7,7 +7,7 @@
 # is
 # reported as unknown (null), never guessed. The result is the observed document the launcher compares with the
 # manifest.
-# The admin token travels by NAME (`-e BAO_TOKEN`, value in `environment:`), never on an argv.
+# The admin token travels by NAME (`-e BAO_TOKEN`, value on stdin), never on an argv or in `environment:`.
 - name: "Status | Stat the generated inventories (the guests that Terraform and the ledger produced)"
   ansible.builtin.stat:
     path: "{{ consumer_repo_root }}/ansible/inventory/{{ project_slug }}-{{ item }}.generated.yml"
@@ -16,14 +16,16 @@
 - name: "Status | Read the project records and objects in OpenBao (read-only)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_status_container, 'bao']
          + item.argv[:1]
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | default(false) | bool) else [])
-         + item.argv[1:] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token | default('') }}"
-  delegate_to: "{{ consumer_openbao_primary_host | default('10.0.20.10') }}"
+         + item.argv[1:]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token | default(''))
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+  delegate_to: "{{ consumer_openbao_primary_host | default((platform_net_prefix) ~ '.20.10') }}"
   vars:
     ansible_connection: "{{ consumer_status_connection }}"
     ansible_user: root
@@ -46,13 +48,15 @@
 - name: "Status | Read the bridged OIDC records in OpenBao (read-only)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_status_container, 'bao', 'kv']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | default(false) | bool) else [])
-         + ['metadata', 'get', 'secret/' ~ project_slug ~ '/oidc/' ~ item] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token | default('') }}"
-  delegate_to: "{{ consumer_openbao_primary_host | default('10.0.20.10') }}"
+         + ['metadata', 'get', 'secret/' ~ project_slug ~ '/oidc/' ~ item]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token | default(''))
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+  delegate_to: "{{ consumer_openbao_primary_host | default((platform_net_prefix) ~ '.20.10') }}"
   vars:
     ansible_connection: "{{ consumer_status_connection }}"
     ansible_user: root
@@ -74,13 +78,15 @@
 - name: "Status | Read the ZITADEL provisioning token from OpenBao (read-only, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_status_container, 'bao', 'kv']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | default(false) | bool) else [])
-         + ['get', '-field=' ~ consumer_status_zitadel_token_field, consumer_status_zitadel_token_path] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token | default('') }}"
-  delegate_to: "{{ consumer_openbao_primary_host | default('10.0.20.10') }}"
+         + ['get', '-field=' ~ consumer_status_zitadel_token_field, consumer_status_zitadel_token_path]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token | default(''))
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+  delegate_to: "{{ consumer_openbao_primary_host | default((platform_net_prefix) ~ '.20.10') }}"
   vars:
     ansible_connection: "{{ consumer_status_connection }}"
     ansible_user: root

@@ -660,7 +660,7 @@ notes) and a header comment stating what it demonstrates:
   4. api-and-secrets    sso api client with jwt-profile plus secrets block
   5. object-storage     private buckets, and a second example with website buckets
   6. workload-expose    workload plus expose, with ${expose.host} substitution
-  7. full-dronefleet    every block, matching the real dronefleet project
+  7. full-acmefleet    every block, matching the real dronefleet project
   8. dev-flags          dev_mode and allow_register, valid in a dev policy
 Invalid examples, each as <name>.invalid.yml with a sibling <name>.errors.yml showing
 the expected structured errors (stable code, field path, message):

@@ -81,18 +81,26 @@ sdn_gateway_management_vlan_id: 10
 # (mirrors the openbao_init_unseal swappiness verification precedent).
 sdn_gateway_ip_forward_proc_path: "/proc/sys/net/ipv4/ip_forward"
 
-# Supernet covering the PER-PROJECT VLAN address space, used ONLY by the standing
-# cross-project VLAN->VLAN DENY rule (tasks/isolation.yml, Req 2.3). Per-project
-# VLANs are 100+ and address as 10.0.<vlan_id>.0/24 (NET-00 §3). This default
-# `10.0.64.0/18` spans 10.0.64.0 – 10.0.127.255, comfortably covering the
-# currently-allocated project VLANs (100–102 => 10.0.100–102.x) while DELIBERATELY
-# EXCLUDING the management VLAN (10 => 10.0.10.0/24) and the shared-services VLAN
-# (20 => 10.0.20.0/24), so the cross-project forward DROP never blocks the
-# sanctioned shared-VLAN meeting point. If project VLANs above 127 are allocated
-# in future, extend the isolation rule to also cover 10.0.128.0/17 (an explicit,
-# reviewable change — not a silent widening to 10.0.0.0/16, which would re-block
-# VLAN 10/20).
-sdn_gateway_project_vlan_supernet: "10.0.64.0/18"
+# The PER-PROJECT VLAN address space, used ONLY by the standing cross-project
+# VLAN->VLAN DENY rule (tasks/isolation.yml, Req 2.3). Per-project VLANs are
+# 100-254 and address as 10.0.<vlan_id>.0/24 (NET-00 §3). The rule's source and
+# destination are the fewest CIDRs that cover exactly VLANs 100 to 254 (ten
+# CIDRs, computed by the role filter sdn_project_vlan_cidrs), so EVERY project
+# VLAN is isolated from every other, and the management VLAN (10) and the
+# shared-services VLAN (20, the sanctioned meeting point) are never covered: the
+# filter refuses a range that includes them.
+# Security fix (platform-address-plan): the rule used a fixed 10.0.64.0/18
+# (VLANs 64-127), which left project VLANs 128-254 without cross-project
+# isolation. An existing rule with another coverage is updated in place.
+# The first two octets of every platform address, 10.<N> (platform-address-plan R8).
+# Set by the platform_address role (the orchestrator passes -e platform_index=N);
+# the default 10.0 applies only to a run without it (index 0).
+sdn_gateway_platform_prefix: "{{ platform_net_prefix }}"
+sdn_gateway_project_vlan_first: 100
+sdn_gateway_project_vlan_last: 254
+sdn_gateway_project_vlan_cidrs: >-
+  {{ sdn_gateway_platform_prefix
+     | sdn_project_vlan_cidrs(sdn_gateway_project_vlan_first, sdn_gateway_project_vlan_last) }}
 
 # --- Guest egress (SNAT/masquerade) -----------------------------------------
 # Whether the host masquerades served-VLAN guests' OUTBOUND-to-internet traffic
@@ -116,7 +124,7 @@ sdn_gateway_egress_interface: "{{ sdn_gateway_bridge }}"
 # all). Traffic from a served VLAN to another 10.0.x.x segment is thus left
 # un-NAT'd (true routing, source IP preserved) and remains governed by the
 # standing isolation DENY rules; only genuine internet-bound egress is SNAT'd.
-sdn_gateway_no_nat_dest_supernet: "10.0.0.0/16"
+sdn_gateway_no_nat_dest_supernet: "{{ sdn_gateway_platform_prefix }}.0.0/16"
 # --- OpenBao unsealer seal-API scoping (spec openbao-unsealer-firewall-scoping; ADR-0007 rev 2) ---
 # Master gate for the primary-only unsealer scoping rules. OFF by default: with
 # this false the role writes NO unsealer firewall rule, so merging the feature is
@@ -127,11 +135,11 @@ sdn_gateway_openbao_unsealer_scoping_enabled: false
 # The OpenBao PRIMARY's VLAN-20 IP — the ONLY source permitted to reach the
 # unsealer's seal API (NET-00 computed address for svc07-20-01). Referenced as a
 # var, not a hardcoded literal in the task logic (Req constraint).
-sdn_gateway_openbao_primary_ip: "10.0.20.10"
+sdn_gateway_openbao_primary_ip: "{{ sdn_gateway_platform_prefix }}.20.10"
 
 # The Transit UNSEALER's VLAN-20 IP — the dest whose seal port is scoped to the
 # primary only (NET-00 computed address for svc07-unsealer-20-01).
-sdn_gateway_openbao_unsealer_ip: "10.0.20.11"
+sdn_gateway_openbao_unsealer_ip: "{{ sdn_gateway_platform_prefix }}.20.11"
 
 # The unsealer's seal-API TCP port (the cross-LXC wrap/unwrap path).
 sdn_gateway_openbao_unsealer_seal_port: 8200

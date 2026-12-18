@@ -11,4 +11,7 @@ galaxy_info:
     built-service scrape targets report up==1, and prints the completion banner.
   license: MIT
   min_ansible_version: "2.14"
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: obs_handoff

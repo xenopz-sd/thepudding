@@ -18,21 +18,24 @@ from fake_bao import TOKEN, make_fake_docker
 import consumer_apply as ca
 import consumer_apply_result as res
 import consumer_handoff as ch
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
+import sys  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 ROLES = REPO / "ansible" / "roles"
 IDENTITY = ROLES / "consumer_bootstrap" / "tasks" / "refresh_identity.yml"
 REFRESH = ROLES / "consumer_credential_refresh" / "tasks" / "main.yml"
 ADMIN_TEMPLATE = ROLES / "openbao_init_unseal" / "templates" / "platform-admin.hcl.j2"
 EXAMPLES = REPO / "docs" / "examples" / "consumer-manifests"
-ANSIBLE = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
-PYTHON = Path.home() / "venv" / "devinfra" / "bin" / "python"
-needs_ansible = pytest.mark.skipif(not ANSIBLE.exists(), reason="ansible-playbook is not in the venv")
+ANSIBLE = ansible_bin.path()
+PYTHON = Path(sys.executable)
+needs_ansible = ansible_bin.needs_ansible
 
 
 def run(tmp_path, tasks, extra, env):
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "ansible.cfg").write_text("[defaults]\nlocalhost_warning=False\n", encoding="utf-8")
-    (tmp_path / "play.yml").write_text(yaml.safe_dump([{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": tasks}]),
+    (tmp_path / "play.yml").write_text(yaml.safe_dump([{"hosts": "localhost", "connection": "local", "gather_facts": False,
+                                                         "tasks": [{"ansible.builtin.import_role": {"name": "platform_address"}}, *tasks]}]),  # the index first
                                        encoding="utf-8")
     env = {**env, "ANSIBLE_CONFIG": str(tmp_path / "ansible.cfg"), "ANSIBLE_NOCOLOR": "1", "ANSIBLE_ROLES_PATH": str(ROLES)}
     return subprocess.run([str(ANSIBLE), "-i", "localhost,", str(tmp_path / "play.yml"), "-e", json.dumps(extra)],

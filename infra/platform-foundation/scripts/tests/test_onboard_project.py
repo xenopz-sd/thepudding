@@ -338,3 +338,47 @@ def test_load_registry_reads_real_fixture(registry_copy: Path) -> None:
     registry = load_registry(registry_copy)
     slugs = [entry["slug"] for entry in registry["projects"]]
     assert slugs == ["dronefleet", "mlvideo", "edge-sensors"]
+
+
+# --- registry_with_entry: a YAML-aware update for every valid form (AC-11 defect: `projects: []` + appended text) ---
+_NEW = Allocation(slug="first-app", vlan_id=100, onboarding_date="2026-12-13")
+_ROW = {"slug": "first-app", "vlan_id": 100, "onboarding_date": "2026-12-13", "status": "active"}
+_OLD = {"slug": "old", "vlan_id": 100, "onboarding_date": "2026-01-01", "status": "active"}
+_OLD_BLOCK = '  - slug: old\n    vlan_id: 100\n    onboarding_date: "2026-01-01"\n    status: active\n'
+
+
+@pytest.mark.parametrize("text, rows", [
+    ("# header\nprojects: []\n", []),
+    ("# header\nprojects: []  # empty on a fresh release\n", []),
+    ("projects:\n", []),
+    ("projects: []", []),
+    ("", []),
+    ("projects:\n" + _OLD_BLOCK, [_OLD]),
+    ("projects: [{slug: old, vlan_id: 100, onboarding_date: '2026-01-01', status: active}]\n", [_OLD]),
+    ("projects:\n" + _OLD_BLOCK + "notes: kept\n", [_OLD]),
+])
+def test_the_registry_update_gives_valid_yaml_for_every_form(text, rows):
+    out = onboard_project.registry_with_entry(text, _NEW)
+    data = yaml.safe_load(out)
+    assert data["projects"] == [*rows, _ROW]
+    assert {k: v for k, v in data.items() if k != "projects"} == {k: v for k, v in (yaml.safe_load(text) or {}).items()
+                                                                   if k != "projects"}
+    if text.startswith("# header"):
+        assert out.startswith("# header\n"), "the leading comments are kept"
+
+
+def test_a_block_list_gets_a_minimal_append():
+    text = "# header\nprojects:\n" + _OLD_BLOCK
+    out = onboard_project.registry_with_entry(text, _NEW)
+    assert out.startswith(text) and out[len(text):].startswith("  - slug: first-app\n")
+
+
+@pytest.mark.parametrize("text", ["projects: [\n", "- a list\n", "projects: 5\n", "projects: {a: 1}\n"])
+def test_an_unreadable_registry_is_refused(text, tmp_path):
+    with pytest.raises(onboard_project.OnboardingError):
+        onboard_project.registry_with_entry(text, _NEW)
+    path = tmp_path / "projects.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(onboard_project.OnboardingError):
+        onboard_project.append_entry(path, _NEW)
+    assert path.read_text(encoding="utf-8") == text, "nothing is written"

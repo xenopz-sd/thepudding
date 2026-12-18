@@ -133,6 +133,10 @@
       # warning instead of failing the bring-up after VLAN 20 is already configured.
       - --extra-vars
       - "sdn_gateway_skip_unrealized_project_vlans=true"
+      # The platform index for the gateway's addresses 10.<N> (platform-address-plan R5): the child play runs on the
+      # Proxmox host, which has no cluster env file, so the index is passed explicitly.
+      - --extra-vars
+      - "platform_index={{ platform_index }}"
   args:
     chdir: "{{ platform_repo_root }}"
   register: platform_gateway_run

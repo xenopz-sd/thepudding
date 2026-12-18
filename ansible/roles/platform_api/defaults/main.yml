@@ -45,5 +45,10 @@ platform_api_proxmox_validate_certs: false
 # here unless a cluster.env override is introduced later.
 platform_api_tf_env:
   TF_VAR_proxmox_endpoint: "{{ platform_api_proxmox_endpoint | default('') }}"
-  TF_VAR_proxmox_api_token: "{{ platform_api_proxmox_api_token | default('') }}"
+  # The platform index N of 10.<N>.<vlan>.<host> (platform-address-plan R4), set by the platform_address role.
+  TF_VAR_platform_index: "{{ platform_index }}"
   TF_VAR_proxmox_insecure: "{{ (not (platform_api_proxmox_validate_certs | bool)) | lower }}"
+# The Proxmox API token for the same terraform runs. It reaches terraform on stdin (read into
+# TF_VAR_proxmox_api_token by the `sh -c` prefix of each terraform task), never in its environment:
+# Ansible puts an `environment:` value on the target's `sh -c` command line.
+platform_api_tf_proxmox_api_token: "{{ platform_api_proxmox_api_token | default('') }}"

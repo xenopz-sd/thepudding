@@ -139,4 +139,6 @@ module "db" {
   proxmox_endpoint  = var.proxmox_endpoint
   proxmox_api_token = var.proxmox_api_token
   proxmox_insecure  = var.proxmox_insecure
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }

@@ -45,6 +45,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+import address_plan_ansible_snapshot as _aps  # platform-address-plan: render a default as a play does
+import secret_stdin  # token-not-on-argv: look past the `sh -c 'read -r BAO_TOKEN; …'` prefix
 
 # tests/installer/test_composed_onboarder_delegation.py -> repo root is parents[2].
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -109,7 +111,9 @@ def _command_argv_text(task: dict) -> str | None:
     """Return the flat argv string of a command/shell task, else None.
 
     Covers ``argv`` as a YAML list and as a folded-scalar Jinja ``{{ [...] }}``
-    expression. Returns None for non-command tasks.
+    expression. Returns None for non-command tasks. The secret-on-stdin prefix
+    (``sh -c 'read -r BAO_TOKEN; … exec "$0" "$@"'``) is removed, so the text
+    starts with the command it wraps.
     """
     for mod in ("ansible.builtin.command", "ansible.builtin.shell", "command", "shell"):
         spec = task.get(mod)
@@ -118,7 +122,7 @@ def _command_argv_text(task: dict) -> str | None:
         if isinstance(spec, str):
             return spec
         if isinstance(spec, dict):
-            argv = spec.get("argv")
+            argv = secret_stdin.inner_argv(task)
             if isinstance(argv, list):
                 return " ".join(str(a) for a in argv)
             if isinstance(argv, str):
@@ -352,7 +356,7 @@ def test_consumer_bootstrap_defaults_define_primary_host():
     assert "consumer_openbao_primary_host" in data, (
         "consumer_bootstrap defaults must define consumer_openbao_primary_host."
     )
-    assert str(data["consumer_openbao_primary_host"]) == "10.0.20.10", (
+    assert _aps.render_value(data["consumer_openbao_primary_host"]) == "10.0.20.10", (
         "consumer_openbao_primary_host must equal STEP 1's existing literal 10.0.20.10."
     )
 
@@ -399,14 +403,15 @@ def test_projects_yaml_slurp_keeps_localhost_delegation(tasks_path):
 def test_token_bearing_docker_tasks_keep_no_log(tasks_path, delegate_var):
     """Preservation (Validates: Req 3.2, Property 3).
 
-    Every ``docker exec`` task whose argv carries ``BAO_TOKEN=`` retains
-    ``no_log: "{{ openbao_no_log }}"``; the token stays in the exec environment
-    (``-e BAO_TOKEN=...``), never on a bare positional argv.
+    Every ``docker exec`` task that hands ``BAO_TOKEN`` to ``bao`` retains
+    ``no_log: "{{ openbao_no_log }}"``; the token reaches the exec environment by
+    NAME (``-e BAO_TOKEN``) with the value read from stdin, never on an argv
+    (token-not-on-argv).
     """
     tasks = _load_role_tasks(tasks_path)
     token_tasks = [
         t for t in tasks
-        if _is_docker_exec_or_cp(t) and "BAO_TOKEN=" in (_command_argv_text(t) or "")
+        if _is_docker_exec_or_cp(t) and "BAO_TOKEN" in (_command_argv_text(t) or "")
     ]
     assert token_tasks, f"No BAO_TOKEN-bearing docker tasks found in {tasks_path}."
     for t in token_tasks:
@@ -415,11 +420,12 @@ def test_token_bearing_docker_tasks_keep_no_log(tasks_path, delegate_var):
             'no_log: "{{ openbao_no_log }}" (Req 3.2).'
         )
         argv = _command_argv_text(t) or ""
-        # The token must ride in the -e BAO_TOKEN=... env, never as a standalone
-        # token positional (we assert the -e form is present).
-        assert "BAO_TOKEN=" in argv and "-e" in argv, (
-            f"Token-bearing task {t.get('name')!r} must carry the token in the "
-            "-e BAO_TOKEN=... exec environment (never on a bare argv)."
+        # The token rides in the exec environment by name (`-e BAO_TOKEN`), its value on stdin, never on the argv.
+        assert "BAO_TOKEN=" not in argv and "-e" in argv, (
+            f"Token-bearing task {t.get('name')!r} must pass -e BAO_TOKEN by name, never BAO_TOKEN=<value>."
+        )
+        assert secret_stdin.reads_from_stdin(t, "BAO_TOKEN", "openbao_admin_token"), (
+            f"Token-bearing task {t.get('name')!r} must read BAO_TOKEN (openbao_admin_token) from stdin."
         )
 
 

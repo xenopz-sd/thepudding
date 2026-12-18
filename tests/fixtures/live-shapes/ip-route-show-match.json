@@ -1,0 +1,24 @@
+{
+  "_provenance": "Recorded live 2026-12-13 with `ip -j route get <addr>` and `ip -j route show match <addr>` (iproute2) on a workstation during the platform-address-plan live acceptance: `missing_platform_route` is the gateway of index 2 (no platform route), `platform_route_present` the gateway of index 1 with its /16. The VPN case is transcribed in the same JSON shape from the WS-C64 session (dev tun0, no gateway). The LAN addresses are documentation-style placeholders.",
+  "proxmox_lan_ip": "192.0.2.69",
+  "cases": {
+    "missing_platform_route": {
+      "vlan": 20, "platform_index": 2,
+      "route_get": [{"dst": "10.2.20.1", "gateway": "192.0.2.1", "dev": "enp86s0", "prefsrc": "192.0.2.219", "flags": [], "uid": 1000, "cache": []}],
+      "match": [{"dst": "default", "gateway": "192.0.2.1", "dev": "enp86s0", "protocol": "dhcp", "prefsrc": "192.0.2.219", "metric": 100, "flags": []}]
+    },
+    "platform_route_present": {
+      "vlan": 20, "platform_index": 1,
+      "route_get": [{"dst": "10.1.20.1", "gateway": "192.0.2.69", "dev": "enp86s0", "prefsrc": "192.0.2.219", "flags": [], "uid": 1000, "cache": []}],
+      "match": [{"dst": "default", "gateway": "192.0.2.1", "dev": "enp86s0", "protocol": "dhcp", "prefsrc": "192.0.2.219", "metric": 100, "flags": []},
+                {"dst": "10.1.0.0/16", "gateway": "192.0.2.69", "dev": "enp86s0", "flags": []}]
+    },
+    "vpn_captures_range": {
+      "vlan": 20, "platform_index": 0,
+      "route_get": [{"dst": "10.0.20.1", "dev": "tun0", "prefsrc": "10.0.0.2", "flags": [], "uid": 1000, "cache": []}],
+      "match": [{"dst": "default", "gateway": "192.0.2.1", "dev": "enp86s0", "protocol": "dhcp", "prefsrc": "192.0.2.219", "metric": 100, "flags": []},
+                {"dst": "10.0.0.0/16", "dev": "tun0", "protocol": "kernel", "scope": "link", "prefsrc": "10.0.0.2", "flags": []},
+                {"dst": "10.0.0.0/16", "gateway": "192.0.2.69", "dev": "enp86s0", "metric": 200, "flags": []}]
+    }
+  }
+}

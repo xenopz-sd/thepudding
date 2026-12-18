@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: platform_address_required
+  namespace: devinfra
+  author: Developer Services Platform
+  description: >-
+    Stop with platform_index_unresolved unless the play set the platform index (platform_address).
+    Listed as a meta dependency of every role that builds a platform address.
+  license: MIT
+  min_ansible_version: "2.14"
+dependencies: []

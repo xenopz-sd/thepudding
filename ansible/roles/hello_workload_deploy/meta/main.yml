@@ -39,4 +39,7 @@ galaxy_info:
 # `hello_workload` carries NO tasks of its own, so this dependency contributes
 # only its defaults (no stand-up logic is pulled in).
 dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: hello_workload_deploy
   - role: hello_workload

@@ -40,6 +40,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "installer"))
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ROLE_DIR = _REPO_ROOT / "ansible" / "roles" / "openbao_init_unseal"
@@ -236,18 +239,17 @@ class TestDatabaseEngine:
         argv = engine_tasks[idx]["ansible.builtin.command"]["argv"]
         tokens = _argv_tokens(argv)
         raw = _argv_raw(argv)
-        # plugin_name is a concat literal prefix; the var (postgres plugin) is
-        # spliced in — assert BOTH the prefix token and the var name.
-        assert "plugin_name=" in tokens
-        assert "openbao_database_plugin_name" in raw
+        # The fields travel as JSON on stdin after the token line (`write <path> -`, token-not-on-argv): the
+        # password is never on the argv.
+        data = secret_stdin.stdin_of(engine_tasks[idx])
+        assert "-" in tokens and "password=" not in tokens and "openbao_database_superuser_password" not in raw
+        assert "'plugin_name': openbao_database_plugin_name" in data
         assert defaults["openbao_database_plugin_name"] == "postgresql-database-plugin"
         # connects as the dedicated `openbao` superuser account (Req 2.1)
-        assert "username=" in tokens
-        assert "openbao_database_superuser_name" in raw
+        assert "'username': openbao_database_superuser_name" in data
         assert defaults["openbao_database_superuser_name"] == "openbao"
         # password comes from a var (resolved from env), never a literal
-        assert "password=" in tokens
-        assert "openbao_database_superuser_password" in raw
+        assert "'password': openbao_database_superuser_password" in data
         _asserts_tls_skip_splice(argv)
 
     def test_database_role_ttls_are_1h_24h(self, defaults):
@@ -307,13 +309,13 @@ class TestAwsEngine:
         # the literal suffix `/config/root` is a token and the mount var is spliced.
         assert "/config/root" in tokens
         assert "openbao_aws_mount_path" in raw
-        # endpoint/access_key/secret_key are concat literal prefixes + vars.
-        assert "endpoint=" in tokens
-        assert "openbao_aws_endpoint" in raw
-        assert "access_key=" in tokens
-        assert "openbao_aws_access_key" in raw
-        assert "secret_key=" in tokens
-        assert "openbao_aws_secret_key" in raw
+        # endpoint/access_key/secret_key travel as JSON on stdin after the token line (`write <path> -`,
+        # token-not-on-argv): the secret key is never on the argv.
+        data = secret_stdin.stdin_of(engine_tasks[idx])
+        assert "-" in tokens and "secret_key=" not in tokens and "openbao_aws_secret_key" not in raw
+        assert "'endpoint': openbao_aws_endpoint" in data
+        assert "'access_key': openbao_aws_access_key" in data
+        assert "'secret_key': openbao_aws_secret_key" in data
         _asserts_tls_skip_splice(argv)
 
     def test_aws_role_ttls_are_1h_24h(self, defaults):

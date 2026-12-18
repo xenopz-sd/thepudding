@@ -40,7 +40,7 @@ SVC-06 provides the platform's single sign-on and identity backbone: one place w
 **One shared ZITADEL instance** (per catalog §1 and §3 row SVC-06: "Tenancy: Shared") for the whole platform, with **realm-like isolation implemented via ZITADEL's own organization/project resource model**:
 
 - Each platform project gets its own **ZITADEL organization** (or, for lighter-weight isolation needs, a **ZITADEL project** within a shared organization — organizations are used by default since they give the cleanest separation of users, login policies, and branding per project). Naming: ZITADEL organization name `proj-<slug>`.
-- Each application/service belonging to that project registers as one or more **OIDC clients** (ZITADEL "applications") inside that project's organization — e.g. `proj-dronefleet-webapp`, `proj-mlvideo-grafana` (for a project-specific Grafana instance, if applicable).
+- Each application/service belonging to that project registers as one or more **OIDC clients** (ZITADEL "applications") inside that project's organization — e.g. `proj-acmefleet-webapp`, `proj-acmevideo-grafana` (for a project-specific Grafana instance, if applicable).
 - Shared platform services that are themselves cross-project (Grafana, Harbor, GitLab) register their OIDC clients under a dedicated `platform` organization rather than any individual project's organization, since they are consumed by users across all projects.
 - Cross-organization login is supported (a platform operator's single ZITADEL human user account can belong to multiple organizations/projects with different roles in each), avoiding the need for separate credentials per project while still keeping each project's application registrations and role definitions logically separated.
 

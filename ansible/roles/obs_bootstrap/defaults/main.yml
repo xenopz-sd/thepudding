@@ -52,7 +52,7 @@ obs_platform_domain: "platform.example.test"
 # Loki push URL for the fleet Promtail agents (FR-5). The orchestrator overrides
 # this from the Terraform output `loki_push_url`; the default is the computed
 # Loki VLAN-20 endpoint (host_index 10 -> 10.0.20.20).
-obs_loki_push_url: "http://10.0.20.20:3100/loki/api/v1/push"
+obs_loki_push_url: "http://{{ platform_net_prefix }}.20.20:3100/loki/api/v1/push"
 
 # --- Mock stand-in flags (mock-stand-ins.md) — DEFAULT OFF/deferred ---------
 # Bridged to the observability.yml child run so a CA-less / OIDC-less / GPU-less
@@ -69,7 +69,7 @@ dcgm_metrics_deferred: true
 # itself is NOT a var here — it is read from the process ENV and bridged in the
 # child ENV (no_log), never a committed literal.
 obs_openbao_addr: ""
-obs_openbao_cli_host: "10.0.20.10"
+obs_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 # The resolved OpenBao admin token, normally SUPPLIED by obs_preflight (resolved
 # from the process env OR the cluster env file — the single source of truth) and
 # bridged to the Phase-3 observability.yml child run's ENV (no_log). Default empty

@@ -56,6 +56,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
 
 # --- Locations -------------------------------------------------------------- #
 
@@ -80,7 +81,7 @@ _ENV_ALLOW_DESTROY = "SVC07_TEST_ALLOW_DESTROY"
 
 # The installer's venv entry points (dev-workflow.md Python Environment
 # Invocation rule — absolute-path venv binaries, never bare `ansible-playbook`).
-_ANSIBLE_PLAYBOOK = str(Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook")
+_ANSIBLE_PLAYBOOK = str(ansible_bin.path())
 
 # Give a full four-phase live run generous headroom over the 300 s design
 # target (Req 8.4) so a slow homelab cold-start does not spuriously fail the

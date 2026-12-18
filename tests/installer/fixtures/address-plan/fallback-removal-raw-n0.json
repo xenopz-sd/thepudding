@@ -1,0 +1,124 @@
+{
+ "_provenance": "The raw `unrendered` text of the 7 Terraform env mappings in the N = 0 services golden at main 25acb54, before the fallback removal (fix MR !264). The current golden must equal each of them byte for byte with only `platform_index | default(0)` turned into `platform_index`.",
+ "entries": [
+  {
+   "old": {
+    "unrendered": {
+     "TF_VAR_operator_ssh_public_keys": "{{ mailcatcher_operator_ssh_public_keys_json | default('[]') }}",
+     "TF_VAR_platform_index": "{{ platform_index | default(0) }}",
+     "TF_VAR_proxmox_api_token": "{{ mailcatcher_proxmox_api_token | default('') }}",
+     "TF_VAR_proxmox_endpoint": "{{ mailcatcher_proxmox_endpoint_base | default(mailcatcher_proxmox_endpoint) | default('') }}",
+     "TF_VAR_proxmox_insecure": "{{ (not (mailcatcher_proxmox_validate_certs | bool)) | lower }}"
+    }
+   },
+   "path": [
+    "roles",
+    "mailcatcher_provision",
+    "defaults",
+    "mailcatcher_tf_env"
+   ]
+  },
+  {
+   "old": {
+    "unrendered": {
+     "TF_VAR_operator_ssh_public_keys": "{{ obs_operator_ssh_public_keys_json | default('[]') }}",
+     "TF_VAR_platform_index": "{{ platform_index | default(0) }}",
+     "TF_VAR_proxmox_api_token": "{{ obs_proxmox_api_token | default('') }}",
+     "TF_VAR_proxmox_endpoint": "{{ obs_proxmox_endpoint_base | default(obs_proxmox_endpoint) | default('') }}",
+     "TF_VAR_proxmox_insecure": "{{ (not (obs_proxmox_validate_certs | bool)) | lower }}"
+    }
+   },
+   "path": [
+    "roles",
+    "obs_provision",
+    "defaults",
+    "obs_tf_env"
+   ]
+  },
+  {
+   "old": {
+    "unrendered": {
+     "TF_VAR_operator_ssh_public_keys": "{{ svc01_operator_ssh_public_keys_json | default('[]') }}",
+     "TF_VAR_platform_index": "{{ platform_index | default(0) }}",
+     "TF_VAR_proxmox_api_token": "{{ svc01_proxmox_api_token | default('') }}",
+     "TF_VAR_proxmox_endpoint": "{{ svc01_proxmox_endpoint_base | default(svc01_proxmox_endpoint) | default('') }}",
+     "TF_VAR_proxmox_insecure": "{{ (not (svc01_proxmox_validate_certs | bool)) | lower }}"
+    }
+   },
+   "path": [
+    "roles",
+    "svc01_provision",
+    "defaults",
+    "svc01_tf_env"
+   ]
+  },
+  {
+   "old": {
+    "unrendered": {
+     "TF_VAR_operator_ssh_public_keys": "{{ svc06_operator_ssh_public_keys_json | default('[]') }}",
+     "TF_VAR_platform_index": "{{ platform_index | default(0) }}",
+     "TF_VAR_proxmox_api_token": "{{ svc06_proxmox_api_token | default('') }}",
+     "TF_VAR_proxmox_endpoint": "{{ svc06_proxmox_endpoint_base | default(svc06_proxmox_endpoint) | default('') }}",
+     "TF_VAR_proxmox_insecure": "{{ (not (svc06_proxmox_validate_certs | bool)) | lower }}"
+    }
+   },
+   "path": [
+    "roles",
+    "svc06_provision",
+    "defaults",
+    "svc06_tf_env"
+   ]
+  },
+  {
+   "old": {
+    "unrendered": {
+     "TF_VAR_operator_ssh_public_keys": "{{ svc07_operator_ssh_public_keys_json | default('[]') }}",
+     "TF_VAR_platform_index": "{{ platform_index | default(0) }}",
+     "TF_VAR_proxmox_api_token": "{{ svc07_proxmox_api_token | default('') }}",
+     "TF_VAR_proxmox_endpoint": "{{ svc07_proxmox_endpoint_base | default(svc07_proxmox_endpoint) | default('') }}",
+     "TF_VAR_proxmox_insecure": "{{ (not (svc07_proxmox_validate_certs | bool)) | lower }}"
+    }
+   },
+   "path": [
+    "roles",
+    "svc07_provision",
+    "defaults",
+    "svc07_tf_env"
+   ]
+  },
+  {
+   "old": {
+    "unrendered": {
+     "TF_VAR_operator_ssh_public_keys": "{{ svc09_operator_ssh_public_keys_json | default('[]') }}",
+     "TF_VAR_platform_index": "{{ platform_index | default(0) }}",
+     "TF_VAR_proxmox_api_token": "{{ svc09_proxmox_api_token | default('') }}",
+     "TF_VAR_proxmox_endpoint": "{{ svc09_proxmox_endpoint_base | default(svc09_proxmox_endpoint) | default('') }}",
+     "TF_VAR_proxmox_insecure": "{{ (not (svc09_proxmox_validate_certs | bool)) | lower }}"
+    }
+   },
+   "path": [
+    "roles",
+    "svc09_provision",
+    "defaults",
+    "svc09_tf_env"
+   ]
+  },
+  {
+   "old": {
+    "unrendered": {
+     "TF_VAR_operator_ssh_public_keys": "{{ svc10_operator_ssh_public_keys_json | default('[]') }}",
+     "TF_VAR_platform_index": "{{ platform_index | default(0) }}",
+     "TF_VAR_proxmox_api_token": "{{ svc10_proxmox_api_token | default('') }}",
+     "TF_VAR_proxmox_endpoint": "{{ svc10_proxmox_endpoint_base | default(svc10_proxmox_endpoint) | default('') }}",
+     "TF_VAR_proxmox_insecure": "{{ (not (svc10_proxmox_validate_certs | bool)) | lower }}"
+    }
+   },
+   "path": [
+    "roles",
+    "svc10_provision",
+    "defaults",
+    "svc10_tf_env"
+   ]
+  }
+ ]
+}

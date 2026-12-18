@@ -1,29 +1,29 @@
-# Golden effective manifest for docs/examples/consumer-manifests/full-dronefleet.yml (platform domain platform.example.test).
+# Golden effective manifest for docs/examples/consumer-manifests/full-acmefleet.yml (platform domain platform.example.test).
 # Reviewed by hand: derived values, defaults and resolved substitutions. A change here is a contract change.
 schema_version: 2
-slug: dronefleet
+slug: acmefleet
 database:
-  db_name: dronefleet
-  db_role: dronefleet_app
+  db_name: acmefleet
+  db_role: acmefleet_app
   engine: postgres
   tier: small
 sso:
-  org_name: proj-dronefleet
+  org_name: proj-acmefleet
   app_registrations:
-  - name: dronefleet-spa
+  - name: acmefleet-spa
     app_type: public-spa
     auth_method: none
     redirect_uris:
-    - https://dronefleet.platform.example.test/oauth/callback
+    - https://acmefleet.platform.example.test/oauth/callback
     dev_mode: false
-  - name: dronefleet-api
+  - name: acmefleet-api
     app_type: api
     auth_method: jwt-profile
     dev_mode: false
   project_role_assertion: true
 secrets:
-  policy: policy-dronefleet
-  path: secret/data/dronefleet
+  policy: policy-acmefleet
+  path: secret/data/acmefleet
   workload_token_ttl: 3600
   workload_token_max_ttl: 14400
   secret_id_ttl: 86400
@@ -37,7 +37,7 @@ expose:
   port: 8080
   tls: terminate
   health_path: /
-  host: dronefleet
+  host: acmefleet
 object_storage:
   buckets:
   - artifacts

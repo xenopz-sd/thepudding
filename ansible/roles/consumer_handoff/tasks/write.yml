@@ -37,6 +37,7 @@
     argv: >-
       {{ [consumer_venv_python, consumer_repo_root ~ '/scripts/installer/consumer_handoff_facts.py', 'probes',
           '--environment', consumer_manifest_result.environment | default('prod'),
+          '--platform-index', platform_index | string,
           '--timeout', consumer_handoff_probe_timeout | string]
          + (['--root-published'] if consumer_handoff_root_stat.stat.exists else [])
          + (['--endpoints', consumer_handoff_endpoints_file]
@@ -56,6 +57,7 @@
       vlan_id: "{{ hw_vlan | int if hw_vlan is match('^[0-9]+$') else 0 }}"
       environment: "{{ consumer_manifest_result.environment | default('prod') }}"
       platform_domain: "{{ consumer_platform_domain }}"
+      platform_index: "{{ platform_index | int }}"
       manifest:
         path: "{{ consumer_manifest_path }}"
         schema_version: "{{ consumer_manifest_result.manifest_schema_version | default(1) }}"
@@ -93,15 +95,14 @@
   changed_when: false
 - name: "Handoff write | Build, validate and write the handoff file, then print its banner"
   ansible.builtin.command:
-    argv:
-      - "{{ consumer_venv_python }}"
-      - "{{ consumer_repo_root }}/scripts/installer/consumer_handoff_facts.py"
-      - write
-      - --stdin
-      - --out
-      - "{{ consumer_repo_root }}/infra/projects/{{ project_slug }}/consumer-handoff.yml"
-      - --generated-at
-      - "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+    # A failed write leaves a marker (reason, schema path) where the launcher said, so the launcher
+    # can report a schema failure as not retryable.
+    argv: >-
+      {{ [consumer_venv_python, consumer_repo_root ~ '/scripts/installer/consumer_handoff_facts.py', 'write', '--stdin',
+          '--out', consumer_repo_root ~ '/infra/projects/' ~ project_slug ~ '/consumer-handoff.yml',
+          '--generated-at', now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ')]
+         + (['--failure-out', consumer_handoff_failure_out]
+            if (consumer_handoff_failure_out | default('')) | length > 0 else []) }}
     stdin: "{{ consumer_handoff_record | to_json }}"
   register: consumer_handoff_write_run
   changed_when: consumer_handoff_write_run.rc == 0

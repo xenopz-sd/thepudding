@@ -803,7 +803,7 @@ class TestSvc07PlanJsonShape:
             f"{name} computed IP must be {exp['ipv4']}/24 (Req 9.2/9.3, NET-00 §3); "
             f"got {ipv4.get('address')}"
         )
-        assert after.get("tags") == [exp["tag"]], (
+        assert after.get("tags") == [exp["tag"], "thepudding-n0"], (
             f"{name} tag must be [{exp['tag']!r}] (Req 9.4/9.5); got {after.get('tags')}"
         )
 

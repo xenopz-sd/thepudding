@@ -53,6 +53,7 @@ def test_a_registered_converged_project_runs_the_readers_and_lists_nothing(repo)
                       "- role_code: workload\n  instance: 1\n  host_index: 1\n  status: allocated\n")
     (repo / "ansible/inventory").mkdir(parents=True)
     (repo / "ansible/inventory/svc-07-secrets-manager.generated.yml").write_text("all: {}\n")
+    (repo / "ansible/inventory/svc-07-secrets-manager.installed.json").write_text("{}\n")
     readers = Readers({"vlan_id": 140, "database": {"guest": True}, "secrets": {"policy": True, "approle": True}, "workload": {"guest": True}})
     code, doc, readers = plan(repo, manifest, FakeCluster(vnets=["p20", "p140"]), readers)
     assert code == 0 and readers.argv is not None and "consumer_action=plan" in readers.argv

@@ -21,9 +21,22 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Sequence
 
-__all__ = ["env_value", "bao_field", "create_user", "grant_role", "OPENBAO_PRIMARY"]
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra" / "platform-foundation" / "scripts"))
+import cluster_env  # noqa: E402
+import platform_ssh  # noqa: E402
+from netfoundation import derivation  # noqa: E402
+
+__all__ = ["env_value", "bao_field", "bao_put", "create_user", "grant_role", "openbao_primary"]
 REPO = Path(__file__).resolve().parents[2]
-OPENBAO_PRIMARY = "10.0.20.10"
+
+
+def openbao_primary(env_file: Path) -> str:
+    """The OpenBao primary's address (VLAN 20, host index 0) on the platform the env file names (platform-address-plan R10). The index
+    comes from the env file only: ``PLATFORM_INDEX``, absent = 0 (an env file written before the key existed: legacy)."""
+    return derivation.host_ip(20, 0, cluster_env.resolve_platform_index(cluster_env.load_env_file(str(env_file))))
 
 
 def env_value(env_file: Path, key: str) -> str:
@@ -38,11 +51,23 @@ def bao_field(env_file: Path, path: str, field: str, ssh_opts: Sequence[str] = (
     token = env_value(env_file, "OPENBAO_ADMIN_TOKEN")
     remote = ("read -r BAO_TOKEN; export BAO_TOKEN; docker exec -e BAO_ADDR=https://127.0.0.1:8200 -e BAO_TOKEN -e BAO_SKIP_VERIFY=true "
               f"openbao-openbao-1 bao kv get -field={field} {path}")
-    out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *ssh_opts, f"root@{OPENBAO_PRIMARY}", remote],  # noqa: S603, S607
+    out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *platform_ssh.known_hosts_options(openbao_primary(env_file)), *ssh_opts, f"root@{openbao_primary(env_file)}", remote],  # noqa: S603, S607
                          input=token, capture_output=True, text=True, timeout=60, check=False)
     if out.returncode != 0:
         raise RuntimeError(f"operator read of {path} failed (rc {out.returncode})")
     return out.stdout.strip()
+
+
+def bao_put(env_file: Path, path: str, fields: dict[str, str], ssh_opts: Sequence[str] = ()) -> None:
+    """Operator write of a KV secret on the OpenBao primary. The admin token and the field values travel on stdin (one JSON document
+    after the token line), never on argv; nothing is printed."""
+    token = env_value(env_file, "OPENBAO_ADMIN_TOKEN")
+    remote = ("read -r BAO_TOKEN; export BAO_TOKEN; docker exec -i -e BAO_ADDR=https://127.0.0.1:8200 -e BAO_TOKEN -e BAO_SKIP_VERIFY=true "
+              f"openbao-openbao-1 bao kv put {path} -")
+    out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *platform_ssh.known_hosts_options(openbao_primary(env_file)), *ssh_opts, f"root@{openbao_primary(env_file)}", remote],  # noqa: S603, S607
+                         input=token + "\n" + json.dumps(fields), capture_output=True, text=True, timeout=60, check=False)
+    if out.returncode != 0:
+        raise RuntimeError(f"operator write of {path} failed (rc {out.returncode})")
 
 
 def create_user(slug: str, env_file: Path, username: str, password: str, domain: str, *, first: str = "App", last: str = "User",
@@ -51,7 +76,7 @@ def create_user(slug: str, env_file: Path, username: str, password: str, domain:
            "OPENBAO_ADMIN_TOKEN": env_value(env_file, "OPENBAO_ADMIN_TOKEN"),
            "ANSIBLE_CONFIG": str(repo / "ansible.cfg"), "ANSIBLE_ROLES_PATH": str(repo / "ansible" / "roles")}
     argv = [str(Path.home() / "venv/devinfra/bin/ansible-playbook"), "-i", "ansible/inventory/localhost.yml",
-            "ansible/playbooks/zitadel-user-provision.yml", "-e", f"zup_project_slug={slug}", "-e", f"zup_openbao_addr={OPENBAO_PRIMARY}",
+            "ansible/playbooks/zitadel-user-provision.yml", "-e", f"zup_project_slug={slug}", "-e", f"zup_openbao_addr={openbao_primary(env_file)}",
             "-e", f"zup_platform_domain={domain}", "-e", f"zup_username={username}", "-e", f"zup_first_name={first}",
             "-e", f"zup_last_name={last}", "-e", f"zup_email={email or username + '@example.invalid'}",
             "-e", "zup_password_change_required=false", "-e", f"cluster_env_file={env_file}"]

@@ -15,12 +15,15 @@ resolves a wildcard name through the recursor -> authoritative chain.
 """
 from __future__ import annotations
 
+import address_plan_ansible_snapshot as _aps  # platform-address-plan: render a default as a play does
+
 import ipaddress
 import re
 import shutil
 import subprocess
 import tempfile
 import time
+import sys
 from pathlib import Path
 
 import jinja2
@@ -28,6 +31,7 @@ import pytest
 import yaml
 
 from _orchestrator_prestep import phase_tasks  # noqa: E402  (SVC-10 D5 pre-step)
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PB = _ROOT / "ansible" / "playbooks"
@@ -56,7 +60,8 @@ def _play() -> dict:
 
 
 def _pdns_defaults(**over) -> dict:
-    d = _load(_ROLES / "pdns_install" / "defaults" / "main.yml")
+    # The facts platform_address sets at index 0: the role has no fallback for the prefix (fail closed).
+    d = {"platform_index": 0, "platform_net_prefix": "10.0", **_load(_ROLES / "pdns_install" / "defaults" / "main.yml")}
     d.update(over)
     return d
 
@@ -72,7 +77,9 @@ def _render(template: str, values: dict, env: dict[str, str] | None = None) -> s
     jenv.globals["lookup"] = lookup
     resolved = dict(values)
     for _ in range(3):
-        resolved = {k: (jenv.from_string(v).render(**resolved) if isinstance(v, str) and "{{" in v else v)
+        resolved = {k: (jenv.from_string(v).render(**resolved) if isinstance(v, str) and "{{" in v
+                        else [jenv.from_string(x).render(**resolved) if isinstance(x, str) and "{{" in x else x for x in v]
+                        if isinstance(v, list) else v)
                     for k, v in resolved.items()}
     src = (_ROLES / "pdns_install" / "templates" / template).read_text(encoding="utf-8")
     return jenv.from_string(src).render(**resolved)
@@ -96,7 +103,7 @@ def test_play_identity_matches_the_ledger_and_the_catalog_row():
     row = [e for e in _load(_LEDGER)[20] if e.get("svc_code") == "svc10"]
     assert len(row) == 1 and row[0]["host_index"] == 15 and not row[0].get("anchor")
     assert v["svc10_vmid"] == 20 * 1000 + 15
-    assert v["svc10_guest_ips"] == [str(ipaddress.ip_network("10.0.20.0/24")[10 + 15])]
+    assert _aps.render_value(v["svc10_guest_ips"]) == [str(ipaddress.ip_network("10.0.20.0/24")[10 + 15])]
     cat = _load(_ROLES / "platform_clean_slate" / "defaults" / "main.yml")["platform_clean_slate_services"]
     rows = [r for r in cat if r["service"] == "svc10"]
     assert len(rows) == 1
@@ -120,7 +127,7 @@ def test_every_published_port_is_bound_to_the_guest_vlan20_ip():
         assert svc["ports"], svc["name"]
         for port in svc["ports"]:
             assert port.startswith("{{ pdns_bind_ip }}:"), f"{svc['name']}: {port} must bind the VLAN-20 IP"
-    assert _pdns_defaults()["pdns_bind_ip"] == "10.0.20.25"
+    assert _aps.render_value(_pdns_defaults()["pdns_bind_ip"]) == "10.0.20.25"
 
 
 def test_zone_database_persists_in_a_named_volume():
@@ -170,7 +177,9 @@ def test_every_secret_bearing_task_is_no_log_and_keeps_values_off_argv(role):
 
 def test_child_runs_receive_the_key_through_the_environment():
     for role in ("svc10_bootstrap", "svc10_handoff"):
-        runs = [t for t in _role_tasks(role) if "PDNS_API_KEY" in (t.get("environment") or {})]
+        # The child gets the key in its environment from stdin, never from `environment:` (token-not-on-argv).
+        assert not [t["name"] for t in _role_tasks(role) if "PDNS_API_KEY" in (t.get("environment") or {})], role
+        runs = [t for t in _role_tasks(role) if "PDNS_API_KEY" in secret_stdin.stdin_names(t)]
         assert runs, role
         for t in runs:
             assert t["no_log"] is True
@@ -267,20 +276,21 @@ def test_health_gate_covers_resolution_api_refusal_and_metrics():
 
 def test_handoff_prints_split_dns_for_linux_and_macos():
     text = (_ROLES / "svc10_handoff" / "tasks" / "main.yml").read_text(encoding="utf-8")
-    # Linux: a global systemd-resolved drop-in (validated on the operator's machine). A per-link
-    # `resolvectl dns <iface>` REPLACES the link's servers, sending every lookup to SVC-10.
-    assert "/etc/systemd/resolved.conf.d/platform-dns.conf" in text
-    assert "DNS={{ svc10_bind_ip }}" in text and "Domains=~{{ svc10_platform_domain }}" in text
-    assert "resolvectl dns" not in text, "the per-link recipe replaces the link's DNS servers"
-    # macOS: the directory may not exist yet.
-    assert "mkdir -p /etc/resolver" in text
-    assert "/etc/resolver/{{ svc10_platform_domain }}" in text
-    # The banner is printed as JSON by Ansible, which doubles every backslash: a pasted
-    # printf '\\n' or a trailing '\\' would write a broken file. Banner commands use none.
-    banner = next(x for x in _load(_ROLES / "svc10_handoff" / "tasks" / "main.yml")
-                  if "Print the Developer B" in x.get("name", ""))
-    for line in banner["ansible.builtin.debug"]["msg"]:
-        assert "\\" not in line, f"backslash in a banner command: {line!r}"
+    # The step comes from workstation_dns.py. Linux: the local forwarder with this platform's own files (workstation-networking).
+    # A per-link `resolvectl dns <iface>` REPLACES the link's servers, sending every lookup to SVC-10.
+    assert "scripts/installer/workstation_dns.py" in text and "resolvectl dns" not in text
+    sys.path.insert(0, str(_ROOT / "scripts" / "installer"))
+    import workstation_dns as wd
+    for index, server in ((0, "10.0.20.25"), (1, "10.1.20.25")):
+        lines = wd.banner("platform.example.test", server, index)
+        joined = "\n".join(lines)
+        # workstation-networking: this platform's own files through the local forwarder, no global drop-in any more.
+        assert all(f in joined for f in wd.files(index)) and "127.0.0.153" in joined and "DNS=" not in joined
+        # macOS: the directory may not exist yet.
+        assert "mkdir -p /etc/resolver" in joined and "/etc/resolver/platform.example.test" in joined
+        # The banner is printed as JSON by Ansible, which doubles every backslash: a pasted command must need none.
+        for line in lines:
+            assert "\\" not in line, f"backslash in a banner command: {line!r}"
 
 
 def test_clean_slate_has_no_traefik_route_step():

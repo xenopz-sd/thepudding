@@ -129,6 +129,7 @@ only** (spec `.kiro/specs/ci-offline-gate-hardening/`).
 | `tfplan-a` | heavy terraform apply/destroy/idempotency | …`s.SLICES['tfplan-a']`… |
 | `tfplan-b` | terraform plan/shape/degraded | …`s.SLICES['tfplan-b']`… |
 | `plan-preservation` | the offline-plan-preservation baseline (SLOW — minutes; use a longer timeout) | …`s.SLICES['plan-preservation']`… |
+| `address-plan` | the platform index in every Terraform root: N = 0 golden, N = 1, parity, guard | …`s.SLICES['address-plan']`… |
 
 <!-- doctest: offline -->
 <!-- cwd: . -->
@@ -298,7 +299,7 @@ cp .env.example .env
 | `PROXMOX_SDN_TEST_TOKEN` | same tests | Token **with** `SDN.Allocate` — performs real apply/destroy. |
 | `PROXMOX_TEST_ENDPOINT` | missing-`SDN.Allocate` negative test | Test-cluster API URL. |
 | `PROXMOX_TEST_TOKEN_NO_SDN_ALLOCATE` | missing-`SDN.Allocate` negative test | Token **without** `SDN.Allocate`. The test asserts the apply fails and provisions nothing, so this token must **genuinely lack** `SDN.Allocate` — a privileged token here makes the test fail. |
-| `PROXMOX_TEST_PROJECT_SLUG` | missing-`SDN.Allocate` negative test | A slug registered in `projects.yaml`; defaults to `dronefleet`. |
+| `PROXMOX_TEST_PROJECT_SLUG` | missing-`SDN.Allocate` negative test | A slug registered in `projects.yaml`; defaults to `acmefleet`. |
 
 Never commit `.env` and never paste real tokens into `.env.example`.
 
@@ -423,7 +424,7 @@ reconstructing the order from four separate runbooks. Each service step links to
 its own `INSTALL-RUNBOOK.md` for depth.
 
 Every command block below mirrors a command actually executed against the live
-`shrimp` throwaway cluster during this spec's validation — the walkthrough is
+the throwaway cluster during this spec's validation — the walkthrough is
 proven, not asserted.
 
 > **PREREQUISITES — read before running any live step.**
@@ -435,7 +436,7 @@ proven, not asserted.
 >      command (as shown inline below) — never a committed file key.
 >    - Cluster identity is resolved from the gitignored .env.throwaway.
 >    - The fail-closed throwaway guard (scripts/installer/throwaway_guard.py) must
->      AUTHORIZE: the resolved identity (192.168.0.69 / node shrimp) must be on
+>      AUTHORIZE: the resolved identity (<proxmox-lan-ip> / node <node>) must be on
 >      scripts/installer/throwaway-clusters.yml. If it REFUSES, stop — never work
 >      around it.
 >    - Run ONLY against a throwaway / ephemeral cluster, never shared/acceptance/prod.
@@ -484,7 +485,7 @@ prerequisites are satisfied by the steps above it:
 9. **SVC-17/18 (observability)** — last of the shared services; scrapes everything above.
    No TLS mock: Grafana's route gets the CA certificate from Traefik.
 10. **SVC-10 again** — syncs one A record per guest from every generated inventory.
-11. **A project** — `project-consumer-bootstrap.yml` (dronefleet) and its
+11. **A project** — `project-consumer-bootstrap.yml` (acmefleet) and its
     `hello-workload-deploy.yml`; then SVC-10 and SVC-17/18 once more, so the project
     guests get DNS records, exporters, log shipping and scrape targets (WS-C58).
 
@@ -495,7 +496,7 @@ an existing platform instead, re-run SVC-07, SVC-09 and SVC-17/18 afterwards.
 **SVC-01 (PostgreSQL) has no standalone step here** — it is covered and validated by
 the dedicated backing DB that SVC-06 stands up as its child `svc-01-bootstrap` run
 (`shared-zitadel`), a real, healthy SVC-01 instance on VLAN 20. Onboarding a sample
-project (e.g. `dronefleet` on VLAN 100) with a standalone per-project SVC-01 is
+project (e.g. `acmefleet` on VLAN 100) with a standalone per-project SVC-01 is
 **out of scope** — deferred to its own future spec.
 
 ### 1. platform-foundation — create `p20` + the host gateway
@@ -678,10 +679,10 @@ Depth: [SVC-17/18 install runbook](../infra/projects/svc-17-18-observability/INS
 AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
   ansible/playbooks/svc-10-bootstrap.yml -e cluster_env_file=.env.throwaway
 AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
-  ansible/playbooks/project-consumer-bootstrap.yml -e cluster_env_file=.env.throwaway -e project_slug=dronefleet
-~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/dronefleet-workload.generated.yml \
+  ansible/playbooks/project-consumer-bootstrap.yml -e cluster_env_file=.env.throwaway -e project_slug=acmefleet
+~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/acmefleet-workload.generated.yml \
   ansible/playbooks/hello-workload-deploy.yml -e cluster_env_file=.env.throwaway \
-  -e project_slug=dronefleet -e hello_workload_enabled=true
+  -e project_slug=acmefleet -e hello_workload_enabled=true
 AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
   ansible/playbooks/svc-10-bootstrap.yml -e cluster_env_file=.env.throwaway
 AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
@@ -721,7 +722,7 @@ included) and run each one's own clean-slate in turn before the fabric:
 ```bash
 AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
   ansible/playbooks/project-consumer-bootstrap.yml -e cluster_env_file=.env.throwaway \
-  -e clean_slate=true -e clean_slate_confirm=force -e project_slug=dronefleet \
+  -e clean_slate=true -e clean_slate_confirm=force -e project_slug=acmefleet \
   -e consumer_proxmox_host=<proxmox-lan-ip> -e consumer_workload_vmid=100001
 
 AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
@@ -766,6 +767,275 @@ Two known teardown gotchas:
   [Gateway operator walkthrough → decommission-teardown](#gateway-operator-walkthrough--configure--reach--decommission-teardown--reboot-persistence).
 
 ---
+
+## Two platforms on one LAN: the address-plan acceptance (AC-11)
+
+The live acceptance of `platform-address-plan`: a fresh platform with `PLATFORM_INDEX=1` on the throwaway host, next to a platform with
+index 0 on another host, from one workstation. **Only the throwaway host is changed**; the other platform is only read (its `status`, a
+route and HTTPS probe). Every changing command runs with `AGENT_LIVE_AUTHORIZED=1` in its own environment, after the throwaway guard
+authorized the cluster. Below, `<throwaway-host>` is the throwaway host (index 1, domain `throwaway.example.test`) and `<other-host>` the
+platform with index 0, which is never in `throwaway-clusters.yml`.
+
+**Before.** The throwaway host is a pristine Proxmox VE install and is the only entry of `scripts/installer/throwaway-clusters.yml`
+(check its node name after a reinstall). The workstation already routes `10.0.0.0/16 via <other-host>`.
+
+<!-- doctest: display-only -->
+```bash
+ip -j route show | python3 -c 'import json,sys; [print(r["dst"], r.get("gateway","")) for r in json.load(sys.stdin) if r["dst"].startswith("10.")]'
+ssh root@<throwaway-host> 'command -v arping || echo "arping missing (package iputils-arping): the duplicate check will say unknown"'
+```
+
+**1. The env file, the index and the guard.** The wizard must choose index 1 by itself (the reason names the route via
+`<other-host>`); stop if it does not. The guard authorizes only with `AGENT_LIVE_AUTHORIZED=1` in its environment and exits 0;
+any other exit code stops the run (after a reinstall, check the allowlist's `node_name`).
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/cluster_env_wizard.py --discover --host <throwaway-host> \
+  --domain throwaway.example.test --env-file cluster.throwaway.env --json
+AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/python scripts/installer/throwaway_guard.py --service platform \
+  --env-file cluster.throwaway.env --allowlist scripts/installer/throwaway-clusters.yml
+```
+
+**2. Install and deploy** (the quick start's steps 3 to 5, with this env file). Apply asks for the one workstation route
+`10.1.0.0/16 via <throwaway-host>`.
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+mkdir -p infra/projects/notes && cp examples/notes-app/consumer-manifest.yml infra/projects/notes/
+AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/python scripts/installer/consumer_apply.py apply --install-missing \
+  --manifest infra/projects/notes/consumer-manifest.yml --cluster-env cluster.throwaway.env --format json
+AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/python examples/notes-app/deploy.py --slug notes --cluster-env cluster.throwaway.env
+```
+
+**3. Check.** `status` converges, its `platform.address_plan` says index 1, block `10.1.0.0/16`, `duplicate_gateway: none`; every
+address in the handoff is in `10.1.0.0/16`; the workstation has exactly the two platform routes and reaches both services VLANs and
+both DNS servers; the other platform's `status` is the same before and after.
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/consumer_apply.py status \
+  --manifest infra/projects/notes/consumer-manifest.yml --cluster-env cluster.throwaway.env --format json
+grep -oE '10\.[0-9]+\.[0-9]+\.[0-9]+' infra/projects/notes/consumer-handoff.yml | sort -u     # all 10.1.x.x
+curl -sk -o /dev/null -w '%{http_code}\n' https://10.0.20.12/ ; curl -sk -o /dev/null -w '%{http_code}\n' https://10.1.20.12/
+dig +short @10.1.20.25 notes.throwaway.example.test     # the index-1 ingress, 10.1.20.12
+```
+
+**4. Teardown** (the throwaway host only): the project's clean-slate, then the platform's. The platform's clean-slate also removes
+the workstation's host keys of its guests (`~/.ssh/known_hosts.d/thepudding-<N>`, and the entries an earlier release wrote for
+`10.<N>.*` into `~/.ssh/known_hosts`), so a reinstall with new host keys meets no stale key.
+The installer's API token (`PROXMOX_API_TOKEN` in the cluster env file) keeps working on the host after the teardown; add
+`-e platform_clean_slate_revoke_host_access=true` to the platform's clean-slate to remove it on the host and from the env file
+(another clone that uses the same token then loses access too).
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
+  ansible/playbooks/project-consumer-bootstrap.yml -e cluster_env_file=cluster.throwaway.env \
+  -e clean_slate=true -e clean_slate_confirm=force -e project_slug=notes \
+  -e consumer_proxmox_host=<throwaway-host> -e consumer_workload_vmid=100001
+AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
+  ansible/playbooks/platform-bootstrap.yml -e cluster_env_file=cluster.throwaway.env \
+  -e clean_slate=true -e clean_slate_confirm=force \
+  -e platform_clean_slate_proxmox_host=<throwaway-host> -e platform_clean_slate_reboot=true \
+  -e platform_clean_slate_remove_zone_occupants=true
+```
+The platform's clean-slate ends with `workstation_network.py undo` for its platform on this workstation (the route by the path
+it was added with, the SSH pin, the DNS files; never another platform's) and reports what it removed and left. A route added by
+hand before workstation-networking is not recorded: remove it yourself (`sudo ip route del 10.1.0.0/16 via <throwaway-host>`).
+
+## AC-12: the reinstalled throwaway host without a manual step
+
+The live check of `host-prerequisites-auto-install` (its AC-9) and, in the later steps, of `workstation-networking`. Same roles as
+AC-11: `<throwaway-host>` is reinstalled from the Proxmox VE ISO and is the only entry of `throwaway-clusters.yml`; the other platform
+is only read. **No package is installed by hand on the host.**
+
+**Before.** The host is pristine: neither `sudo` nor iputils `arping` (record what the check says; Debian's `arping` may be there).
+
+<!-- doctest: display-only -->
+```bash
+ssh root@<throwaway-host> 'command -v sudo; arping -V 2>&1 | head -1; dpkg-query -W -f="\${Status}\n" arping iputils-arping 2>&1'
+```
+
+**1. The wizard installs the prerequisites.** Its `--json` result must show `host_prerequisites.action: installed` with both packages
+in `installed` (and `replaced: ["arping"]` when the host had Debian's `arping`), and the run continues to the env file. Record
+`refreshed` and every `warnings` entry (`package_repository_unauthorized` names the enterprise repository on a host without a
+subscription; that is expected and does not stop the run). A second run must say `action: none` and install nothing. Stop on
+`host_prerequisites_install_failed` and record its `context` (exit status, last lines).
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/cluster_env_wizard.py --discover --host <throwaway-host> \
+  --domain throwaway.example.test --env-file cluster.throwaway.env --json
+~/venv/devinfra/bin/python scripts/installer/cluster_env_wizard.py --discover --host <throwaway-host> \
+  --domain throwaway.example.test --env-file cluster.throwaway.env --json      # action: none
+ssh root@<throwaway-host> 'command -v sudo && arping -V 2>&1 | head -1'          # sudo, iputils
+```
+
+**Workstation (workstation-networking AC-9).** On the owner's desktop with NetworkManager, CITADEL (N = 0) side by side.
+Before: record `ip -j route show`, `nmcli -g ipv4.routes connection show <profile>`, `ls /etc/systemd/resolved.conf.d /etc/thepudding/dnsmasq.d`
+and `~/.ssh/config`, and remove the AC-11 leftovers by hand (the `10.1.0.0/16` route, the manual `Host 10.1.*` block if you want to
+see it replaced, the `tp-n1` dummy link).
+
+**Precondition: a workstation with a v0.21.0 platform** (here CITADEL, N = 0, `lab.meridian.test`). v0.21.0 configured the
+workstation's DNS as global systemd-resolved drop-ins (`DNS=10.0.20.25`; on the owner's workstation `citadel-lab-dns.conf` and
+`platform-dns.conf`). Global servers share one list, so resolved would also send N = 1's domain to `10.0.20.25` and accept its
+NXDOMAIN. Before AC-12 that platform moves to the local forwarder. This is a precondition, not an intervention: the owner runs it
+by hand, from the clone at `main`.
+
+> **Timing.** These steps change this workstation's DNS for that platform. Do not run them while a live step on that platform
+> depends on name resolution (an apply, a deploy, a status run, a browser login); run them between such steps.
+
+Run **one step at a time**: paste one block, read its output, and go on only when the output is what the step says. Do not paste
+several steps together. Run every block from the clone's root (the directory that holds `scripts/installer/workstation_setup.py`),
+at `main`. These steps changed a workstation's DNS once while an earlier step had failed (the AC-12 precondition finding of
+2026-12-15); the checks below are there so that cannot happen again.
+
+(1) The one-time setup (the one announced stop per workstation, with the sudo password once). The first line stops at once when you
+are not in the clone:
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+test -f scripts/installer/workstation_setup.py || { echo "run from the thepudding clone"; exit 1; }
+sudo python3 scripts/installer/workstation_setup.py install
+```
+
+Check the output before you go on: no error, and the last line is `Undo: sudo python3 scripts/installer/workstation_setup.py remove`.
+
+<!-- doctest: requires-infra -->
+```bash
+systemctl is-active thepudding-dns.service      # active (the forwarder's own unit; dnsmasq.service is never enabled)
+ss -lunp | grep ':53 '                          # 127.0.0.153 (dnsmasq) and 127.0.0.53/127.0.0.54 (resolved), nothing on 0.0.0.0
+```
+
+Check the output before you go on: `active`, and the three listeners named.
+
+(2) Check each legacy drop-in before it goes: is its domain still served by the server the file names? A non-empty SOA answer
+means served; an empty one means the domain is gone. On the owner's workstation `lab.meridian.test` is served and
+`lab.thepudding.eu` is not (no SOA from `10.0.20.25`).
+
+<!-- doctest: requires-infra -->
+```bash
+for f in /etc/systemd/resolved.conf.d/citadel-lab-dns.conf /etc/systemd/resolved.conf.d/platform-dns.conf; do
+  dns=$(sed -n 's/^DNS=//p' "$f"); dom=$(sed -n 's/^Domains=~//p' "$f")
+  echo "$f: $dom via $dns: $(dig +short +time=2 +tries=1 @"$dns" "$dom" SOA | head -1 || true)"
+done                                            # citadel-lab-dns.conf: an SOA line; platform-dns.conf: nothing
+```
+
+Check the output before you go on: you know which domains are served. Only those are registered in the next three steps.
+
+(3) Register every domain that is still served through the helper, for its own platform index, before its legacy file goes. Here
+only N = 0, `lab.meridian.test` → `10.0.20.25`; a domain that is not served is not registered. Three blocks, one after the other.
+
+(3a) The forwarder's file:
+
+<!-- doctest: requires-infra -->
+```bash
+sudo -n /usr/local/libexec/thepudding/workstation-helper dns-forward 0 lab.meridian.test 10.0.20.25
+```
+
+Check the output before you go on: no error.
+
+(3b) The forwarder must answer:
+
+<!-- doctest: requires-infra -->
+```bash
+dig +short @127.0.0.153 auth.lab.meridian.test  # 10.0.20.12
+```
+
+Check the output before you go on: `10.0.20.12`. If it is empty, stop here: do not run (3c) or (4).
+
+(3c) The resolved drop-in, only once the forwarder answers:
+
+<!-- doctest: requires-infra -->
+```bash
+sudo -n /usr/local/libexec/thepudding/workstation-helper dns-resolve 0 lab.meridian.test
+```
+
+Check the output before you go on: no error, and `/etc/systemd/resolved.conf.d/thepudding-0.conf` exists.
+
+(4) Back the legacy files up instead of deleting them, with one setup command. It moves each earlier release's global drop-in (one
+that sets `DNS=` and routes a domain with `~`) to `/root/thepudding-dns-backup/` and restarts resolved, but **only** if, for every
+domain its server still answers, the forwarder answers too and the platform's `thepudding-<N>.conf` files exist. Otherwise it stops
+with the reason, the command that fixes it, and the words "nothing was moved". If resolved does not restart, or the forwarder stops
+answering after the move, it puts the files back. A domain that its server no longer answers (here `lab.thepudding.eu`) needs no
+forwarder and goes with the rest.
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+sudo python3 scripts/installer/workstation_setup.py migrate-legacy-dns
+```
+
+Check the output before you go on: one `moved ...` line per legacy file, `restarted systemd-resolved`, and the `Rollback:` line. If it
+stopped, fix what it names and run it again.
+
+Rollback, in one line (the legacy files back, resolved restarted; the helper's `thepudding-0.conf` files stay and do no harm):
+
+<!-- doctest: display-only -->
+```bash
+sudo sh -c 'mv /root/thepudding-dns-backup/*.conf /etc/systemd/resolved.conf.d/ && systemctl restart systemd-resolved'
+```
+
+(5) Verify: CITADEL's name through `127.0.0.153`, a public name, and the first lookup after a reset without a stall:
+
+<!-- doctest: requires-infra -->
+```bash
+resolvectl dns | head -1; resolvectl domain | head -1   # Global: 127.0.0.153 only; Global: ~lab.meridian.test
+dig +short @127.0.0.153 auth.lab.meridian.test          # 10.0.20.12, through the forwarder
+resolvectl query auth.lab.meridian.test                 # 10.0.20.12
+resolvectl query debian.org                             # answered (a public name)
+sudo resolvectl reset-server-features
+time resolvectl query auth.lab.meridian.test            # first lookup after the reset: answered, under 1 s
+time resolvectl query debian.org                        # under 1 s
+```
+
+**2. The phase 0.2 gates with the forwarder in place** (the one-time setup already ran in the precondition; on a workstation
+without a v0.21.0 platform, run `sudo python3 scripts/installer/workstation_setup.py install` first):
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+dig @127.0.0.153 debian.org | grep status               # REFUSED at once: the forwarder has no upstream
+resolvectl query debian.org                              # public names still resolve, without delay
+```
+
+**3. Apply** (`--install-missing`, no further workstation stop): the result's `workstation.route.path` is `nm` (persistent),
+`workstation.ssh_pin.written` is true, `workstation.dns.path` is `helper`; record every `workstation.warnings` entry.
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+AGENT_LIVE_AUTHORIZED=1 ~/venv/devinfra/bin/python scripts/installer/consumer_apply.py apply --install-missing \
+  --manifest infra/projects/notes/consumer-manifest.yml --cluster-env cluster.throwaway.env --format json
+```
+
+**4. Both platforms side by side, and the first lookup after a reset** (under 1 s each; the dummy link took 20 s):
+
+<!-- doctest: requires-infra -->
+```bash
+dig +short @127.0.0.153 auth.throwaway.example.test     # 10.1.20.12
+resolvectl reset-server-features
+time resolvectl query auth.throwaway.example.test        # 10.1.20.12, under 1 s
+time resolvectl query auth.<citadel-domain>              # 10.0.20.12, under 1 s
+ssh 10.1.20.10 true && ssh 10.0.20.10 true               # both pins work
+```
+
+**5. Undo for N = 1 leaves CITADEL working:** the platform's clean-slate ends with the workstation undo; afterwards check that
+N = 1's profile route, `Host 10.1.*` block and `thepudding-1.conf` files are gone, and that CITADEL's route, pin and lookups work.
+
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/python scripts/installer/workstation_network.py status --cluster-env cluster.throwaway.env --format json
+resolvectl query auth.<citadel-domain>                   # still 10.0.20.12
+```
 
 ## What actually needs GitLab/CI (and what doesn't)
 
@@ -873,7 +1143,7 @@ your own — the command as written will not work as-is:**
   pass `sdn_gateway_admin_source_cidr=192.168.1.0/24`. (`192.0.2.0/24` is only a
   documentation example and reaches nothing.)
 - **`ansible_host=198.51.100.10`** — set this to **the real LAN IP address of the
-  Proxmox host** (`shrimp`) that Ansible should SSH into. The committed inventory
+  Proxmox host** (the throwaway cluster's node) that Ansible should SSH into. The committed inventory
   (`ansible/inventory/proxmox-hosts.yml`) ships with the placeholder `<proxmox-lan-ip>`
   on purpose (no real IPs are committed to the repo), and Ansible cannot connect to
   a literal `<proxmox-lan-ip>` — it fails immediately with `hostname contains invalid
@@ -905,6 +1175,12 @@ PYTHONPATH=infra/platform-foundation/scripts \
 ```
 
 ### (b) The developer adds one static route — the client-side half
+**Usually you do not add it by hand.** `apply --install-missing` (and `workstation_network.py apply --cluster-env <file>`) adds the
+platform's one route `10.<N>.0.0/16` itself: through NetworkManager when it manages the interface toward the Proxmox host and allows
+`settings.modify.system` and `network-control` without a password (persistent, no sudo), else through the root-owned workstation
+helper after the one-time setup (`sudo python3 scripts/installer/workstation_setup.py install`; not persistent), else it stops once
+with that setup command. `workstation_network.py undo --cluster-env <file>` removes it by the same path. The manual steps below
+remain for a workstation without either.
 
 This is the **single client-side step**, and it lives **entirely on the
 developer's own machine**: it requires **no** change to any shared router, switch,
@@ -1005,6 +1281,9 @@ re-run.
 > decommission is only fully effected once the role runs.
 
 ### (c) One-time SSH client config — pin the right key for the platform hosts
+**Apply writes this block itself** (`apply --install-missing`, or `workstation_network.py apply`), on every route path, before any
+`Host *` block, with one backup of the previous file; a manual block with the same `Host 10.<N>.*` pattern is replaced in place and
+reported in the result (`workstation.ssh_pin.replaced_manual_block`). The text below explains what it contains.
 
 Both you (interactive `ssh`) and Ansible connect to the Proxmox host and to the
 VMs/LXCs over SSH. If your SSH agent holds several keys, SSH offers them one at a
@@ -1033,7 +1312,7 @@ Host 10.0.*
     IdentityFile ~/.ssh/git.xenopz.com_id_ed25519
 
 # The Proxmox host itself (reached over the LAN, not via 10.0.*):
-Host <proxmox-lan-ip> shrimp
+Host <proxmox-lan-ip> <node>
     User root
     IdentitiesOnly yes
     IdentityFile ~/.ssh/git.xenopz.com_id_ed25519
@@ -1067,7 +1346,7 @@ Parts (a) and (b) above give the *individual* commands; this is the **ordered,
 end-to-end operator walkthrough** that ties them into one provision-then-test flow
 and proves the two behaviours the design's
 [Testing Strategy §5](../.kiro/specs/sdn-vlan-gateway-reachability/design.md)
-calls for on a live `shrimp` node: (1) the connect-timeout that motivated
+calls for on a live throwaway node: (1) the connect-timeout that motivated
 [ADR-0004](../.kiro/decisions/0004-ansible-control-node-placement-and-sdn-reachability.md)
 is closed — both OpenBao LXCs (`10.0.20.10` / `10.0.20.11`) answer `-m ping` — and
 (2) a `status: active → decommissioned` flip, on the next converge, *removes* that
@@ -1076,7 +1355,7 @@ SDN VNet bridge `p<vlan>` surviving a networking reload (Req 1.1 persistence).
 
 Every mutating command here is **`requires-infra`**: it runs against the live
 Proxmox node and the live VLAN-20 guests, and is **operator-run only** — do not run
-it in an environment without the `shrimp` node and its credentials. The
+it in an environment without the throwaway cluster's node and its credentials. The
 `requires-infra` doctest tier is deselected by default and **skips cleanly when the
 infra/creds are absent** (the same clean-skip contract as the rest of this file's
 live tier); the offline preflight below is the only part that runs everywhere.
@@ -1097,7 +1376,7 @@ live tier); the offline preflight below is the only part that runs everywhere.
 > **Throwaway / non-shared cluster only for the decommission step.** The
 > decommission-teardown check (step 3) flips a **scratch** project row and mutates
 > real host networking + `pve-firewall`; run it only against an ephemeral or
-> non-shared `shrimp`, never a cluster whose VLANs other people depend on.
+> non-shared throwaway cluster, never a cluster whose VLANs other people depend on.
 
 #### Step 0 — offline preflight (runs everywhere)
 
@@ -1404,9 +1683,9 @@ registers:
 
 | slug | vlan_id |
 |---|---|
-| `dronefleet` | 100 |
-| `mlvideo` | 101 |
-| `edge-sensors` | 102 |
+| `acmefleet` | 100 |
+| `acmevideo` | 101 |
+| `acme-sensors` | 102 |
 
 so a dry-run **today** allocates **VLAN 103** (`max(100, 101, 102) + 1`). The
 "first project gets VLAN 100" worked examples elsewhere describe an **empty**
@@ -1445,7 +1724,7 @@ Every row below is **offline** (no cluster, no network, no secret) and blocks me
 | Parity | Each derivation and each schema default equals the role default it mirrors. The slug accepts and rejects the same set in the three modules. The reserved hosts equal the hosts the handoff reports. | `test_consumer_derivation_parity.py`, `test_consumer_handoff_parity.py` |
 | Golden examples | Every valid example in [`docs/examples/consumer-manifests/`](examples/consumer-manifests/README.md) validates, every invalid one fails with exactly the codes and paths in its `.errors.yml`, and the builder reproduces each `.handoff.yml` from facts. | `test_consumer_manifest_examples.py`, `test_consumer_handoff_build.py`, `test_consumer_handoff_example.py` |
 | Negative and security | Reserved names, cross-project uniqueness, quotas, environment-gated flags, a missing or invalid policy fails closed, no secret value anywhere in the handoff (sentinel values placed in every role-facing fact), no token on argv. | `test_consumer_policy.py`, `test_consumer_handoff_secret_free.py`, `test_consumer_apply_no_token_on_argv.py` |
-| CLI, output and compatibility | Exit codes 0 to 3 of the validator and 0 to 10 of apply, JSON-only stdout, byte-identical output on two runs, `dronefleet` stays valid as v1 and v2, preflight calls the CLI. | `test_consumer_manifest_cli.py`, `test_consumer_manifest_compat.py`, `test_consumer_apply_launcher.py` |
+| CLI, output and compatibility | Exit codes 0 to 3 of the validator and 0 to 10 of apply, JSON-only stdout, byte-identical output on two runs, `acmefleet` stays valid as v1 and v2, preflight calls the CLI. | `test_consumer_manifest_cli.py`, `test_consumer_manifest_compat.py`, `test_consumer_apply_launcher.py` |
 | Idempotent re-run, locking, plan and status | A second apply changes nothing and leaves the handoff unchanged. The lock uses a real `flock`: the same slug exits at once, a different slug waits, a killed holder leaves no stale lock. `plan` and `status` write nothing. | `test_consumer_plan_contract.py`, `test_consumer_handoff_write.py` |
 | Dependencies and degraded mode | The closure is complete before any mutation, reports every missing service in install order with the exact command, never reports an internal dependency, and distinguishes "not installed" (exit 4) from "installed and silent" (exit 8) for each probe. | `test_consumer_closure.py`, `test_consumer_preflight_closure_wiring.py` |
 | Runtime wiring and teardown parity | The apply entry point, the ready guest and `expose` at apply are wired to the real roles, the route has one writer, and the consumer clean-slate removes every resource class that apply creates. | `test_runtime_wiring_contract.py` (extended), `test_consumer_bootstrap_apply_wiring.py`, `test_consumer_expose_apply.py`, `test_consumer_ready_guest.py`, `test_apply_teardown_parity.py` |

@@ -55,7 +55,7 @@ openbao_projects_yaml_path: >-
 # The onboarding writes run via `docker exec` against the PRIMARY OpenBao
 # container (consistent with openbao_init_unseal's docker-exec approach), so
 # they use the server's own `bao` binary/version — no host bao install needed.
-openbao_primary_ip: "10.0.20.10"
+openbao_primary_ip: "{{ platform_net_prefix }}.20.10"
 openbao_api_port: 8200
 openbao_primary_addr: "https://{{ openbao_primary_ip }}:{{ openbao_api_port }}"
 
@@ -230,3 +230,10 @@ openbao_project_teardown_objects:
   - {cmd: [delete], check: [read], target: "auth/{{ openbao_jwt_mount_path }}/role/{{ openbao_project_jwt_role_name }}"}
   - {cmd: [policy, delete], check: [policy, read], target: "{{ openbao_project_policy_name }}"}
   - {cmd: [kv, metadata, delete], check: [kv, metadata, get], target: "{{ openbao_kv_mount }}/{{ project_slug }}"}
+# "Not there" is already removed (AC-12 run 1, 2026-12-15). OpenBao answers a delete below an auth method that was
+# never enabled with `Code: 404 ... no handler for route`, and a read or patch of an absent record with
+# `No value found at`; Proxmox answers a guest or bridge with `does not exist`. A teardown after an apply that
+# stopped early must not fail on those. Any other error (403, a sealed or unreachable OpenBao, a missing container)
+# stays a failure in strict mode. The same pattern is in every role that tears down; a test compares them and
+# checks it against the messages measured on a real OpenBao.
+openbao_onboard_teardown_absent_pattern: '(?i)no handler for route|code: 404|no value found at|does not exist'

@@ -39,7 +39,7 @@ def test_credential_paths_equal_deployer_defaults():  # HT-121
     defaults = yaml.safe_load(DEPLOYER_DEFAULTS.read_text(encoding="utf-8"))
     role_tpl = defaults["hello_workload_role_id_dest_path"]
     secret_tpl = defaults["hello_workload_secret_id_dest_path"]
-    for name in ("workload-expose", "api-and-secrets", "full-dronefleet"):
+    for name in ("workload-expose", "api-and-secrets", "full-acmefleet"):
         d = doc(EXAMPLES / f"{name}.handoff.yml")
         cred = d["services"]["secrets"]["credential"]
         if not cred.get("staged"):

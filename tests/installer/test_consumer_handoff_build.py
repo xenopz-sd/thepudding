@@ -142,7 +142,7 @@ def test_status_derivation_and_precedence(blk, expected):  # HT-11
 
 
 def test_sections_exist_only_for_declared_blocks_in_canonical_order():  # HT-12
-    f = facts("full-dronefleet")
+    f = facts("full-acmefleet")
     f["blocks"] = dict(reversed(list(f["blocks"].items())))
     doc = ch.build(f, T0)
     assert list(doc["services"]) == [n for n in ch.SECTION_ORDER if n in f["blocks"]]
@@ -205,7 +205,7 @@ def test_status_transition_table(previous, blk, expected):  # HT-15
 
 
 def test_partial_failure_keeps_earlier_sections():  # HT-16
-    f = facts("full-dronefleet")
+    f = facts("full-acmefleet")
     f["blocks"]["workload"]["error"] = error("provision_failed", retryable=True, kind="retry")
     f["blocks"]["workload"]["changes"] = []
     f["blocks"]["expose"]["attempted"] = False
@@ -319,7 +319,7 @@ class TestDatabase:
         assert {"path": "secret/data/example-db/db", "field": "database_url", "env": "DATABASE_URL", "app_readable": True}.items() <= refs[0].items()
 
     def test_operator_refs_are_not_suggested_as_env(self):  # HT-33
-        sec = section("full-dronefleet", "database")
+        sec = section("full-acmefleet", "database")
         assert sec["operator_refs"]
         for ref in sec["operator_refs"]:
             assert ref["app_readable"] is False
@@ -344,8 +344,8 @@ class TestSso:
         assert "jwks_uri" not in sec
 
     def test_org_project_and_applications(self):  # HT-37
-        sec = section("full-dronefleet", "sso")
-        assert sec["org"]["name"] == "proj-dronefleet"
+        sec = section("full-acmefleet", "sso")
+        assert sec["org"]["name"] == "proj-acmefleet"
         assert sec["applications"]
         assert [a["name"] for a in sec["applications"]] == sorted(a["name"] for a in sec["applications"])
 
@@ -382,7 +382,7 @@ class TestSecrets:
         assert json.dumps(ch.build(f, T0)["services"]["secrets"]["approle"], sort_keys=True) == json.dumps(data["approle"], sort_keys=True)
 
     def test_app_secret_refs_is_the_union_of_readable_refs(self):  # HT-44
-        doc = built("full-dronefleet")
+        doc = built("full-acmefleet")
         union = []
         for sec in doc["services"].values():
             union += [r for r in sec.get("secret_refs", []) if r.get("app_readable")]
@@ -391,7 +391,7 @@ class TestSecrets:
         assert got
 
     def test_consumption_note_and_mappings(self):  # HT-45
-        ids = {n["id"] for n in section("full-dronefleet", "secrets")["notes"]}
+        ids = {n["id"] for n in section("full-acmefleet", "secrets")["notes"]}
         assert "consume_via_rendered_secret_file" in ids
 
     def test_credential_object_present(self):  # HT-46
@@ -579,7 +579,7 @@ class TestPlatform:
 
 
 def test_size_for_the_largest_allowed_manifest():  # HT-133
-    f = facts("full-dronefleet")
+    f = facts("full-acmefleet")
     sso = f["blocks"]["sso"]["data"]
     base_app = copy.deepcopy(sso["applications"][0])
     sso["applications"] = [dict(copy.deepcopy(base_app), name=f"app-{i:03d}") for i in range(50)]
@@ -596,7 +596,7 @@ def test_the_largest_golden_is_far_below_the_limit():  # HT-133
     assert size < 16 * 1024
 
 
-@pytest.mark.parametrize("name", ["api-and-secrets", "full-dronefleet", "workload-expose"])
+@pytest.mark.parametrize("name", ["api-and-secrets", "full-acmefleet", "workload-expose"])
 def test_the_refresh_command_is_one_the_launcher_accepts(name, monkeypatch, capsys):  # the handoff named `--slug`, which it never had
     import consumer_apply as ca
     doc = yaml.safe_load((REPO / "docs" / "examples" / "consumer-manifests" / f"{name}.handoff.yml").read_text(encoding="utf-8"))

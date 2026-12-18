@@ -6,7 +6,7 @@
 # secrets + the masterkey live in OpenBao, never a Terraform output.
 
 output "zitadel_host" {
-  description = "The ZITADEL LXC's (svc06-20-01) computed static IPv4 (10.0.20.15), bare address with no CIDR suffix. Consumed by the Ansible dynamic inventory + downstream OIDC client config (NET-00 §3)."
+  description = "The ZITADEL LXC's (svc06-20-01) computed static IPv4 (10.<platform_index>.20.15), bare address with no CIDR suffix. Consumed by the Ansible dynamic inventory + downstream OIDC client config (NET-00 §3)."
   value       = module.zitadel.ipv4_address
 }
 

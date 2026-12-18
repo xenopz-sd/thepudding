@@ -116,7 +116,7 @@ SHARED_SERVICE_STATE_NAMES = (
 _SLUG_RE = re.compile(r"^(?=.{1,20}\Z)[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 
 
-def consumer_db_host_ip(vlan_id: int, host_index: int) -> str:
+def consumer_db_host_ip(vlan_id: int, host_index: int, platform_index: int) -> str:
     """Return the per-project DB guest's host IP (Requirement 3.4, Property 3).
 
     Thin REUSE wrapper over :func:`netfoundation.derivation.host_ip`: the IP is
@@ -132,6 +132,7 @@ def consumer_db_host_ip(vlan_id: int, host_index: int) -> str:
             validation and ``proxmox-compute`` Guard 1 do, Requirement 3.2).
         host_index: Zero-based host index sourced from the Host_Index_Authority
             (Requirement 3.8).
+        platform_index: The platform index N of ``10.<N>`` (no default: the caller names its platform).
 
     Returns:
         The dotted-quad IPv4 string, e.g. ``"10.0.100.10"`` for
@@ -141,7 +142,7 @@ def consumer_db_host_ip(vlan_id: int, host_index: int) -> str:
         HostAddressExhaustionError: If ``10 + host_index`` exceeds ``.254``
             (surfaced from the shared layer, Requirement 2.6 semantics).
     """
-    return host_ip(vlan_id, host_index)
+    return host_ip(vlan_id, host_index, platform_index)
 
 
 def _validate_slug(slug: str) -> str:

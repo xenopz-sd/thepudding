@@ -143,5 +143,7 @@ def test_from_file_decommissioned_halts(tmp_path):
 
 
 def test_from_file_resolves_against_real_repo_registry():
-    # Sanity check against the committed Registry: dronefleet is VLAN 100.
-    assert resolve_vlan_id_from_file("dronefleet") == 100
+    # Sanity check against the committed Registry: dronefleet holds VLAN 100, decommissioned on 2026-12-13 (its platform is gone), so
+    # its VLAN stays retired and onboarding it again is refused.
+    with pytest.raises(ProjectDecommissionedError, match="vlan_id 100 retired"):
+        resolve_vlan_id_from_file("dronefleet")

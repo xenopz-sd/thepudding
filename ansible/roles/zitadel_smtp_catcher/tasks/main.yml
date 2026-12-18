@@ -60,12 +60,16 @@
     - name: "ZITADEL-SMTP | Read provision_token from OpenBao when the env override is empty (no_log)"
       ansible.builtin.command:
         argv: >-
-          {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zitadel_smtp_openbao_bao_addr,
-              '-e', 'BAO_TOKEN=' ~ zitadel_smtp_bao_token, zitadel_smtp_openbao_container,
+          {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+             ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zitadel_smtp_openbao_bao_addr,
+              '-e', 'BAO_TOKEN', zitadel_smtp_openbao_container,
               zitadel_smtp_openbao_bao_bin, 'kv', 'get']
              + (['-tls-skip-verify'] if (zitadel_smtp_openbao_tls_skip_verify | bool) else [])
              + ['-field=' ~ zitadel_smtp_openbao_provision_token_field,
-                zitadel_smtp_openbao_provision_secret_path] }}
+                zitadel_smtp_openbao_provision_secret_path]) }}
+        stdin: |-
+          {{ (zitadel_smtp_bao_token)
+             | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
       delegate_to: "{{ zitadel_smtp_openbao_cli_host }}"
       vars:
         ansible_connection: ssh
@@ -101,7 +105,10 @@
     - name: "ZITADEL-SMTP | Run the helper (token in ENV only, no_log)"
       ansible.builtin.command:
         argv: >-
-          {{ [zitadel_smtp_venv_python, zitadel_smtp_helper,
+          {{ ['sh', '-c',
+              '[ -t 0 ] && exec </dev/null; IFS= read -r ZITADEL_PROVISION_TOKEN; ' ~
+              'export ZITADEL_PROVISION_TOKEN; exec "$0" "$@"'] + (
+             [zitadel_smtp_venv_python, zitadel_smtp_helper,
               '--base-url', zitadel_smtp_base_url,
               '--smtp-host', zitadel_smtp_catcher_host,
               '--smtp-port', (zitadel_smtp_catcher_port | string),
@@ -109,11 +116,12 @@
               '--sender-name', zitadel_smtp_sender_name]
              + (['--remove'] if (zitadel_smtp_remove | bool) else [])
              + (['--replace-existing'] if (zitadel_smtp_replace_existing | bool) else [])
-             + (['--insecure'] if (zitadel_smtp_base_url_tls_skip_verify | bool) else []) }}
+             + (['--insecure'] if (zitadel_smtp_base_url_tls_skip_verify | bool) else [])) }}
+        stdin: |-
+          {{ (zitadel_smtp_token)
+             | default(undef('secret_missing: ZITADEL_PROVISION_TOKEN is empty'), true) }}
       args:
         chdir: "{{ zitadel_smtp_repo_root }}"
-      environment:
-        ZITADEL_PROVISION_TOKEN: "{{ zitadel_smtp_token }}"
       register: zitadel_smtp_run
       # The helper prints its JSON result on stdout ONLY on success; a refusal/error prints
       # to stderr with an empty stdout. Guard the parse so a failure is never replaced by a

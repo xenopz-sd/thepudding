@@ -15,10 +15,10 @@ drs_inventory_pattern: "*.generated.yml"
 
 drs_platform_domain: "platform.example.test"
 # Wildcard targets (*.<domain>, *.web.<domain>): the Traefik guest (ledger index 2).
-drs_traefik_ip: "10.0.20.12"
+drs_traefik_ip: "{{ platform_net_prefix }}.20.12"
 
 # The DNS guest and the authoritative container the pdnsutil calls run in.
-drs_dns_host: "10.0.20.25"
+drs_dns_host: "{{ platform_net_prefix }}.20.25"
 drs_dns_user: "root"
 drs_dns_python: "/usr/bin/python3"
 drs_auth_container: "pdns-auth-1"

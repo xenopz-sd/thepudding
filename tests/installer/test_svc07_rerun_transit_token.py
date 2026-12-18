@@ -9,6 +9,8 @@ guard and the Admin_Token capture/persist, and require a VALID existing OPENBAO_
 """
 from __future__ import annotations
 
+import address_plan_ansible_snapshot as _aps  # platform-address-plan: render a default as a play does
+
 import base64
 from pathlib import Path
 
@@ -86,7 +88,7 @@ def test_the_read_is_delegated_with_connection_vars_hidden_and_never_fatal():
 
 def test_defaults_name_the_primary_and_its_config_path():
     d = yaml.safe_load(_DEFAULTS.read_text(encoding="utf-8"))
-    assert d["svc07_primary_host"] == "10.0.20.10"
+    assert _aps.render_value(d["svc07_primary_host"]) == "10.0.20.10"
     assert d["svc07_primary_config_path"] == "/openbao/config/config.hcl"
 
 

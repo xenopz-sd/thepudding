@@ -1,0 +1,45 @@
+---
+# Shared: the completion marker of a platform service install (fix-release AC-11: a failed install
+# left the evidence of a successful one). Import it as the LAST step of a bootstrap playbook's install
+# path, after the handoff phase:
+#   - name: "Record that SVC-xx finished installing (completion marker)"
+#     when: not (clean_slate | default(false) | bool)
+#     ansible.builtin.import_role:
+#       name: install_marker
+#     vars:
+#       install_marker_service: SVC-xx
+#       install_marker_inventory: ansible/inventory/<service>.generated.yml
+#
+# "Installed" means this marker exists. The generated inventory alone means the install started and
+# may not have finished: status reports it as partial, and apply --install-missing runs the bootstrap
+# again, which reuses the existing guests. The marker sits next to the inventory as
+# <service>.installed.json (gitignored); the clean-slate removes both. No secret is written.
+- name: "Install marker | Check the generated inventory of {{ install_marker_service }} exists"
+  ansible.builtin.stat:
+    path: "{{ install_marker_repo_root }}/{{ install_marker_inventory }}"
+  delegate_to: localhost
+  become: false
+  register: install_marker_inventory_stat
+- name: "Install marker | A marker needs the generated inventory (else the install did not provision)"
+  ansible.builtin.assert:
+    that:
+      - install_marker_inventory_stat.stat.exists
+    fail_msg: >-
+      install_marker_missing_inventory: {{ install_marker_service }} reached its last step but
+      {{ install_marker_inventory }} does not exist, so no completion marker is written. Run the
+      bootstrap again; if it fails the same way, report it to the platform maintainers.
+    quiet: true
+- name: "Install marker | Write the completion marker of {{ install_marker_service }}"
+  vars:
+    install_marker_path: >-
+      {{ install_marker_repo_root }}/{{ install_marker_inventory
+         | regex_replace('\.generated\.yml$', '.installed.json') }}
+  ansible.builtin.copy:
+    dest: "{{ install_marker_path }}"
+    content: >
+      {{ {'service': install_marker_service, 'inventory': install_marker_inventory,
+          'platform_index': platform_index | int,
+          'completed_at': now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ')} | to_nice_json }}
+    mode: "0644"
+  delegate_to: localhost
+  become: false

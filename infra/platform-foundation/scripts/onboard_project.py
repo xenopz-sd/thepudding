@@ -287,10 +287,75 @@ def allocate(
     )
 
 
+_EMPTY_PROJECTS = re.compile(r"^projects:[ \t]*(?:\[[ \t]*\])?[ \t]*(#.*)?$", re.MULTILINE)
+
+
+def _row(allocation: Allocation) -> dict[str, Any]:
+    return {"slug": allocation.slug, "vlan_id": allocation.vlan_id, "onboarding_date": allocation.onboarding_date,
+            "status": "active"}
+
+
+def registry_with_entry(existing: str, allocation: Allocation) -> str:
+    """The registry text with one more ``projects`` row, for any valid YAML form of the file.
+
+    The file is parsed first; a file that is not valid YAML, not a mapping, or whose ``projects`` is not a list (or empty) raises
+    :class:`OnboardingError` and nothing is written. The update keeps the file's comments and style where it can: a block list at
+    the end of the file gets the row appended; an empty ``projects: []`` or ``projects:`` becomes a block list with the row. Every
+    candidate is parsed again and accepted only when it equals the old content plus the row; otherwise (a flow list with rows, a
+    ``projects`` key followed by other keys) the mapping is written out again with ``yaml.safe_dump``, below the leading comment lines.
+    """
+    try:
+        data = yaml.safe_load(existing)
+    except yaml.YAMLError as exc:
+        raise OnboardingError(f"The registry is not valid YAML: {str(exc).splitlines()[0]}.") from None
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise OnboardingError("The registry is not a mapping with a projects list.")
+    rows = data.get("projects")
+    if rows is None:
+        rows = []
+    if not isinstance(rows, list):
+        raise OnboardingError("The registry's projects key is not a list.")
+    expected = {**data, "projects": [*rows, _row(allocation)]}
+    entry = (
+        f"  - slug: {allocation.slug}\n"
+        f"    vlan_id: {allocation.vlan_id}\n"
+        f'    onboarding_date: "{allocation.onboarding_date}"\n'
+        f"    status: active\n"
+    )
+    body = existing if existing.endswith("\n") or not existing else existing + "\n"
+    candidates = [body + entry]
+    match = _EMPTY_PROJECTS.search(body)
+    if match is not None:
+        comment = f" {match.group(1)}" if match.group(1) else ""
+        candidates.insert(0, body[:match.start()] + f"projects:{comment}\n" + entry + body[match.end() + 1:])
+    for candidate in candidates:
+        try:
+            if yaml.safe_load(candidate) == expected:
+                return candidate
+        except yaml.YAMLError:
+            continue
+    header = "".join(line for line in _leading_comments(body))
+    return header + yaml.safe_dump(expected, sort_keys=False, default_flow_style=False, indent=2)
+
+
+def _leading_comments(text: str) -> list[str]:
+    out = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("#") or not line.strip():
+            out.append(line)
+        else:
+            break
+    return out
+
+
 def append_entry(registry_path: Path, allocation: Allocation) -> str:
     """Append the allocation to the registry file and return the new content.
 
-    The append preserves the existing file (comments and formatting) and adds a
+    The update is YAML-aware (:func:`registry_with_entry`): it handles every
+    valid form of the file, the export's ``projects: []`` included, and
+    otherwise preserves the existing file (comments and formatting), adding a
     new block-style entry at the end of the ``projects:`` list, matching the
     existing hand-authored style so the merge-request diff is minimal and
     reviewable. Every appended row carries ``status: active`` (Requirement 4.6,
@@ -308,17 +373,11 @@ def append_entry(registry_path: Path, allocation: Allocation) -> str:
         The full new file content that was written.
 
     Raises:
-        OnboardingError: If the file cannot be written.
+        OnboardingError: If the registry cannot be read as a projects mapping
+            (see :func:`registry_with_entry`), or the file cannot be written.
     """
     existing = registry_path.read_text(encoding="utf-8")
-    body = existing if existing.endswith("\n") else existing + "\n"
-    entry = (
-        f"  - slug: {allocation.slug}\n"
-        f"    vlan_id: {allocation.vlan_id}\n"
-        f'    onboarding_date: "{allocation.onboarding_date}"\n'
-        f"    status: active\n"
-    )
-    new_content = body + entry
+    new_content = registry_with_entry(existing, allocation)
     try:
         registry_path.write_text(new_content, encoding="utf-8")
     except OSError as exc:

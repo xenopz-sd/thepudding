@@ -260,7 +260,7 @@ def offline_plan(
     Args:
         root_name: ``"foundation"`` or ``"project_template"``.
         *var_args: extra ``terraform plan`` arguments, typically
-            ``"-var", "project_slug=mlvideo"``.
+            ``"-var", "project_slug=acmevideo"``.
         refresh: when ``False`` (default), passes ``-refresh=false`` to ``plan``.
 
     Yields:
@@ -543,7 +543,7 @@ def live_apply(
         *var_args: kept in the signature per the design sketch for symmetry with
             ``offline_plan``. Extra ``-var`` arguments are passed per-command to
             :meth:`LiveApplySandbox.apply` / :meth:`LiveApplySandbox.destroy`
-            (e.g. ``.apply("-var", "project_slug=dronefleet")``), not here.
+            (e.g. ``.apply("-var", "project_slug=acmefleet")``), not here.
         endpoint: Proxmox endpoint (from the caller's ``requires-infra`` env
             var), threaded into ``TF_VAR_proxmox_endpoint``.
         token: Proxmox API token (from the caller's env var), threaded ONLY into

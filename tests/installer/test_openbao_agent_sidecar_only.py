@@ -12,11 +12,12 @@ import subprocess
 from pathlib import Path
 import pytest
 import yaml
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
 REPO = Path(__file__).resolve().parents[2]
 ROLE = REPO / "ansible" / "roles" / "openbao-agent"
 BASELINE = REPO / "tests" / "fixtures" / "openbao-agent-default-compose.baseline.json"
-ANSIBLE = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
-needs_ansible = pytest.mark.skipif(not ANSIBLE.exists(), reason="ansible-playbook is not in the venv")
+ANSIBLE = ansible_bin.path()
+needs_ansible = ansible_bin.needs_ansible
 MAPPINGS = [{"kv_subpath": "db", "kv_field": "database_url", "env_key": "DATABASE_URL"}]
 BASE_VARS = {"project_slug": "example-web", "ansible_host": "10.0.108.11", "openbao_agent_secret_mappings": MAPPINGS,
              "openbao_primary_addr": "https://10.0.20.10:8200"}
@@ -36,7 +37,8 @@ def render(extra: dict, workdir: Path) -> dict:
     }
     workdir.mkdir(parents=True, exist_ok=True)
     (workdir / "ansible.cfg").write_text("[defaults]\nlocalhost_warning=False\n", encoding="utf-8")
-    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "vars_files": [str(ROLE / "defaults" / "main.yml")], "tasks": selected}]
+    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "vars_files": [str(ROLE / "defaults" / "main.yml")],
+             "tasks": [{"ansible.builtin.import_role": {"name": "platform_address"}}, *selected]}]  # the platform index first, as every real play
     (workdir / "play.yml").write_text(yaml.safe_dump(play), encoding="utf-8")
     env = {**os.environ, "ANSIBLE_CONFIG": str(workdir / "ansible.cfg"), "ANSIBLE_NOCOLOR": "1", "ANSIBLE_ROLES_PATH": str(REPO / "ansible" / "roles")}
     proc = subprocess.run([str(ANSIBLE), "-i", "localhost,", str(workdir / "play.yml"), "-e", json.dumps(extra)],

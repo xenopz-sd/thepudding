@@ -48,6 +48,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 # tests/installer/test_consumer_db_secret_workload_bridge.py -> repo root is parents[2].
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -242,15 +243,15 @@ def test_bridge_put_is_no_log_and_gated_and_token_in_env():
         f"no_log: true (got no_log={put_task.get('no_log')!r})."
     )
 
-    # Admin token in the exec environment, never argv.
+    # Admin token in the exec environment by name, its value on stdin, never on the argv (token-not-on-argv).
     argv = _command_argv_text(put_task) or ""
-    assert "BAO_TOKEN=" in argv and "-e" in argv, (
-        "The bridge put must carry BAO_TOKEN in the -e exec environment, never argv."
+    assert "BAO_TOKEN=" not in argv and "-e" in argv and "BAO_TOKEN" in argv, (
+        "The bridge put must pass -e BAO_TOKEN by name, never BAO_TOKEN=<value> on the argv."
     )
     # WS-C45: the token is the preflight-resolved `consumer_openbao_admin_token` (process env, else the
     # cluster env file), the same source STEP 1 uses.
-    assert "consumer_openbao_admin_token" in argv, (
-        "The admin token must come from the preflight-resolved consumer_openbao_admin_token like STEP 1."
+    assert secret_stdin.reads_from_stdin(put_task, "BAO_TOKEN", "consumer_openbao_admin_token"), (
+        "The admin token must come from the preflight-resolved consumer_openbao_admin_token like STEP 1, on stdin."
     )
 
     # Gating: database declared AND wired openbao_addr.
@@ -481,7 +482,8 @@ def test_preservation_postgres_server_is_authoritative_source_write():
     assert "secret/proj-" in text and "/postgres" in text, (
         "postgres-server must keep writing secret/proj-<slug>/postgres (the source)."
     )
-    for field in ("app_role=", "app_password=", "superuser_password=", "exporter_password="):
+    # The fields travel as JSON on stdin (`kv put <path> -`, token-not-on-argv), so each is a dict key.
+    for field in ("'app_role':", "'app_password':", "'superuser_password':", "'exporter_password':"):
         assert field in text, (
             f"postgres-server source write must keep its field {field!r} (Req 3.1)."
         )

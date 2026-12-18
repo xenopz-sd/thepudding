@@ -172,7 +172,7 @@ class TestPlan:
         init = _first(after["initialization"])
         assert init["hostname"] == f"svc10-{_VLAN}-01"
         assert _first(_first(init["ip_config"])["ipv4"])["address"] == f"{_SUBNET[10 + _HOST_INDEX]}/24"
-        assert after["tags"] == ["proj-shared-dns"]
+        assert after["tags"] == ["proj-shared-dns", "thepudding-n0"]
         assert after["vm_id"] == _VLAN * 1000 + _HOST_INDEX == 20015, "ADR-0022 deterministic VMID"
         assert after["unprivileged"] is True
 

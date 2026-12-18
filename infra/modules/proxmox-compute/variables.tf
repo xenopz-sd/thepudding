@@ -101,6 +101,17 @@ variable "role_code" {
   }
 }
 
+variable "platform_index" {
+  description = "The platform index N: the second octet of every platform address 10.<N>.<vlan_id>.<host> (NET-00, platform-address-plan R1, R2). 0 is the address plan of earlier releases. Fed by TF_VAR_platform_index."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.platform_index >= 0 && var.platform_index <= 255 && floor(var.platform_index) == var.platform_index
+    error_message = "platform_index must be an integer from 0 to 255 (the second octet of 10.<N>.<vlan_id>.<host>)."
+  }
+}
+
 variable "vlan_id" {
   description = <<-EOT
     The project's assigned VLAN ID, flowing in from the per-project root
@@ -116,7 +127,7 @@ variable "vlan_id" {
 variable "host_index" {
   description = <<-EOT
     Zero-based position of this host within its VLAN's host set. Task 7.2
-    computes the static IPv4 as cidrhost("10.0.<vlan_id>.0/24", 10 +
+    computes the static IPv4 as cidrhost("10.<platform_index>.<vlan_id>.0/24", 10 +
     host_index), so index 0 -> .10 (Requirement 2.3). Host-IP exhaustion
     (10 + host_index > 254) is surfaced by a precondition in task 7.3
     (Requirement 2.6).
@@ -142,7 +153,7 @@ variable "peer_host_indices" {
 
     Used by the plan-time precondition in preconditions.tf (Guard 4) to detect
     a within-VLAN host-index collision — two guests on one VLAN computing the
-    same cidrhost("10.0.<vlan_id>.0/24", 10 + host_index) address — and FAIL AT
+    same cidrhost("10.<platform_index>.<vlan_id>.0/24", 10 + host_index) address — and FAIL AT
     PLAN TIME before any Proxmox resource is created (Requirement 1.2).
 
     Defaults to an empty list, which is a strict no-op: a single-guest root (or

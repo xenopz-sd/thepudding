@@ -163,10 +163,26 @@ resource "proxmox_sdn_vnet" "shared_services" {
   ]
 }
 
+variable "platform_index" {
+  description = "The platform index N: the second octet of every platform address 10.<N>.<vlan_id>.<host> (NET-00, platform-address-plan R1, R2). 0 is the address plan of earlier releases. Fed by TF_VAR_platform_index."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.platform_index >= 0 && var.platform_index <= 255 && floor(var.platform_index) == var.platform_index
+    error_message = "platform_index must be an integer from 0 to 255 (the second octet of 10.<N>.<vlan_id>.<host>)."
+  }
+}
+
+locals {
+  # 10.<N>: the first two octets of every address of this platform (platform-address-plan R2).
+  platform_prefix = "10.${var.platform_index}"
+}
+
 resource "proxmox_sdn_subnet" "shared_services" {
   vnet    = proxmox_sdn_vnet.shared_services.id
-  cidr    = "10.0.20.0/24"
-  gateway = "10.0.20.1"
+  cidr    = "${local.platform_prefix}.20.0/24"
+  gateway = "${local.platform_prefix}.20.1"
 }
 
 # ---------------------------------------------------------------------------

@@ -599,8 +599,15 @@
     - (consumer_manifest.secrets is defined) or (consumer_manifest.database is defined)
     - (openbao_addr | default('') | trim) | length > 0
 
-# --- ZITADEL probe: needed only when the manifest declares sso. Bounded
-#     read-only health GET. ---
+# --- ZITADEL probe: needed only when the manifest declares sso. The name first, then the health:
+#     the control node resolves auth.<domain> (read-only); only a resolved name is probed by GET. ---
+- name: "Preflight | Resolve the issuer name on the control node (read-only) — when sso declared"
+  ansible.builtin.command:
+    argv: [getent, ahostsv4, "auth.{{ consumer_platform_domain }}"]
+  register: consumer_zitadel_dns
+  changed_when: false
+  failed_when: false
+  when: consumer_manifest.sso is defined
 - name: "Preflight | Probe ZITADEL (bounded, read-only health GET) — when sso declared"
   ansible.builtin.uri:
     url: "{{ consumer_zitadel_health_url }}"
@@ -619,7 +626,48 @@
   until: (consumer_zitadel_probe.status | default(0)) == 200
   retries: "{{ consumer_probe_retries | int }}"
   delay: "{{ consumer_probe_retry_delay | int }}"
-  when: consumer_manifest.sso is defined
+  when:
+    - consumer_manifest.sso is defined
+    - (consumer_zitadel_dns.rc | default(1)) == 0
+# A name that does not resolve, or a health GET that fails: the same GET once more, straight to this platform's ingress
+# (curl --resolve, read-only). It answers -> ZITADEL is healthy and the workstation's DNS is the cause
+# (workstation_dns_missing); it does not -> ZITADEL itself does not answer (platform_service_unreachable, below).
+- name: "Preflight | Check ZITADEL straight through this platform's ingress (read-only) — when the name failed"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '--max-time', dependency_probe_timeout | string]
+         + ([] if (consumer_validate_certs | bool) else ['-k'])
+         + ['--resolve', 'auth.' ~ consumer_platform_domain ~ ':443:' ~ consumer_preflight_ingress_host,
+            consumer_zitadel_health_url] }}
+  register: consumer_zitadel_direct
+  changed_when: false
+  failed_when: false
+  when:
+    - consumer_manifest.sso is defined
+    - (consumer_zitadel_probe.status | default(0)) != 200
+- name: "Preflight | Read the DNS diagnosis of the issuer name"
+  ansible.builtin.set_fact:
+    consumer_workstation_dns_missing: >-
+      {{ (consumer_manifest.sso is defined)
+         and ((consumer_zitadel_probe.status | default(0)) != 200)
+         and ((consumer_zitadel_direct.stdout | default('') | trim) == '200') }}
+- name: "Preflight | Mark a missing workstation DNS step for the launcher (workstation_dns_missing)"
+  ansible.builtin.set_fact:
+    consumer_preflight_outcome_hint: workstation_dns_missing
+  when: consumer_workstation_dns_missing | bool
+- name: "Preflight | Halt when the workstation does not resolve the platform domain (workstation_dns_missing)"
+  ansible.builtin.assert:
+    that:
+      - not (consumer_workstation_dns_missing | bool)
+    fail_msg: >-
+      workstation_dns_missing: auth.{{ consumer_platform_domain }}
+      {{ 'does not resolve' if (consumer_zitadel_dns.rc | default(1)) != 0
+         else 'resolves to ' ~ ((consumer_zitadel_dns.stdout | default('')).split() | first | default('?')) }}
+      on this control node, but ZITADEL answers through this platform's ingress
+      {{ consumer_preflight_ingress_host }}: the workstation's DNS step for {{ consumer_platform_domain }}
+      is missing. Run the DNS step the SVC-10 installer printed (or apply's remedy), then run this again.
+      Nothing was provisioned.
+    quiet: true
 
 # === 6b. Dependency closure (manifest-apply-entrypoint AP-DEP, ADR-0032) ======
 # The platform services the declared blocks need are computed from scripts/installer/consumer-dependency-graph.yaml
@@ -647,9 +695,12 @@
 - name: "Preflight | Read the required platform services"
   ansible.builtin.set_fact:
     consumer_closure_required: "{{ consumer_closure_compute.stdout | from_json }}"
+# The evidence of an installed service is its completion marker (install_marker, the last step of its
+# bootstrap), beside the generated inventory. An inventory without the marker is a partial install: it
+# counts as missing, and apply --install-missing finishes it.
 - name: "Preflight | Stat the installation evidence of each required service (read-only)"
   ansible.builtin.stat:
-    path: "{{ consumer_repo_root }}/{{ item.evidence.path }}"
+    path: "{{ consumer_repo_root }}/{{ item.evidence.path | regex_replace('\\.generated\\.yml$', '.installed.json') }}"
   loop: "{{ consumer_closure_required | selectattr('evidence.type', 'equalto', 'file') | list }}"
   loop_control:
     label: "{{ item.node }}"

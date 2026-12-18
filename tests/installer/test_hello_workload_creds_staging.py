@@ -645,4 +645,4 @@ def test_the_staging_paths_equal_the_deployer_defaults():  # HT-121
 def test_the_deploy_playbook_runs_no_common_role():
     play = yaml.safe_load((_REPO_ROOT / "ansible" / "playbooks" / "hello-workload-deploy.yml").read_text(encoding="utf-8"))[0]
     roles = [r["role"] if isinstance(r, dict) else r for r in play["roles"]]
-    assert roles == ["hello_workload_deploy"]
+    assert roles == ["platform_address", "hello_workload_deploy"]  # platform-address-plan R5

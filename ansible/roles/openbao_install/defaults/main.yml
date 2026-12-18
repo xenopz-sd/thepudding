@@ -96,7 +96,7 @@ openbao_telemetry_metrics_prefix: "openbao"
 openbao_telemetry_unauthenticated_metrics: true
 
 # --- Transit auto-unseal (seal "transit" stanza on the PRIMARY only) ---
-openbao_unsealer_addr: "https://10.0.20.11:8200"
+openbao_unsealer_addr: "https://{{ platform_net_prefix }}.20.11:8200"
 openbao_transit_key_name: "openbao-unseal"
 openbao_transit_mount_path: "transit/"
 
@@ -117,7 +117,7 @@ openbao_bootstrap_token_env_var: "OPENBAO_BOOTSTRAP_TRANSIT_TOKEN"
 openbao_transit_token: "{{ lookup('ansible.builtin.env', openbao_bootstrap_token_env_var, default='') }}"
 
 # --- Primary node identity / cluster addressing ---
-openbao_primary_ip: "10.0.20.10"
+openbao_primary_ip: "{{ platform_net_prefix }}.20.10"
 openbao_api_port: 8200
 openbao_cluster_port: 8201
 openbao_node_id: "svc07-20-01"
@@ -125,7 +125,7 @@ openbao_api_addr: "https://{{ openbao_primary_ip }}:{{ openbao_api_port }}"
 openbao_cluster_addr: "https://{{ openbao_primary_ip }}:{{ openbao_cluster_port }}"
 
 # --- Unsealer node identity (Transit-only instance) ---
-openbao_unsealer_ip: "10.0.20.11"
+openbao_unsealer_ip: "{{ platform_net_prefix }}.20.11"
 openbao_unsealer_node_id: "svc07-unsealer-20-01"
 openbao_unsealer_api_addr: "https://{{ openbao_unsealer_ip }}:{{ openbao_api_port }}"
 openbao_unsealer_cluster_addr: "https://{{ openbao_unsealer_ip }}:{{ openbao_cluster_port }}"
@@ -199,7 +199,7 @@ openbao_route_backend_root_cas: "{{ openbao_mock_ca_delegate_dest if (openbao_tl
 # Traefik_Guest (SVC-09). Per ADR-0015 Traefik moved to host_index 2 ->
 # 10.0.20.12. Local openbao_-named var so the call site never hand-picks the IP;
 # fed to traefik_route's `traefik_guest_host` and the Component 3b delegate.
-openbao_traefik_guest_host: "10.0.20.12"
+openbao_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 
 # --- Compose stack names / directories (one per LXC role) ---
 openbao_stack_name: "openbao"
@@ -245,8 +245,8 @@ openbao_env_primary:
   # Where the OpenBao entrypoint reads its config from.
   OPENBAO_CONFIG_DIR: "${OPENBAO_CONFIG_DIR:-/openbao/config}"
   # API/cluster addresses the server advertises (composition-wiring passthrough).
-  OPENBAO_API_ADDR: "${OPENBAO_API_ADDR:-https://10.0.20.10:8200}"
-  OPENBAO_CLUSTER_ADDR: "${OPENBAO_CLUSTER_ADDR:-https://10.0.20.10:8201}"
+  OPENBAO_API_ADDR: "${OPENBAO_API_ADDR:-https://{{ platform_net_prefix }}.20.10:8200}"
+  OPENBAO_CLUSTER_ADDR: "${OPENBAO_CLUSTER_ADDR:-https://{{ platform_net_prefix }}.20.10:8201}"
   # Log to stdout at INFO in JSON (composition-wiring.md logging rule).
   OPENBAO_LOG_LEVEL: "${OPENBAO_LOG_LEVEL:-info}"
   OPENBAO_LOG_FORMAT: "${OPENBAO_LOG_FORMAT:-json}"
@@ -256,12 +256,13 @@ openbao_env_primary:
   # Telemetry retention (Req 10.1, >= 1 min).
   OPENBAO_TELEMETRY_RETENTION: "${OPENBAO_TELEMETRY_RETENTION:-24h}"
   # Transit unsealer address the seal stanza points at (Req 5.2).
-  OPENBAO_SEAL_TRANSIT_ADDRESS: "${OPENBAO_SEAL_TRANSIT_ADDRESS:-https://10.0.20.11:8200}"
+  OPENBAO_SEAL_TRANSIT_ADDRESS: >-
+    ${OPENBAO_SEAL_TRANSIT_ADDRESS:-https://{{ platform_net_prefix }}.20.11:8200}
 
 openbao_env_unsealer:
   OPENBAO_CONFIG_DIR: "${OPENBAO_CONFIG_DIR:-/openbao/config}"
-  OPENBAO_API_ADDR: "${OPENBAO_API_ADDR:-https://10.0.20.11:8200}"
-  OPENBAO_CLUSTER_ADDR: "${OPENBAO_CLUSTER_ADDR:-https://10.0.20.11:8201}"
+  OPENBAO_API_ADDR: "${OPENBAO_API_ADDR:-https://{{ platform_net_prefix }}.20.11:8200}"
+  OPENBAO_CLUSTER_ADDR: "${OPENBAO_CLUSTER_ADDR:-https://{{ platform_net_prefix }}.20.11:8201}"
   OPENBAO_LOG_LEVEL: "${OPENBAO_LOG_LEVEL:-info}"
   OPENBAO_LOG_FORMAT: "${OPENBAO_LOG_FORMAT:-json}"
   OPENBAO_RAFT_PATH: "${OPENBAO_RAFT_PATH:-/openbao/data}"

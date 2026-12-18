@@ -7,7 +7,7 @@ They serve three purposes: documentation, test fixtures, and few-shot material f
 > invalid example fails with the codes and the exit in its table (checked 2026-12-08). The expected handoffs (`*.handoff.yml`) validate against
 > [`consumer-handoff.schema.json`](../../../scripts/installer/consumer-handoff.schema.json), and the tests in the last section read this directory.
 
-All values are placeholders. Slugs start with `example-` (the real project `dronefleet` is the one exception),
+All values are placeholders. Slugs start with `example-` (the real project `acmefleet` is the one exception),
 the platform domain is `platform.example.test`, ids and digests are fake, and timestamps are fixed. Addresses
 are the NET-00 formula results for placeholder VLAN ids 100 to 110 and the platform VLAN, as in the handoff design.
 They are not read from a cluster.
@@ -36,14 +36,14 @@ Each file starts with a comment that states what it demonstrates.
 | 5a | `object-storage` | Private buckets | `schema_version` |
 | 5b | `object-storage-website` | `website` buckets | `schema_version` |
 | 6 | `workload-expose` | `workload`, `expose`, `${expose.host}` | `schema_version`, derived fields, `${expose.host}`, `secrets: {}` |
-| 7 | `full-dronefleet` | All six blocks, values of the real project | `schema_version`, optional `expose.host` |
+| 7 | `full-acmefleet` | All six blocks, values of the real project | `schema_version`, optional `expose.host` |
 | 8 | `dev-flags` | `dev_mode` and `allow_register` | `schema_version`, derived `org_name`, environment policy, `${...}` |
 
 Notes:
 
 - Examples 5a and 5b together cover item 5 of the plan (private buckets, then website buckets). 2a and 2b show
   `database` with defaults and with explicit values.
-- `full-dronefleet` has the values of `infra/projects/dronefleet/consumer-manifest.yml`, plus `schema_version: 2`
+- `full-acmefleet` has the values of `infra/projects/acmefleet/consumer-manifest.yml`, plus `schema_version: 2`
   and an `expose` block. The real file is v1, has no `expose` block, and is not changed. It still passes `--check`
   (see the first command below).
 - Every block is shown at least once: `database` (2a, 2b), `sso` (3, 4, 8), `secrets` (4, 6), `object_storage`
@@ -92,7 +92,7 @@ Check the real project. It is a v1 manifest and passes.
 <!-- doctest: offline -->
 ```bash
 ~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
-  --check infra/projects/dronefleet/consumer-manifest.yml
+  --check infra/projects/acmefleet/consumer-manifest.yml
 ```
 
 Check an example as written. Without `--projects-dir` the sibling-uniqueness rules read `infra/projects/`, which is fine for an example slug.
@@ -155,7 +155,7 @@ Every test below is under `tests/installer/` and reads this directory.
 | `test_consumer_manifest_examples.py` | Each valid manifest validates and its effective manifest equals the golden file; each invalid one fails with exactly the codes and paths in its `.errors.yml`. |
 | `test_consumer_policy.py` | Reserved names, sibling collisions (with `projects-state/`), quotas, environment gating. |
 | `test_consumer_manifest_cli.py` | Exit codes 0, 1 and 3, JSON-only stdout, byte-identical output on two runs. |
-| `test_consumer_manifest_compat.py` | `dronefleet` stays valid as v1 and as v2. |
+| `test_consumer_manifest_compat.py` | `acmefleet` stays valid as v1 and as v2. |
 | `test_consumer_handoff_example.py` | Each `*.handoff.yml` validates against the handoff schema and holds only placeholders. |
 | `test_consumer_handoff_build.py` | The builder derives these statuses, notes and error objects from facts. |
 | `test_consumer_closure.py` | The closure for example 17 reports SVC-03 as missing, with the install command. |
@@ -179,7 +179,7 @@ These are gaps in the specs, not in the examples. Each is flagged in the file th
 
 ## What was and was not checked
 
-- Checked: the five v1-compatible manifests pass today's `--check` once `schema_version` is removed, and `dronefleet` passes
+- Checked: the five v1-compatible manifests pass today's `--check` once `schema_version` is removed, and `acmefleet` passes
   as is. The "today" column for the other examples comes from running `--check` and reading the validator source.
 - Checked: all ten handoffs validate against the draft handoff schema. The `handoff_excerpt` of example 17 does too,
   when placed in a full document.

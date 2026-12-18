@@ -79,7 +79,7 @@
     },
     "mutated": {
       "type": "boolean",
-      "description": "True when a step that changes something was recorded. False for exit 1, 2, 3, 4, 6, 7, 8."
+      "description": "True when a step that changes something was recorded: a change by the playbook (exit 0, 5, 9), or, at any exit code, an install the launcher ran (whatever its outcome) or a local registration it wrote before the run stopped. False when nothing was changed."
     },
     "validation": {
       "type": [
@@ -266,6 +266,263 @@
           "seconds": {
             "type": "integer",
             "minimum": 0
+          },
+          "rerun_after": {
+            "type": "string",
+            "description": "Set when this entry is not an install but the one re-run of an installed service that the named service's install asks for (the dependency graph's rerun_after_install): after SVC-08, SVC-07, SVC-09 and SVC-17/18 are run again so they pick up the PKI-issued certificates."
+          }
+        }
+      }
+    },
+    "workstation_steps": {
+      "type": "array",
+      "description": "local mode: a step the workstation still needs after this run's installs, which the installer would otherwise print only in its log (platform-address-plan AC-11): `dns` after SVC-10 installed. Run `command` once (it needs sudo). Absent when there is none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "command",
+          "path",
+          "description"
+        ],
+        "properties": {
+          "step": {
+            "enum": [
+              "dns"
+            ]
+          },
+          "command": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "path": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      }
+    },
+    "workstation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "local mode with --install-missing: what this run did on the workstation for this platform (workstation-networking R18). `route`: the path that added the platform route (`nm`: the NetworkManager profile, persistent; `helper`: the root-owned helper, not persistent; `announced`: nothing changed, run `command`, the one-time workstation setup). `ssh_pin`: the `Host 10.<N>.*` block. `dns`: this platform's two files through the local forwarder (`helper`) or `announced` (`command`: the one-time setup). Absent when the workstation was not looked at.",
+      "properties": {
+        "route": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "target",
+            "via",
+            "changed",
+            "persistent",
+            "reason"
+          ],
+          "properties": {
+            "path": {
+              "enum": [
+                "nm",
+                "helper",
+                "announced"
+              ]
+            },
+            "target": {
+              "type": "string"
+            },
+            "via": {
+              "type": "string"
+            },
+            "changed": {
+              "type": "boolean"
+            },
+            "persistent": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "manual": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "the route as one manual command, for reference"
+            },
+            "applied": {
+              "type": "boolean",
+              "description": "path nm: NetworkManager listed the route on the device and the kernel used it within 30 s"
+            },
+            "waited_seconds": {
+              "type": "number",
+              "minimum": 0,
+              "description": "path nm: how long apply waited for NetworkManager to apply the route"
+            },
+            "diagnosis": {
+              "type": "string",
+              "maxLength": 300,
+              "description": "path nm, not applied: read-only commands that show NetworkManager's and the kernel's view"
+            },
+            "command": {
+              "type": "string",
+              "maxLength": 400,
+              "description": "announced only: the one-time workstation setup"
+            }
+          }
+        },
+        "ssh_pin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "written",
+            "replaced_manual_block"
+          ],
+          "properties": {
+            "written": {
+              "type": "boolean"
+            },
+            "replaced_manual_block": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "the line range of a manual block with the same pattern that the managed block replaced"
+            }
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "ssh_pin_shadowed",
+                  "ssh_pin_skipped",
+                  "workstation_dns_conflict",
+                  "workstation_dns_legacy_file"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 300
+              }
+            }
+          }
+        },
+        "dns": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "files",
+            "changed",
+            "reason",
+            "forwarder"
+          ],
+          "properties": {
+            "path": {
+              "enum": [
+                "helper",
+                "announced"
+              ]
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "changed": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "forwarder": {
+              "enum": [
+                "present",
+                "missing"
+              ]
+            },
+            "command": {
+              "type": "string",
+              "maxLength": 400,
+              "description": "announced only: the one-time workstation setup"
+            }
+          }
+        }
+      }
+    },
+    "adoption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adopted",
+        "unadoptable"
+      ],
+      "description": "Services installed by an earlier release (a generated inventory, no completion marker): `adopted` passed their health checks and got the marker without a bootstrap; `unadoptable` failed a check and were not changed (never reinstalled automatically). Absent when there was nothing to adopt.",
+      "properties": {
+        "adopted": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "service"
+            ],
+            "properties": {
+              "service": {
+                "type": "string"
+              },
+              "marker": {
+                "type": "string"
+              },
+              "inventory": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "checks": {
+                "type": "array"
+              }
+            }
+          }
+        },
+        "unadoptable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "service"
+            ],
+            "properties": {
+              "service": {
+                "type": "string"
+              },
+              "marker": {
+                "type": "string"
+              },
+              "inventory": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "checks": {
+                "type": "array"
+              }
+            }
           }
         }
       }
@@ -380,13 +637,19 @@
             "playbook_interrupted",
             "registration_denied",
             "registry_exhausted",
+            "registry_unreadable",
             "checkout_not_current",
             "gitlab_unavailable",
             "registration_pending",
             "credential_refresh_unavailable",
             "ledger_rows_missing",
             "vlan_in_use",
-            "workstation_route_missing"
+            "workstation_route_missing",
+            "workstation_route_not_applied",
+            "workstation_dns_missing",
+            "platform_index_mismatch",
+            "platform_index_unverified",
+            "platform_service_unadoptable"
           ]
         },
         "message": {
@@ -421,7 +684,10 @@
               "missing",
               "status",
               "guests",
-              "tags"
+              "tags",
+              "installed_subnet",
+              "expected_subnet",
+              "workstation_steps"
             ]
           },
           "additionalProperties": {

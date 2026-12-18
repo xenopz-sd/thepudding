@@ -34,7 +34,7 @@ consumer_network_slice_state_name: "{{ project_slug }}-infra"
 consumer_platform_domain: "platform.example.test"
 # The Traefik guest the backend must be reachable from (ADR-0015 host_index 2 →
 # 10.0.20.12); the cross-VLAN reachability preflight probes from here.
-consumer_traefik_guest_host: "10.0.20.12"
+consumer_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 # The Phase-2 cross-VLAN preflight probes L3 reachability on this port (sshd),
 # NOT the application port — the workload is only deployed in Phase 3, so the
 # app port cannot be listening yet. The app route itself is verified end to end
@@ -106,5 +106,10 @@ consumer_workload_tf_env:
        | regex_replace('/+$', '')
        | regex_replace('/api2/json$', '')
        | regex_replace('/+$', '') }}
-  TF_VAR_proxmox_api_token: "{{ consumer_tfvars['TF_VAR_proxmox_api_token'] | default('') }}"
+  # The platform index N of 10.<N>.<vlan>.<host> (platform-address-plan R4), set by the platform_address role.
+  TF_VAR_platform_index: "{{ platform_index }}"
   TF_VAR_proxmox_insecure: "{{ (not (consumer_validate_certs | default(false) | bool)) | lower }}"
+# The Proxmox API token for the same terraform runs. It reaches terraform on stdin (read into
+# TF_VAR_proxmox_api_token by the `sh -c` prefix of each terraform task), never in its environment:
+# Ansible puts an `environment:` value on the target's `sh -c` command line.
+consumer_workload_tf_proxmox_api_token: "{{ consumer_tfvars['TF_VAR_proxmox_api_token'] | default('') }}"

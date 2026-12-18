@@ -41,6 +41,9 @@ import re
 from pathlib import Path
 
 import yaml
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "installer"))
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ROLES = _REPO_ROOT / "ansible" / "roles"
@@ -414,11 +417,11 @@ def test_configurator_child_run_preserves_token_env_bridge_and_no_log():
     """
     task = _configurator_child_run_task(_load_tasks(_BOOTSTRAP_TASKS))
 
-    env = task.get("environment")
-    assert isinstance(env, dict) and _TOKEN_VAR in env, (
-        "the Task-2 observability.yml configurator child run must keep its "
-        f"`environment` dict containing the {_TOKEN_VAR} bridge (the token "
-        "travels in the child ENV, never the argv)."
+    env = task.get("environment") or {}
+    assert _TOKEN_VAR in secret_stdin.stdin_names(task) and _TOKEN_VAR not in env, (
+        "the Task-2 observability.yml configurator child run must keep the "
+        f"{_TOKEN_VAR} bridge: the token reaches the child ENV from stdin, never "
+        "the argv or the task `environment:` (token-not-on-argv)."
     )
     assert _no_log_true(task), (
         "the Task-2 observability.yml configurator child run must stay "

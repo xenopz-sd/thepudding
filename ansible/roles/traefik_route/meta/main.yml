@@ -32,4 +32,7 @@ galaxy_info:
 # No cross-role dependencies. This role only renders + delegates a file-provider
 # Route_Fragment onto the Traefik_Guest; it neither depends on nor edits the
 # SVC-09 traefik_install role (R1.6).
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: traefik_route

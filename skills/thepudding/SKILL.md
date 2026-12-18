@@ -8,7 +8,7 @@ description: >-
 license: Apache-2.0
 compatibility: Linux workstation with Python 3, ssh and git, and a clone of The Pudding (PUDDING_HOME) with its virtualenv.
 metadata:
-  version: "0.21.0"
+  version: "0.22.0"
   source: https://github.com/xenopz-sd/thepudding
 ---
 
@@ -27,7 +27,12 @@ file, deploy, check.
    `$PUDDING_HOME/cluster.dev.env`). If `PUDDING_HOME` is unset, **ask the user once** for the path of their thepudding clone, and
    suggest they export both variables.
 2. Check that `$PUDDING_HOME/scripts/installer/consumer_apply.py` and `~/venv/devinfra/bin/python` exist. If not, the platform is not
-   set up: tell the user to follow the quick start of `$PUDDING_HOME/README.md` and stop.
+   set up: tell the user to follow the quick start of `$PUDDING_HOME/README.md` and stop. The Proxmox host needs the packages `sudo`
+   and `iputils-arping`: the setup wizard installs `sudo` and `iputils-arping` itself (replacing Debian's `arping`) and reports it in
+   `host_prerequisites` of its `--json` result; relay a `package_repository_unauthorized` warning (the enterprise repository's 401)
+   to the user without acting on it. Only when the wizard fails with `host_prerequisites_missing` (the user passed
+   `--no-install-prerequisites`) or `host_prerequisites_install_failed`, give the user the one install command it prints (it needs
+   root on the host, once) and do not run it yourself.
 3. In every command below:
    - `<launcher>` is `~/venv/devinfra/bin/python $PUDDING_HOME/scripts/installer/consumer_apply.py`
    - `<validator>` is `~/venv/devinfra/bin/python $PUDDING_HOME/scripts/installer/consumer_manifest.py`
@@ -103,7 +108,7 @@ platform services the manifest needs.
 | Exit | What you do |
 |---|---|
 | 0 | Read the handoff (step 4). |
-| 2 | Read `errors[0].code`. `workstation_route_missing`: give the user `remedy.command` (it needs sudo, once). `manifest_source_conflict`: tell the user the clone's copy was edited; do not edit the clone. Otherwise fix the argument or report. |
+| 2 | Read `errors[0].code`. `workstation_route_missing`: give the user `remedy.command`, the one-time workstation setup (it needs their sudo password, once per workstation; do not run it yourself), then run apply again; `workstation.route` says why. `workstation_route_not_applied`: NetworkManager did not apply the route in 30 s; run the read-only commands of `remedy.command`, report what they show, then run apply again. Apply never asks for a password. `manifest_source_conflict`: tell the user the clone's copy was edited; do not edit the clone. Otherwise fix the argument or report. |
 | 4 | Local mode: run the same apply with `--install-missing`. GitLab mode: report the install commands to the user and wait. |
 | 5 | `retryable: true`: run `remedy.command`. Otherwise report `code` and `context`. |
 | 6 | Another apply runs: wait a minute, run the same command. |

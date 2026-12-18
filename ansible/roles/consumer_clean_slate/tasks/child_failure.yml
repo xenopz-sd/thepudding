@@ -1,0 +1,47 @@
+---
+# tasks/child_failure.yml — a failed child teardown whose output is hidden by no_log (it may carry tokens):
+# summarise it with scripts/installer/child_failure.py (the failed task, its status, the delegated host, the
+# return code and the error text, every secret value redacted), then stop (strict) or warn. The secret values
+# travel on stdin, never on a command line or in an `environment:` (Ansible puts that on the target's `sh -c`
+# line). Inputs: consumer_cs_child_run (the registered run), consumer_cs_child_what (the teardown's name),
+# consumer_cs_child_strict.
+- name: "Clean-Slate | Summarise the hidden child output (redacted)"
+  ansible.builtin.command:
+    argv:
+      - "{{ consumer_venv_python }}"
+      - "{{ consumer_repo_root }}/scripts/installer/child_failure.py"
+      - --rc
+      - "{{ consumer_cs_child_run.rc | default(1) }}"
+      - --secrets-first-line
+    stdin: >-
+      {{ [[consumer_openbao_admin_token | default(''),
+           lookup('ansible.builtin.env', 'ZITADEL_PROVISION_TOKEN') | default('', true),
+           lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true)] | to_json,
+          consumer_cs_child_run.stdout | default(''), consumer_cs_child_run.stderr | default('')]
+         | join(consumer_cs_newline) }}
+  vars:
+    # A real newline (YAML double quotes): the first stdin line is the secrets, then the output.
+    consumer_cs_newline: "\n"
+  register: consumer_cs_child_summary_run
+  changed_when: false
+  no_log: true  # its input holds the child output; its own output is redacted and shown below
+- name: "Clean-Slate | Bind the redacted summary"
+  ansible.builtin.set_fact:
+    consumer_cs_child_summary: "{{ consumer_cs_child_summary_run.stdout | from_json }}"
+  changed_when: false
+- name: "Clean-Slate | Stop (strict): a child teardown did not complete"
+  ansible.builtin.fail:
+    msg: >-
+      The {{ consumer_cs_child_what }} for '{{ project_slug }}' failed (exit {{ consumer_cs_child_summary.rc }}):
+      task '{{ consumer_cs_child_summary.task }}', {{ consumer_cs_child_summary.status }}
+      on {{ consumer_cs_child_summary.host }}: {{ consumer_cs_child_summary.error }}.
+      Nothing after it was torn down. No secret is shown.
+  when: consumer_cs_child_strict | bool
+- name: "Clean-Slate | WARN — a child teardown did not complete (non-strict mode)"
+  ansible.builtin.debug:
+    msg: >-
+      WARN: the {{ consumer_cs_child_what }} for '{{ project_slug }}' failed (exit {{ consumer_cs_child_summary.rc }}):
+      task '{{ consumer_cs_child_summary.task }}', {{ consumer_cs_child_summary.status }}
+      on {{ consumer_cs_child_summary.host }}: {{ consumer_cs_child_summary.error }}. Re-run the clean-slate when it is
+      reachable.
+  when: not (consumer_cs_child_strict | bool)

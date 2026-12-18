@@ -30,7 +30,7 @@ SVC-03 provides the platform's S3-compatible object storage layer, used for buil
 **Shared multi-node cluster** (per catalog §1 and §3 row SVC-03: "Tenancy: Shared"), with **per-project buckets and per-project access keys** providing isolation:
 
 - One Garage cluster (recommended minimum 3 nodes for the erasure-coding/replication scheme described in §6, though a 1-node bootstrap is acceptable for the very first rollout before workload justifies the third node) serves all projects.
-- Each project gets one or more buckets named `proj-<slug>-<purpose>` (e.g. `proj-dronefleet-flightlogs`, `proj-mlvideo-datasets`, `proj-mlvideo-checkpoints`).
+- Each project gets one or more buckets named `proj-<slug>-<purpose>` (e.g. `proj-acmefleet-flightlogs`, `proj-acmevideo-datasets`, `proj-acmevideo-checkpoints`).
 - Each project gets its own Garage access key (`GK...` key ID / secret pair), granted read/write only on its own bucket(s) via Garage's per-key bucket permission model — never a cluster-wide admin key handed to a project pipeline.
 - Naming convention: bucket names always begin with `proj-<slug>-`; access key names mirror this (`proj-<slug>-cikey` for CI-scoped keys, `proj-<slug>-appkey` for application-runtime keys if separated for least privilege).
 

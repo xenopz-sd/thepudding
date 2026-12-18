@@ -183,7 +183,7 @@ secrets:
   workload_token_max_ttl: 14400
 ```
 
-More: `minimal`, `database-only`, `database-only-explicit`, `object-storage`, `dev-flags` and `full-dronefleet` (all six blocks) are in the examples directory.
+More: `minimal`, `database-only`, `database-only-explicit`, `object-storage`, `dev-flags` and `full-acmefleet` (all six blocks) are in the examples directory.
 
 ### Limits you can hit
 
@@ -338,13 +338,13 @@ The JSON result has `exit_code`, `outcome`, `errors` and, when the handoff was w
 |---|---|---|---|
 | 0 | `succeeded` | Every block is `created`, `reused` or `pending`. | Read the handoff (Step 4). `pending` is normal for `expose` until your app answers. |
 | 1 | `invalid_manifest` | Validation errors. | Go back to Step 2. |
-| 2 | `cannot_run` | Missing or invalid cluster env file, `platform_domain_missing`, `slug_path_mismatch`, `policy_unavailable`. Local mode: `vlan_in_use` (the clone's registry is behind the cluster), `workstation_route_missing` (the workstation does not reach the platform network). | Fix the argument or tell the operator. For `workstation_route_missing` give the user the `remedy.command` (it needs sudo, once). Do not retry blindly. |
+| 2 | `cannot_run` | Missing or invalid cluster env file, `platform_domain_missing`, `platform_index_mismatch` (the installed platform's shared-services subnet is not `10.<N>.20.0/24` for the cluster env file's `PLATFORM_INDEX`: set the index the platform was installed with; changing it is a reinstall), `slug_path_mismatch`, `policy_unavailable`. Local mode: `vlan_in_use` (the clone's registry is behind the cluster), `registry_unreadable` (the clone's `projects.yaml` or `host-indices.yaml` is not valid YAML or has the wrong shape; nothing was changed), `workstation_route_missing` (the workstation does not reach the platform network), `workstation_route_not_applied` (NetworkManager took the route but did not apply it within 30 s; the remedy lists read-only diagnosis commands, then apply again), `workstation_dns_missing` (the platform answers through its ingress, but the workstation does not resolve its domain). | Fix the argument or tell the operator. For `workstation_route_missing` and `workstation_dns_missing` give the user the `remedy.command` (it needs sudo, once; for the route it is the one-time workstation setup, once per workstation). Do not retry blindly. |
 | 3 | `policy_denied` | Only policy errors, or `register` was denied. | Remove the denied item, or ask the user. |
 | 4 | `missing_platform_service` | A platform service is not installed. Nothing changed. | Local mode: run the same apply with `--install-missing`. GitLab mode: stop, give the operator the install command of each missing service. |
 | 5 | `run_failed` | A step failed part-way. Earlier steps stay. `context.reason: host_unreachable` means a guest could not be reached over SSH; `install_failed` or `install_timeout` (with `context.service`) means a platform install of `--install-missing` failed. | If the error has `retryable: true`, run the same command again, up to three times. Otherwise stop and report the code and `context.step` (or `context.reason`). |
 | 6 | `lock_held` | Another apply holds the lock. | Wait and run the same command again. A second apply for the same slug fails at once. |
 | 7 | `slug_not_registered` | The slug is not registered, or (`errors[0].code: ledger_rows_missing`) it is registered but the manifest needs host-index rows (a `database` or a workload) that the ledger lacks. | Run `register --wait` (for missing rows it opens a ledger merge request), then the command again. |
-| 8 | `platform_service_unreachable` | A service is installed but silent (for example OpenBao is sealed). `retryable: true`. | Wait a minute and retry. If it stays, report it to the operator. |
+| 8 | `platform_service_unreachable` | A service is installed but silent (for example OpenBao is sealed). `retryable: true`. `platform_service_unadoptable`: a service of an earlier release fails its health check, so apply does not adopt it and never reinstalls it; tell the operator (the remedy's command reinstalls it knowingly). `platform_index_unverified`: the Proxmox API did not answer the platform index check; nothing was changed. | Wait a minute and retry. If it stays, report it to the operator. |
 | 9 | `internal_error` | No readable result. | Stop and report. Do not trust the handoff. |
 | 10 | `registration_pending` | `register --wait` ended before the merge, or the checkout is behind. | Run the command in the error, then `register` again. |
 

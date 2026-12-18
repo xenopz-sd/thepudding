@@ -159,7 +159,9 @@ def test_probe_checks_attributes_grants_and_a_real_password_login_without_leakin
     assert "-h 127.0.0.1" in cmd and "SELECT 1" in cmd, "verifies the password by actually logging in"
     assert "echo OK" in cmd and "DRIFT" in cmd
     assert "PGPASSWORD" in cmd and ("PGPASSWORD=" not in cmd), "the password is inherited from the environment, never on an argv"
-    assert pw in str(probe["environment"])
+    # It reaches the script's environment from stdin, never from the task's `environment:` (token-not-on-argv).
+    assert "IFS= read -r PGPASSWORD; export PGPASSWORD" in cmd and "environment" not in probe
+    assert pw in str(probe["ansible.builtin.shell"]["stdin"])
 
 
 def test_the_app_probe_pins_the_createdb_opt_in_so_flipping_it_triggers_the_apply():

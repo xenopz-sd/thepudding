@@ -27,7 +27,9 @@ def test_root_pytest_ini_names_every_failure_and_stays_offline():
     cfg = configparser.ConfigParser()
     cfg.read(_REPO / "pytest.ini")
     addopts = cfg["pytest"]["addopts"].split()
-    assert "-rf" in addopts
+    report = next((o for o in addopts if o.startswith("-r")), "")
+    assert "f" in report, "every failure is named in the summary"
+    assert "s" in report, "every skip is named with its reason, so a skip in CI is visible and justified"
     assert '"not' in " ".join(addopts) and "requires_infra\"" in " ".join(addopts), "offline default preserved"
 
 

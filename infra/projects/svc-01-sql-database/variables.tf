@@ -2,7 +2,7 @@
 #
 # Unlike the SHARED roots (SVC-07/SVC-09) which hardcode vlan_id=20, this root is
 # REUSABLE across projects, so it ACCEPTS `project_slug` + `vlan_id` as inputs:
-# the same code provisions dronefleet's DB on VLAN 100 and the ZITADEL backing DB
+# the same code provisions acmefleet's DB on VLAN 100 and the ZITADEL backing DB
 # on VLAN 20. (This is distinct from the per-project _TEMPLATE root, which DERIVES
 # its vlan_id from the registry because it IS the project root; SVC-01 is a
 # service module a project root or a shared service points at, so it is told the
@@ -30,7 +30,7 @@ variable "vlan_id" {
     dedicated project DB, or 20 for a shared-service backing DB (e.g. ZITADEL).
     The DB's NIC attaches to the existing SDN VNet `p<vlan_id>` — this root
     REFERENCES that VNet, it does not create it (the project root / platform
-    foundation owns VNet creation). The host IP is `cidrhost("10.0.<vlan_id>.0/24",
+    foundation owns VNet creation). The host IP is `cidrhost("10.<platform_index>.<vlan_id>.0/24",
     10 + host_index)` (NET-00 §3), computed by proxmox-compute.
   EOT
   type        = number
@@ -216,7 +216,7 @@ variable "enable_timescaledb" {
 variable "app_subnet_cidr" {
   description = <<-EOT
     The project's application-tier subnet CIDR that inbound 5432 is scoped to.
-    Default `10.0.<vlan_id>.0/24` (the project's own subnet). Consumed by the
+    Default `10.<platform_index>.<vlan_id>.0/24` (the project's own subnet). Consumed by the
     OPT-IN, default-OFF firewall-rules resource (enable_firewall_rules). The
     primary isolation is the VLAN-per-project L2 model + the private VLAN-bound
     port binding; the firewall rule is defence-in-depth, inert until the operator
@@ -268,7 +268,9 @@ locals {
   svc01_vnet_id = "p${var.vlan_id}"
 
   # Firewall scope defaults to the project's own /24 when not supplied.
-  svc01_app_subnet_cidr = var.app_subnet_cidr != "" ? var.app_subnet_cidr : "10.0.${var.vlan_id}.0/24"
+  # 10.<N>: the first two octets of every address of this platform (platform-address-plan R2).
+  platform_prefix       = "10.${var.platform_index}"
+  svc01_app_subnet_cidr = var.app_subnet_cidr != "" ? var.app_subnet_cidr : "${local.platform_prefix}.${var.vlan_id}.0/24"
 
   # ==========================================================================
   # Host_Index_Authority ledger read (fix-vlan-host-index-collision, task 8 / C9)
@@ -347,4 +349,15 @@ locals {
   #   * else [] (vlan_id absent from the ledger OR ledger file missing) — the
   #     single-guest no-op that preserves today's behavior.
   svc01_peer_host_indices = length(var.peer_host_indices) > 0 ? var.peer_host_indices : local.svc01_peer_from_ledger
+}
+
+variable "platform_index" {
+  description = "The platform index N: the second octet of every platform address 10.<N>.<vlan_id>.<host> (NET-00, platform-address-plan R1, R2). 0 is the address plan of earlier releases. Fed by TF_VAR_platform_index."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.platform_index >= 0 && var.platform_index <= 255 && floor(var.platform_index) == var.platform_index
+    error_message = "platform_index must be an integer from 0 to 255 (the second octet of 10.<N>.<vlan_id>.<host>)."
+  }
 }

@@ -43,7 +43,7 @@ promtail_grpc_port: 0
 # §3.1 / glossary Loki_Server). The orchestrator overrides this with the
 # Terraform output `loki_push_url` (file-mediated handoff, integration-boundaries
 # §4) so the agents always point at the Loki guest Terraform actually created.
-promtail_loki_push_url: "http://10.0.20.20:3100/loki/api/v1/push"
+promtail_loki_push_url: "http://{{ platform_net_prefix }}.20.20:3100/loki/api/v1/push"
 
 # --- Host-level log/journal sources (bind-mounted :ro) ----------------------
 # Docker writes per-container JSON logs under /var/lib/docker/containers; the

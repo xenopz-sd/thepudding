@@ -22,10 +22,15 @@
 # `ssh-copy-id root@<real-proxmox-lan-ip>` (prompts for the root password that one
 # time) or the run fails with "Permission denied (publickey,password)".
 #
+# The host key `pve-host` is a display label in Ansible's output only; nothing
+# selects the host by it (plays use the group `proxmox`), and the real node name
+# is in the wizard's output. Upgrade note: `--limit <old name>` is now
+# `--limit pve-host`.
+#
 # See TESTING.md -> "SDN VLAN reachability" for the full command and the matching
 # sdn_gateway_admin_source_cidr (your own computer's network CIDR).
 proxmox:
   hosts:
-    shrimp:
+    pve-host:   # a display label only; the real node name is in the wizard's output
       ansible_host: <proxmox-lan-ip>   # placeholder; override via --extra-vars ansible_host=<real-ip> at run time
       ansible_user: root

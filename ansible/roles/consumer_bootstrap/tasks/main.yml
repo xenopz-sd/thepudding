@@ -38,6 +38,21 @@
 # never operator copy-paste.
 
 # --- WS-C13: resolve the dev TLS posture (explicit -e > cluster env file > verify), WS-C6 order ------------------
+- name: "Bootstrap | The OpenBao primary resolves from the controller's platform index (fail closed)"
+  ansible.builtin.assert:
+    that:
+      - controller.platform_net_prefix is defined
+      - controller.platform_index is defined
+      - controller.platform_net_prefix == ('10.' ~ (controller.platform_index | int))
+      - platform_net_prefix is not defined or platform_net_prefix == controller.platform_net_prefix
+    fail_msg: >-
+      platform_index_unresolved: consumer_bootstrap delegates to the OpenBao primary 10.<N>.20.10, and N is
+      read from the controller (hostvars['localhost']), but the controller has no platform index
+      (controller facts: {{ controller.keys() | select('match', '^platform_') | list }}). Remedy: run the play on
+      localhost and import the platform_address role first. Nothing was changed.
+    quiet: true
+  vars:
+    controller: "{{ hostvars['localhost'] }}"
 - name: "Bootstrap | Read the cluster env file text for the TLS opt-in (control node, no_log)"
   ansible.builtin.set_fact:
     consumer_envfile_text: >-
@@ -83,12 +98,16 @@
 - name: "Bootstrap | STEP 1 — Verify the DB app_password secret is present in OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:' ~ 8200,
-          '-e', 'BAO_TOKEN=' ~ consumer_openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:' ~ 8200,
+          '-e', 'BAO_TOKEN',
           'openbao-openbao-1', 'bao', 'kv', 'get']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
-         + ['-field=app_password', consumer_openbao_db_secret_path] }}
-  delegate_to: "10.0.20.10"
+         + ['-field=app_password', consumer_openbao_db_secret_path]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+  delegate_to: "{{ platform_net_prefix }}.20.10"
   vars:
     ansible_connection: ssh
     ansible_user: root
@@ -121,8 +140,8 @@
 # === STEP 2 — OpenBao project onboarding (isolation triple, Req 4.6) =========
 # Compose openbao_project_onboard as-is. It is idempotent (changed=0 on re-run,
 # Req 6.1/6.3). It authenticates with the platform-admin token from the
-# OPENBAO_ADMIN_TOKEN env var, which the role passes to `docker exec` as
-# `-e BAO_TOKEN=<value>` (on that argv on the guest, WS-C62). Runs against the generated inventory
+# OPENBAO_ADMIN_TOKEN env var, which the role passes to `docker exec` by name
+# (`-e BAO_TOKEN`) with the value on stdin, never on an argv. Runs against the generated inventory
 # so the role's docker-exec delegation reaches the primary. Gated on a declared
 # database OR secrets (either needs the project KV path / policy). Skipped when
 # OpenBao is unwired.
@@ -148,6 +167,13 @@
     tasks_from: step
   vars:
     consumer_step_id: openbao_isolation
+    # The onboarder's writes are check-then-write (each runs only when the read shows it absent or different), so
+    # a write that ran is a change; a skipped one registers changed: false. Without this the section said `reused`
+    # on a first apply (AC-12 run 4 observation).
+    consumer_step_changed: >-
+      {{ (openbao_policy_write | default({})) is changed
+         or (openbao_jwt_role_write | default({})) is changed
+         or (openbao_kv_metadata_put | default({})) is changed }}
   when:
     - (consumer_manifest.database is defined) or (consumer_manifest.secrets is defined)
     - (openbao_addr | default('') | trim) | length > 0
@@ -180,8 +206,8 @@
 # + its agent mapping are minted with the DB credential already present).
 #
 # SECRET-SAFE (Req 2.4, security-standards.md): every task is no_log; the admin
-# token is passed to `docker exec` as `-e BAO_TOKEN=<value>`, i.e. on that argv on the
-# OpenBao guest for the call's duration (accepted on single-tenant guests, WS-C62); the
+# token is passed to `docker exec` by name (`-e BAO_TOKEN`) with the value on stdin,
+# never on an argv or in a task's `environment:` (token-not-on-argv); the
 # composed DATABASE_URL embeds the password and is itself secret-bearing, so it is
 # never echoed. IDEMPOTENT / NO ROTATION (Req 3.6): read-or-reuse — the put runs
 # only when the bridged value is absent or differs; the source password is read,
@@ -193,11 +219,15 @@
 - name: "Bootstrap | STEP 2a.1 — Read the source DB fields from secret/proj-<slug>/postgres (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:' ~ 8200,
-          '-e', 'BAO_TOKEN=' ~ consumer_openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:' ~ 8200,
+          '-e', 'BAO_TOKEN',
           'openbao-openbao-1', 'bao', 'kv', 'get']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
-         + ['-format=json', consumer_openbao_db_secret_path] }}
+         + ['-format=json', consumer_openbao_db_secret_path]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: ssh
@@ -236,12 +266,16 @@
 - name: "Bootstrap | STEP 2a.3 — Read-or-reuse probe of the existing bridged record (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:' ~ 8200,
-          '-e', 'BAO_TOKEN=' ~ consumer_openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:' ~ 8200,
+          '-e', 'BAO_TOKEN',
           'openbao-openbao-1', 'bao', 'kv', 'get']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
          + ['-format=json',
-            'secret/' ~ project_slug ~ '/' ~ consumer_db_bridge_subpath] }}
+            'secret/' ~ project_slug ~ '/' ~ consumer_db_bridge_subpath]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: ssh
@@ -294,12 +328,16 @@
 - name: "Bootstrap | STEP 2a.6 — Bridge DATABASE_URL to logical secret/<slug>/db (no_log, idempotent)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:' ~ 8200,
-          '-e', 'BAO_TOKEN=' ~ consumer_openbao_admin_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:' ~ 8200,
+          '-e', 'BAO_TOKEN',
           'openbao-openbao-1', 'bao', 'kv', 'put']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
          + ['secret/' ~ project_slug ~ '/' ~ consumer_db_bridge_subpath,
-            consumer_db_bridge_field ~ '=' ~ consumer_db_bridge_url] }}
+            consumer_db_bridge_field ~ '=' ~ consumer_db_bridge_url]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: ssh
@@ -403,6 +441,11 @@
     tasks_from: step
   vars:
     consumer_step_id: workload_approle
+    # Check-then-write as above: the approle mount enabled, the role written or a new secret_id minted (AP-CRED-02).
+    consumer_step_changed: >-
+      {{ (openbao_approle_enable | default({})) is changed
+         or (openbao_workload_role_write | default({})) is changed
+         or (openbao_workload_secret_id_mint | default({})) is changed }}
   when:
     - consumer_manifest.secrets is defined
     - (openbao_addr | default('') | trim) | length > 0
@@ -506,10 +549,15 @@
 - name: "Bootstrap | STEP 4 — Compose zitadel-org-provision (two-client SPA+API)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - ansible/inventory/localhost.yml
       - "{{ consumer_zitadel_org_provision_playbook }}"
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - "zop_project_slug={{ project_slug }}"
       # Thread the platform domain (PLATFORM_DOMAIN): without it the child targets auth.platform.example.test.
@@ -541,11 +589,11 @@
       - -e
       - >-
         {{ {'zop_default_role': (consumer_manifest.sso.default_role | default(none))} | to_json }}
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (consumer_openbao_admin_token) | default('', true) }}
   args:
     chdir: "{{ consumer_repo_root }}"
-  environment:
-    # WS-C45: the child reads OPENBAO_ADMIN_TOKEN from its environment; pass the resolved value.
-    OPENBAO_ADMIN_TOKEN: "{{ consumer_openbao_admin_token }}"
   register: consumer_sso_run
   changed_when: "(consumer_sso_run.stdout | default('')) is search('changed=[1-9]')"
   no_log: true
@@ -593,10 +641,15 @@
 - name: "Bootstrap | STEP 5 — Compose garage-bucket-provision (buckets + scoped key)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - "{{ consumer_svc03_inventory }}"
       - "{{ consumer_garage_bucket_provision_playbook }}"
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - "project_slug={{ project_slug }}"
       - -e
@@ -607,10 +660,11 @@
       - "garage_bp_platform_domain={{ consumer_platform_domain | default('platform.example.test') }}"
       - -e
       - "cluster_env_file={{ cluster_env_file }}"
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (consumer_openbao_admin_token) | default('', true) }}
   args:
     chdir: "{{ consumer_repo_root }}"
-  environment:
-    OPENBAO_ADMIN_TOKEN: "{{ consumer_openbao_admin_token }}"
   register: consumer_object_storage_run
   changed_when: "(consumer_object_storage_run.stdout | default('')) is search('changed=[1-9]')"
   failed_when: false
@@ -727,6 +781,8 @@
       - "{{ consumer_workload_inventory }}"
       - "{{ consumer_ready_playbook }}"
       - -e
+      - "platform_index={{ platform_index }}"
+      - -e
       - "project_slug={{ project_slug }}"
       - -e
       - "cluster_env_file={{ cluster_env_file }}"
@@ -784,6 +840,8 @@
     tasks_from: step
   vars:
     consumer_step_id: credential_staging
+    # New credential files are staged only when a new secret_id was minted (AP-CRED-02 keeps a fresh one).
+    consumer_step_changed: "{{ (openbao_workload_secret_id_mint | default({})) is changed }}"
   when: consumer_workload_enabled | default(false) | bool
 - name: "Bootstrap | Record step agent_sidecar"
   ansible.builtin.include_role:

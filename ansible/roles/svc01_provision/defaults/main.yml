@@ -20,6 +20,11 @@ svc01_tf_root: "{{ svc01_repo_root }}/{{ svc01_tf_root_rel }}"
 svc01_tf_env:
   TF_VAR_proxmox_endpoint: >-
     {{ svc01_proxmox_endpoint_base | default(svc01_proxmox_endpoint) | default('') }}
-  TF_VAR_proxmox_api_token: "{{ svc01_proxmox_api_token | default('') }}"
+  # The platform index N of 10.<N>.<vlan>.<host> (platform-address-plan R4), set by the platform_address role.
+  TF_VAR_platform_index: "{{ platform_index }}"
   TF_VAR_proxmox_insecure: "{{ (not (svc01_proxmox_validate_certs | bool)) | lower }}"
   TF_VAR_operator_ssh_public_keys: "{{ svc01_operator_ssh_public_keys_json | default('[]') }}"
+# The Proxmox API token for the same terraform runs. It reaches terraform on stdin (read into
+# TF_VAR_proxmox_api_token by the `sh -c` prefix of each terraform task), never in its environment:
+# Ansible puts an `environment:` value on the target's `sh -c` command line.
+svc01_tf_proxmox_api_token: "{{ svc01_proxmox_api_token | default('') }}"

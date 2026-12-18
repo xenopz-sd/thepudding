@@ -6,6 +6,8 @@ the installer's verify step (R4), the opt-out path (R6) and that the health stag
 
 from __future__ import annotations
 
+import address_plan_ansible_snapshot as _aps  # platform-address-plan: render a default as a play does
+
 import shutil
 import subprocess
 from pathlib import Path
@@ -34,7 +36,7 @@ def _tasks(name: str) -> list[dict]:
 def test_defaults_allow_only_the_prometheus_guest():
     d = yaml.safe_load((_ROLE / "defaults" / "main.yml").read_text())
     assert d["garage_admin_firewall_enabled"] is True
-    assert d["garage_admin_allowed_sources"] == ["10.0.20.18"]
+    assert _aps.render_value(d["garage_admin_allowed_sources"]) == ["10.0.20.18"]
     ledger = yaml.safe_load((_ROOT / "infra" / "platform-foundation" / "host-indices.yaml").read_text())
     prom = next(e for e in ledger[20] if e.get("svc_code") == "svc17" and e.get("component") == "prometheus")
     assert f"10.0.20.{10 + prom['host_index']}" == "10.0.20.18", "allow list matches the ledger"

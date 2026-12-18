@@ -184,9 +184,17 @@ class TestFoundationRootShapeStatic:
             _read_root_hcl(_FOUNDATION_DIR), "proxmox_sdn_subnet"
         )
         assert subnet_block is not None, "could not locate the subnet resource block"
-        assert re.search(r'^\s*cidr\s*=\s*"10\.0\.20\.0/24"', subnet_block, re.MULTILINE), (
-            "the foundation subnet must be the literal shared-services CIDR "
-            "\"10.0.20.0/24\" (NET-00 §6), not a per-project interpolated CIDR"
+        # platform-address-plan R4: the first two octets come from the platform
+        # index (10.<N>); the VLAN (20) stays a literal, never an interpolated
+        # per-project VLAN. The N = 0 value 10.0.20.0/24 is pinned by the plan
+        # golden (test_address_plan_terraform.py).
+        assert re.search(r'^\s*cidr\s*=\s*"\$\{local\.platform_prefix\}\.20\.0/24"', subnet_block, re.MULTILINE), (
+            "the foundation subnet must be the shared-services CIDR "
+            "\"${local.platform_prefix}.20.0/24\" (NET-00 §6), not a per-project interpolated CIDR"
+        )
+        assert re.search(r'^\s*platform_prefix\s*=\s*"10\.\$\{var\.platform_index\}"',
+                         _read_root_hcl(_FOUNDATION_DIR), re.MULTILINE), (
+            "the foundation prefix must be 10.<platform_index> (platform-address-plan R4)"
         )
 
     def test_zone_type_is_vlan_never_vxlan_evpn_bridge(self):
@@ -251,9 +259,12 @@ class TestProjectRootShapeStatic:
     def test_subnet_cidr_matches_formula(self):
         """Subnet CIDR is 10.0.<vlan_id>.0/24 (Req 4.4)."""
         hcl = _read_root_hcl(_PROJECT_TEMPLATE_DIR)
-        # The CIDR is built from local.vlan_id: "10.0.${local.vlan_id}.0/24".
+        # The CIDR is built from the platform prefix and local.vlan_id:
+        # "${local.platform_prefix}.${local.vlan_id}.0/24", prefix "10.${var.platform_index}"
+        # (platform-address-plan R4; the N = 0 value is pinned by the plan golden).
+        assert re.search(r'platform_prefix\s*=\s*"10\.\$\{var\.platform_index\}"', hcl)
         assert re.search(
-            r'"10\.0\.\$\{\s*local\.vlan_id\s*\}\.0/24"', hcl
+            r'"\$\{local\.platform_prefix\}\.\$\{\s*local\.vlan_id\s*\}\.0/24"', hcl
         ), (
             "project subnet CIDR must be the formula 10.0.<vlan_id>.0/24 (Req 4.4)"
         )
@@ -262,7 +273,7 @@ class TestProjectRootShapeStatic:
         """Subnet gateway is 10.0.<vlan_id>.1 (Req 4.4)."""
         hcl = _read_root_hcl(_PROJECT_TEMPLATE_DIR)
         assert re.search(
-            r'"10\.0\.\$\{\s*local\.vlan_id\s*\}\.1"', hcl
+            r'"\$\{local\.platform_prefix\}\.\$\{\s*local\.vlan_id\s*\}\.1"', hcl
         ), (
             "project subnet gateway must be the formula 10.0.<vlan_id>.1 (Req 4.4)"
         )

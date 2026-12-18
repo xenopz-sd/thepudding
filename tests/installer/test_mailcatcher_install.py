@@ -8,6 +8,8 @@ evaluated with Ansible's templater.
 """
 from __future__ import annotations
 
+import address_plan_ansible_snapshot as _aps  # platform-address-plan: render a default as a play does
+
 import os
 import re
 from pathlib import Path
@@ -18,6 +20,7 @@ import yaml
 pytest.importorskip("ansible")
 from ansible.parsing.dataloader import DataLoader  # noqa: E402
 from ansible.template import Templar, trust_as_template  # noqa: E402
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _ROOT = Path(__file__).resolve().parents[2]
 _ROLES = _ROOT / "ansible" / "roles"
@@ -33,8 +36,10 @@ def _tasks(role: str, file: str = "main.yml"):
     return [t for t in _load(_ROLES / role / "tasks" / file) if isinstance(t, dict)]
 
 
+#: The facts the platform_address role sets on a platform with index 0 (the roles have no fallback for them).
+N0 = {"platform_index": 0, "platform_net_prefix": "10.0"}
 def _defaults(role: str) -> dict:
-    return _load(_ROLES / role / "defaults" / "main.yml")
+    return {**N0, **_load(_ROLES / role / "defaults" / "main.yml")}
 
 
 _ENV_LOOKUP = "lookup('ansible.builtin.env', 'MAILCATCHER_UI_PASSWORD')"
@@ -94,13 +99,13 @@ def test_image_is_pinned_to_an_exact_version_and_digest_never_latest():
 # --------------------------------------------------------------------------- #
 def test_ports_are_bound_to_the_vlan20_ip_only():
     d = _defaults("mailcatcher_install")
-    assert d["mailcatcher_bind_ip"] == "10.0.20.21"
+    assert _aps.render_value(d["mailcatcher_bind_ip"], d) == "10.0.20.21"
     deploy = _task(_tasks("mailcatcher_install"), "Deploy the Compose stack")
     svc = deploy["vars"]["dca_services"][0]
     assert len(svc["ports"]) == 2
     for port in svc["ports"]:
         assert port.startswith("{{ mailcatcher_bind_ip }}:"), port
-    rendered = [_tpl(p, d) for p in svc["ports"]]
+    rendered = [_aps.render_value(p, d) for p in svc["ports"]]  # nested: the bind IP is itself a template now
     assert rendered == ["10.0.20.21:1025:1025", "10.0.20.21:8025:8025"]
 
 
@@ -232,9 +237,11 @@ def test_password_never_travels_on_argv_only_in_the_environment():
     for role, frag in [("mailcatcher_bootstrap", "Mailpit install"),
                        ("mailcatcher_handoff", "Run the guest health gate")]:
         t = _task(_tasks(role), frag)
-        argv = " ".join(str(a) for a in t["ansible.builtin.command"]["argv"])
+        # The child gets the password in its environment from stdin, never from the argv or this task's
+        # `environment:` (token-not-on-argv); the `sh -c` prefix names it, so look at the command it wraps.
+        argv = " ".join(str(a) for a in secret_stdin.inner_argv(t))
         assert "PASSWORD" not in argv.upper() and "password" not in argv.lower(), f"{role} leaks the secret on argv"
-        assert "MAILCATCHER_UI_PASSWORD" in t["environment"]
+        assert secret_stdin.reads_from_stdin(t, "MAILCATCHER_UI_PASSWORD")
 
 
 def test_credential_is_persisted_to_the_gitignored_env_file_at_0600():
@@ -328,8 +335,9 @@ def test_provision_targets_the_mailcatcher_root_and_passes_the_role_scoped_varia
     assert "-var=mailcatcher_datastore_id=" in text
     d = _defaults("mailcatcher_provision")
     assert d["mailcatcher_tf_root"].endswith("infra/projects/mailcatcher")
-    assert set(d["mailcatcher_tf_env"]) >= {"TF_VAR_proxmox_endpoint", "TF_VAR_proxmox_api_token",
-                                            "TF_VAR_proxmox_insecure"}
+    assert set(d["mailcatcher_tf_env"]) >= {"TF_VAR_proxmox_endpoint", "TF_VAR_proxmox_insecure"}
+    # The API token is not in the environment dict: it reaches terraform on stdin (token-not-on-argv).
+    assert "TF_VAR_proxmox_api_token" not in d["mailcatcher_tf_env"] and d["mailcatcher_tf_proxmox_api_token"]
 
 
 _SVC09_ONLY = ("acme", "letsencrypt", "dashboard", "traefik.yml", "traefik_tls_self_signed",

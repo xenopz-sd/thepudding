@@ -141,6 +141,10 @@ SLICES: dict[str, list[str]] = {
     "plan-preservation": [
         "test_offline_plan_preservation.py",
     ],
+    # platform-address-plan phase 2: 22 offline plans three times over (about 75 s with a plugin cache).
+    "address-plan": [
+        "test_address_plan_terraform.py",
+    ],
 }
 
 #: Slices that contain the two branch-context meta-tests, which must be deselected

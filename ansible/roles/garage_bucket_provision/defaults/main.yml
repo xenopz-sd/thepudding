@@ -32,7 +32,7 @@ garage_bp_secret_path: "{{ garage_bp_openbao_kv_mount }}/proj-{{ project_slug }}
 cluster_env_file: cluster.env
 
 # The OpenBao primary the delegated `bao` CLI calls run on (SVC-07).
-garage_bp_openbao_cli_host: "10.0.20.10"
+garage_bp_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 garage_bp_openbao_cli_user: "root"
 garage_bp_openbao_cli_python: "/usr/bin/python3"
 garage_bp_openbao_cli_bao_addr: "https://127.0.0.1:8200"
@@ -53,7 +53,7 @@ garage_bp_website_index: "index.html"
 garage_bp_web_root_domain: "web.{{ garage_bp_platform_domain }}"
 garage_bp_web_port: 3902
 # The Traefik guest the website Route_Fragments are delegated to (SVC-09, ledger index 2).
-garage_bp_traefik_guest_host: "10.0.20.12"
+garage_bp_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 garage_bp_traefik_guest_user: "root"
 garage_bp_traefik_guest_python: "/usr/bin/python3"
 garage_bp_traefik_dynamic_config_dir: "/etc/traefik/dynamic"

@@ -11,7 +11,7 @@ consumer_health_delay: 5
 
 # OpenBao primary addressing for the bounded path-present health poll (read-only
 # docker-exec, same pinning as the preflight probe).
-consumer_openbao_primary_ip: "10.0.20.10"
+consumer_openbao_primary_ip: "{{ platform_net_prefix }}.20.10"
 consumer_openbao_primary_container_name: "openbao-openbao-1"
 consumer_openbao_bao_bin: "bao"
 consumer_openbao_tls_skip_verify: true

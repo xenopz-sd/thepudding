@@ -185,7 +185,7 @@ value is ever echoed** — only the env-var *name* is referenced
 | `openbao.<platform-domain>` | the real Traefik host rule | primary API/UI ingress |
 | `<BOOTSTRAP_TRANSIT_TOKEN>` | `OPENBAO_BOOTSTRAP_TRANSIT_TOKEN` env var | bootstrap only; env-var **name** only, never a value |
 | `<PLATFORM_ADMIN_TOKEN>` | `OPENBAO_ADMIN_TOKEN` env var | day-2 onboarding; env-var **name** only |
-| `<slug>` | the real project slug (e.g. `dronefleet`) | must be recorded in `projects.yaml` |
+| `<slug>` | the real project slug (e.g. `acmefleet`) | must be recorded in `projects.yaml` |
 
 ---
 
@@ -475,7 +475,7 @@ The platform-admin token is referenced by env-var name only and never echoed.
 ~/venv/devinfra/bin/ansible-playbook \
   -i ansible/inventory/svc-07-secrets-manager.generated.yml \
   ansible/playbooks/openbao.yml --tags onboard \
-  --extra-vars "project_slug=dronefleet"
+  --extra-vars "project_slug=acmefleet"
 ```
 
 ---

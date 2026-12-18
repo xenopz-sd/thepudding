@@ -269,7 +269,7 @@ The variables it documents:
 | `PROXMOX_SDN_TEST_TOKEN` | same 3 tests | Token **with** `SDN.Allocate` — performs real apply/destroy. |
 | `PROXMOX_TEST_ENDPOINT` | missing-`SDN.Allocate` negative test | Test-cluster API URL. |
 | `PROXMOX_TEST_TOKEN_NO_SDN_ALLOCATE` | missing-`SDN.Allocate` negative test | Token **without** `SDN.Allocate` — the test asserts the apply fails and provisions nothing, so a privileged token here makes the test fail. |
-| `PROXMOX_TEST_PROJECT_SLUG` | missing-`SDN.Allocate` negative test | A slug registered in `projects.yaml`; defaults to `dronefleet`. |
+| `PROXMOX_TEST_PROJECT_SLUG` | missing-`SDN.Allocate` negative test | A slug registered in `projects.yaml` (a fresh installation has none until the first project is onboarded). |
 
 Never commit `.env` and never paste real tokens into `.env.example`. A Proxmox
 API token has the form `<user>@<realm>!<token-id>=<uuid>` and is a test-cluster
@@ -355,7 +355,7 @@ human ever picks a VLAN ID or an IP).
 ### 1. The network topology, by example
 
 Think of the cluster as a small set of numbered VLANs, each a `/24` subnet whose
-third octet **is** its VLAN ID (`10.0.<vlan_id>.0/24`):
+third octet **is** its VLAN ID (`10.<N>.<vlan_id>.0/24`; `N` is the platform index, `PLATFORM_INDEX`, 0 in these examples):
 
 - **VLAN 10 — management.** Proxmox host/API traffic only. No workload ever
   attaches here.
@@ -366,7 +366,7 @@ third octet **is** its VLAN ID (`10.0.<vlan_id>.0/24`):
   one VLAN, assigned sequentially and never reused. A project's own resources
   (its database, its web servers) live on its VLAN and nowhere else.
 
-Worked example — the first project onboarded, `dronefleet`, gets **VLAN 100**
+Worked example — the first project onboarded, `acmefleet`, gets **VLAN 100**
 (`10.0.100.0/24`). It runs its own Postgres database and a web server on its
 dedicated VLAN, and it *reuses* the shared SSO on VLAN 20 rather than standing up
 its own. The management VLAN 10 sits underneath all of it — the operator reaches
@@ -387,7 +387,7 @@ graph TD
         SSO["SSO / identity provider<br/>svc06-20-01 · 10.0.20.15"]
     end
 
-    subgraph proj["VLAN 100 — project 'dronefleet' (10.0.100.0/24)"]
+    subgraph proj["VLAN 100 — project 'acmefleet' (10.0.100.0/24)"]
         DB["Postgres database<br/>svc01-100-01 · 10.0.100.10"]
         WEB["Web server<br/>10.0.100.11"]
     end
@@ -400,13 +400,13 @@ graph TD
 
 VLAN 10 is deliberately isolated: project VLANs cannot open connections back to
 it, so a compromised workload can never reach the hypervisor control plane. Note
-also what is *not* drawn — there is no line between `dronefleet`'s VLAN and any
+also what is *not* drawn — there is no line between `acmefleet`'s VLAN and any
 other project's VLAN. Cross-project traffic is disallowed; projects only share via
 services on VLAN 20.
 
 Everything in that picture is computed, not chosen: the VLAN ID comes from
-onboarding order (`dronefleet` was first, so it got 100), each subnet is
-`10.0.<vlan_id>.0/24`, host IPs start at `.10` (`cidrhost(subnet, 10 + index)`),
+onboarding order (`acmefleet` was first, so it got 100), each subnet is
+`10.<N>.<vlan_id>.0/24` (`N` = 0 here), host IPs start at `.10` (`cidrhost(subnet, 10 + index)`),
 and the hostname `<svc-code>-<vlan_id>-<instance>` is keyed to the stable catalog
 service slot (so swapping the technology behind a service never forces a rename).
 The reserved ranges — VLANs `30–99` and host addresses `.2`–`.9` — are held back
@@ -428,7 +428,7 @@ another:
   named `platform-foundation`. This root is the plumbing behind the whole picture,
   not a VLAN of its own.
 - **One root per project** (copied from `infra/projects/_TEMPLATE/`) creates just
-  that one project's VLAN — a `vnet` + `subnet` pair, e.g. `dronefleet`'s VLAN 100
+  that one project's VLAN — a `vnet` + `subnet` pair, e.g. `acmefleet`'s VLAN 100
   from section 1 — reading its assigned VLAN ID from `projects.yaml`. Each project
   has its own state named `<slug>-infra`, so a `terraform destroy` for one project
   can never touch the foundation or another project.
@@ -448,12 +448,12 @@ graph TD
         Applier["applier<br/>(pushes SDN changes)"]
     end
 
-    subgraph rootA["project root: dronefleet · state: dronefleet-infra"]
+    subgraph rootA["project root: acmefleet · state: acmefleet-infra"]
         VNetA["vnet · VLAN tag 100"]
         SubnetA["subnet · 10.0.100.0/24"]
     end
 
-    subgraph rootB["project root: mlvideo · state: mlvideo-infra"]
+    subgraph rootB["project root: acmevideo · state: acmevideo-infra"]
         VNetB["vnet · VLAN tag 101"]
         SubnetB["subnet · 10.0.101.0/24"]
     end
@@ -598,7 +598,7 @@ Onboarded 'my-project': VLAN <N>, onboarding_date <YYYY-MM-DD>. Registry updated
 
 The allocated VLAN `<N>` is **`max(existing vlan_ids, default 99) + 1`** — it is
 **not always 100**. With the current committed registry
-(`dronefleet=100`, `mlvideo=101`, `edge-sensors=102`) a dry run today allocates
+(`acmefleet=100`, `acmevideo=101`, `acme-sensors=102`) a dry run today allocates
 **VLAN 103** (`max(100, 101, 102) + 1`). The "first project gets VLAN 100" worked
 examples elsewhere assume an *empty* registry; the number you see depends on the
 current registry contents.

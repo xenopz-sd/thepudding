@@ -8,4 +8,7 @@ galaxy_info:
     SVC-01 backing-DB clean-slate, verifying an empty baseline.
   license: Apache-2.0
   min_ansible_version: "2.15"
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: svc06_clean_slate

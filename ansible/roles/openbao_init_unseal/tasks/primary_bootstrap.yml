@@ -228,10 +228,14 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after the `policy write` subcommand, before positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_root_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'policy', 'write']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
-         + [openbao_platform_admin_policy_name, '/tmp/platform-admin.hcl'] }}
+         + [openbao_platform_admin_policy_name, '/tmp/platform-admin.hcl']) }}
+    stdin: |-
+      {{ (openbao_root_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_admin_policy_write
   no_log: "{{ openbao_no_log }}"
   changed_when: openbao_admin_policy_write.rc == 0
@@ -256,12 +260,16 @@
     # with `400: 'policy' parameter not supplied or empty` (verified live). The
     # OTHER policy write (platform-admin) passes a FILE path, not stdin, so it does
     # not need `-i`. `-tls-skip-verify` goes after `policy write`, before positionals.
+    # The Root_Token is the first stdin line (read by the `sh -c` prefix), the policy HCL follows.
     argv: >-
-      {{ ['docker', 'exec', '-i', '-e', 'BAO_TOKEN=' ~ openbao_root_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'policy', 'write']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
-         + ['svc07-transit-token-writer', '-'] }}
-    stdin: >-
+         + ['svc07-transit-token-writer', '-']) }}
+    stdin: |-
+      {{ (openbao_root_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
       path "{{ openbao_kv_mount }}/data/{{ openbao_transit_token_kv_path }}" {
         capabilities = ["create", "update"]
       }
@@ -273,11 +281,15 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after the `token create` subcommand, before positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_root_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'token', 'create']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
          + ['-policy=svc07-transit-token-writer', '-ttl=5m', '-use-limit=3',
-            '-renewable=false', '-orphan', '-format=json'] }}
+            '-renewable=false', '-orphan', '-format=json']) }}
+    stdin: |-
+      {{ (openbao_root_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_kv_writer_raw
   no_log: "{{ openbao_no_log }}"
   changed_when: openbao_kv_writer_raw.rc == 0
@@ -309,11 +321,15 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after `token create`, before positionals (existing convention).
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_root_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'token', 'create']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
          + ['-policy=' ~ openbao_platform_admin_policy_name,
-            '-ttl=' ~ openbao_admin_token_ttl, '-renewable=true', '-orphan', '-format=json'] }}
+            '-ttl=' ~ openbao_admin_token_ttl, '-renewable=true', '-orphan', '-format=json']) }}
+    stdin: |-
+      {{ (openbao_root_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_admin_token_raw
   no_log: "{{ openbao_no_log }}"
   changed_when: openbao_admin_token_raw.rc == 0
@@ -373,8 +389,9 @@
 #   * add exactly one `ansible.builtin.include_tasks: engines_auth_audit.yml`
 #     right here (keep this file navigable);
 #   * the Root_Token is available as the no_log fact `openbao_root_token`
-#     (pass it as `-e BAO_TOKEN={{ openbao_root_token }}` on each docker exec,
-#     with `no_log: "{{ openbao_no_log }}"`), or first mint a platform-admin token from it;
+#     (pass it by name, `-e BAO_TOKEN`, with the value on stdin read by the
+#     `sh -c 'read -r BAO_TOKEN; ...'` prefix, and `no_log: "{{ openbao_no_log }}"`),
+#     or first mint a platform-admin token from it;
 #   * do NOT revoke the Root_Token (this file does that at 6.2-STEP-5), and do
 #     NOT persist it anywhere;
 #   * everything remains gated on primary + not-already-initialised via this
@@ -401,10 +418,14 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after the `token revoke` subcommand, before positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_root_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'token', 'revoke']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
-         + ['-self'] }}
+         + ['-self']) }}
+    stdin: |-
+      {{ (openbao_root_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_root_revoke
   no_log: "{{ openbao_no_log }}"
   changed_when: openbao_root_revoke.rc == 0
@@ -433,11 +454,16 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after the `kv put` subcommand, before positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_kv_writer_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'kv', 'put']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
-         + [openbao_kv_mount ~ '/' ~ openbao_transit_token_kv_path,
-            'token=' ~ openbao_bootstrap_token] }}
+         + [openbao_kv_mount ~ '/' ~ openbao_transit_token_kv_path, '-']) }}
+    # The writer token, then the record as JSON (`kv put <path> -`): the transit token is not on the argv.
+    stdin: |-
+      {{ (openbao_kv_writer_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+      {{ {'token': openbao_bootstrap_token} | to_json }}
   register: openbao_kv_rotate
   no_log: "{{ openbao_no_log }}"
   changed_when: openbao_kv_rotate.rc == 0
@@ -446,10 +472,14 @@
   ansible.builtin.command:
     # `-tls-skip-verify` after the `token revoke` subcommand, before positionals.
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_kv_writer_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_primary_container_name, openbao_bao_bin, 'token', 'revoke']
          + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else [])
-         + ['-self'] }}
+         + ['-self']) }}
+    stdin: |-
+      {{ (openbao_kv_writer_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_kv_writer_revoke
   no_log: "{{ openbao_no_log }}"
   changed_when: openbao_kv_writer_revoke.rc == 0

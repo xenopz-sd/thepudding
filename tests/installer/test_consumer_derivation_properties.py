@@ -53,15 +53,15 @@ _slug = st.from_regex(
 def test_property3_host_ip_in_subnet_stable_collision_free(vlan_id, index_a, index_b):
     subnet = ipaddress.ip_network(f"10.0.{vlan_id}.0/24")
 
-    ip_a = consumer_db_host_ip(vlan_id, index_a)
+    ip_a = consumer_db_host_ip(vlan_id, index_a, platform_index=0)
     # Formula: equals cidrhost("10.0.<vlan>.0/24", 10 + index).
     assert ip_a == str(subnet[10 + index_a])
     # In-subnet of the /24.
     assert ipaddress.ip_address(ip_a) in subnet
     # Stable: the same (vlan_id, index) always derives the same IP.
-    assert consumer_db_host_ip(vlan_id, index_a) == ip_a
+    assert consumer_db_host_ip(vlan_id, index_a, platform_index=0) == ip_a
 
-    ip_b = consumer_db_host_ip(vlan_id, index_b)
+    ip_b = consumer_db_host_ip(vlan_id, index_b, platform_index=0)
     # Collision-free within a VLAN: distinct indices never derive the same IP.
     if index_a != index_b:
         assert ip_a != ip_b

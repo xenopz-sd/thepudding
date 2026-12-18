@@ -258,12 +258,13 @@ def test_secret_handling_preserved():
     """P2 (Validates: Req 3.4).
 
     Secret-bearing tasks keep no_log; the OpenBao admin token travels via
-    BAO_TOKEN sourced from OPENBAO_ADMIN_TOKEN in the command environment, never
-    on a bare `bao` positional argv.
+    BAO_TOKEN sourced from OPENBAO_ADMIN_TOKEN, passed to `docker exec` by name
+    with the value on stdin, never on an argv (token-not-on-argv).
     """
     text = _role_text()
     assert "no_log: true" in text, "secret-bearing tasks must keep no_log: true (Req 3.4)"
-    assert "BAO_TOKEN=" in text and "OPENBAO_ADMIN_TOKEN" in text, (
+    assert "read -r BAO_TOKEN" in text and "'-e', 'BAO_TOKEN'" in text and "OPENBAO_ADMIN_TOKEN" in text, (
         "the OpenBao admin token must travel via BAO_TOKEN sourced from "
-        "OPENBAO_ADMIN_TOKEN in the command environment (never argv) (Req 3.4)"
+        "OPENBAO_ADMIN_TOKEN, by name on the argv and its value on stdin (Req 3.4)"
     )
+    assert "BAO_TOKEN=" not in text, "never BAO_TOKEN=<value> on a command line (token-not-on-argv)"

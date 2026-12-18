@@ -149,6 +149,8 @@
       - -e
       - "cluster_env_file={{ cluster_env_file }}"
       - -e
+      - "platform_index={{ platform_index }}"
+      - -e
       - clean_slate=true
       - -e
       - "clean_slate_confirm={{ clean_slate_confirm | default('') }}"
@@ -206,22 +208,31 @@
          and (svc06_openbao_keyscan.rc | default(1)) == 0
          and ((svc06_openbao_keyscan.stdout | default('') | trim | length) > 0) }}
 
-# Field-scoped PATCH-TO-EMPTY. The value is piped on STDIN via the `=-` form
+# Field-scoped PATCH-TO-EMPTY. The value is read from STDIN via the `=-` form
 # (identical to zitadel-server's provision_token WRITE), so no value ever lands on
-# the argv. An empty stdin sets provision_token to "" -> zitadel-server step 1
+# the argv. The admin token is the only stdin line (read by the `sh -c` prefix), so
+# the value after it is empty and sets provision_token to "" -> zitadel-server step 1
 # treats it as no usable token (zitadel_provision_token_stored = false) -> step (4)
 # persists the fresh FirstInstance PAT. NOT `kv delete`/`kv metadata delete`.
 - name: "Clean-Slate | Clear the stale ZITADEL provision_token field in OpenBao (field-scoped, no_log)"
-  ansible.builtin.shell:
-    cmd: >-
-      printf '' | docker exec -i
-      -e BAO_ADDR={{ svc06_openbao_cli_bao_addr | quote }}
-      -e BAO_TOKEN={{ (lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true)) | quote }}
-      {{ svc06_openbao_primary_container_name | quote }}
-      {{ svc06_openbao_bao_bin | quote }} kv patch
-      {{ '-tls-skip-verify' if (svc06_openbao_tls_skip_verify | bool) else '' }}
-      {{ svc06_openbao_secret_path | quote }}
-      {{ svc06_openbao_provision_token_field }}=-
+  ansible.builtin.command:
+    argv: >-
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_ADDR=' ~ svc06_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+          svc06_openbao_primary_container_name, svc06_openbao_bao_bin, 'kv', 'patch']
+         + (['-tls-skip-verify'] if (svc06_openbao_tls_skip_verify | bool) else [])
+         + [svc06_openbao_secret_path, svc06_openbao_provision_token_field ~ '=-']) }}
+    # The process env first, else the cluster env file (WS-C45): a clean-slate run from apply or by hand without the
+    # export still has the token.
+    stdin: |-
+      {{ ((lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true) | trim)
+            or (lookup('ansible.builtin.file',
+                       (cluster_env_file if (cluster_env_file is match('^/'))
+                        else svc06_repo_root ~ '/' ~ cluster_env_file),
+                       errors='ignore') | default('', true)
+                | regex_findall('(?m)^[ \t]*OPENBAO_ADMIN_TOKEN[ \t]*=[ \t]*[\"\']?([^\"\'\r\n]*?)[\"\']?[ \t]*$')
+                | first | default('') | trim))
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ svc06_openbao_cli_host }}"
   vars:
     # ansible_connection: ssh is REQUIRED here: the clean-slate branch runs in the
@@ -239,6 +250,11 @@
     - "'unreachable' not in (svc06_provision_token_cleared.msg | default('') | lower)"
     - "'connection refused' not in ((svc06_provision_token_cleared.stderr | default('')) | lower)"
     - "'dial tcp' not in ((svc06_provision_token_cleared.stderr | default('')) | lower)"
+    # A service whose install stopped before it stored its token has no record to clear: already cleared.
+    - >-
+      ((svc06_provision_token_cleared.stderr | default(''))
+       ~ ' ' ~ (svc06_provision_token_cleared.stdout | default('')))
+      is not search(svc06_cs_teardown_absent_pattern)
   when: svc06_openbao_reachable | bool
   no_log: true
 
@@ -282,7 +298,7 @@
 # false-success impossible.
 - name: "Clean-Slate | Ensure ~/.ssh exists (0700) for the Traefik_Guest known_hosts reconcile"
   ansible.builtin.file:
-    path: "{{ ansible_env.HOME }}/.ssh"
+    path: "{{ ansible_env.HOME }}/.ssh/known_hosts.d"
     state: directory
     mode: "0700"
 
@@ -293,7 +309,7 @@
       - -R
       - "{{ svc06_traefik_guest_host }}"
       - -f
-      - "{{ ansible_env.HOME }}/.ssh/known_hosts"
+      - "{{ ansible_env.HOME }}/.ssh/known_hosts.d/thepudding-{{ svc06_traefik_guest_host.split('.')[1] }}"
   register: svc06_traefik_knownhosts_purge
   changed_when: "'updated' in (svc06_traefik_knownhosts_purge.stderr | default(''))"
   failed_when: false
@@ -323,7 +339,7 @@
 
 - name: "Clean-Slate | Append the Traefik_Guest host key to known_hosts (only when reachable)"
   ansible.builtin.blockinfile:
-    path: "{{ ansible_env.HOME }}/.ssh/known_hosts"
+    path: "{{ ansible_env.HOME }}/.ssh/known_hosts.d/thepudding-{{ svc06_traefik_guest_host.split('.')[1] }}"
     create: true
     mode: "0600"
     marker: "# {mark} SVC-06 clean-slate Traefik_Guest key for {{ svc06_traefik_guest_host }}"

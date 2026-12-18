@@ -83,7 +83,7 @@ consumer_ledger_rows_out: "/tmp/{{ project_slug }}-host-index-rows.proposed.yml"
 # --- Dependency-probe addressing (read-only diagnosis only, Req 9.1-9.4) -----
 # The OpenBao primary + its container, so the bounded `bao status` probe can run
 # via docker-exec on the primary guest (mirrors the sibling onboarders' pinning).
-consumer_openbao_primary_ip: "10.0.20.10"
+consumer_openbao_primary_ip: "{{ platform_net_prefix }}.20.10"
 consumer_openbao_api_port: 8200
 consumer_openbao_primary_container_name: "openbao-openbao-1"
 consumer_openbao_bao_bin: "bao"
@@ -95,6 +95,9 @@ consumer_openbao_cli_python: "/usr/bin/python3"
 # domain is supplied per-env.
 consumer_platform_domain: "platform.example.test"
 consumer_zitadel_health_url: "https://auth.{{ consumer_platform_domain }}/debug/healthz"
+# This platform's ingress (Traefik): the direct ZITADEL check that tells a missing workstation DNS step apart from
+# an unhealthy ZITADEL.
+consumer_preflight_ingress_host: "{{ platform_net_prefix }}.20.12"
 # Bounded retry for the ZITADEL health probe (WS-C8, P3). Total attempts and the pause
 # between them; worst case = attempts x (dependency_probe_timeout + delay).
 consumer_probe_retries: 5

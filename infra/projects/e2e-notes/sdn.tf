@@ -87,8 +87,10 @@ locals {
   # the per-project range 100-254 by the precondition below (Requirement 4.3);
   # the CIDR/gateway formula (Requirement 4.4) reuses this same value so the
   # VNet tag and subnet always agree.
-  subnet_cidr = "10.0.${local.vlan_id}.0/24"
-  gateway_ip  = "10.0.${local.vlan_id}.1"
+  # 10.<N>: the first two octets of every address of this platform (platform-address-plan R2).
+  platform_prefix = "10.${var.platform_index}"
+  subnet_cidr     = "${local.platform_prefix}.${local.vlan_id}.0/24"
+  gateway_ip      = "${local.platform_prefix}.${local.vlan_id}.1"
 
   # Proxmox SDN VNet IDs must start with a letter, be alphanumeric only (no
   # hyphens), and are at most 8 characters. `p<vlan_id>` (e.g. "p100") satisfies

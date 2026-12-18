@@ -171,14 +171,17 @@
       {{ [ansible_env.HOME ~ '/venv/devinfra/bin/ansible-playbook']
          + obs_inventory_flags
          + ['ansible/playbooks/observability.yml']
+         + ['-e', 'platform_index=' ~ (platform_index)]
          + ['-e', 'observability_platform_domain=' ~ (obs_platform_domain | default('platform.example.test'))]
-         + ['-e', 'promtail_loki_push_url=' ~ (obs_loki_push_url | default('http://10.0.20.20:3100/loki/api/v1/push'))]
+         + ['-e', 'promtail_loki_push_url=' ~ (obs_loki_push_url
+                  | default('http://' ~ (platform_net_prefix) ~ '.20.20:3100/loki/api/v1/push'))]
          + ['-e', 'grafana_oidc_enabled=' ~ (grafana_oidc_enabled | default(false) | string | lower)]
          + ['-e', 'obs_tls_self_signed=' ~ (obs_tls_self_signed | default(false) | string | lower)]
          + ['-e', 'obs_tls_real_ca_available=' ~ (obs_tls_real_ca_available | default(false) | string | lower)]
          + ['-e', 'dcgm_metrics_deferred=' ~ (dcgm_metrics_deferred | default(true) | string | lower)]
          + ['-e', 'observability_openbao_addr=' ~ (obs_openbao_addr | default(''))]
-         + ['-e', 'observability_openbao_cli_host=' ~ (obs_openbao_cli_host | default('10.0.20.10'))] }}
+         + ['-e', 'observability_openbao_cli_host=' ~ (obs_openbao_cli_host
+                  | default((platform_net_prefix) ~ '.20.10'))] }}
 
 
 # ============================================================ #
@@ -221,14 +224,16 @@
     #   scrape-target index. Reads only file-mediated generated inventories
     #   (integration-boundaries §4) — never tfstate, never Proxmox. A future
     #   service's generated inventory is auto-included ("scrape what exists").
-    argv: "{{ obs_configurator_argv }}"
-  args:
-    chdir: "{{ obs_repo_root }}"
-  environment:
+    # The `sh -c` prefix reads OPENBAO_ADMIN_TOKEN from the first stdin line and exports it to the child.
+    argv: >-
+      {{ ['sh', '-c',
+          '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; ' ~
+          'export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"']
+         + obs_configurator_argv }}
     # The platform-admin token observability_bao_token looks up from the child ENV
-    # for the delegated OpenBao bao-CLI secret reads (FR-15). Never on the child
-    # ansible-playbook argv; the delegated reads then pass it to `docker exec` as
-    # `-e BAO_TOKEN=<value>` on the OpenBao guest (WS-C62).
+    # for the delegated OpenBao bao-CLI secret reads (FR-15). It reaches the child on stdin, never on the
+    # child ansible-playbook argv or in this task's environment (Ansible puts an `environment:` value on
+    # the `sh -c` command line); the delegated reads pass it to `docker exec` by name the same way.
     # BRIDGE the preflight-resolved obs_openbao_admin_token (resolved from the
     # process env OR the cluster env file — the single source of truth), falling
     # back to a direct process-env lookup so the historical SVC-06/07 exported-
@@ -236,10 +241,13 @@
     # makes the documented ONE-COMMAND bring-up authenticate on the first run
     # (previously the child received an EMPTY token -> delegated `bao kv put` 403).
     # See .kiro/specs/fix-obs-bootstrap-first-run-transient/.
-    OPENBAO_ADMIN_TOKEN: >-
-      {{ obs_openbao_admin_token
-         | default(lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN'), true)
-         | default('', true) }}
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (obs_openbao_admin_token
+            | default(lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN'), true)
+            | default('', true)) | default('', true) }}
+  args:
+    chdir: "{{ obs_repo_root }}"
   register: obs_observability_run
   changed_when: "(obs_observability_run.stdout | default('')) is search('changed=[1-9]')"
   no_log: true

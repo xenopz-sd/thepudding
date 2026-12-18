@@ -53,6 +53,7 @@ Read `schema_version` first. If it is higher than the highest version your reade
 **closed** within a version, so a reader may switch on them. Error `code`, note `id`, `remedy.kind` and `waiting_for.condition` are **open**:
 a later release can add values. Treat an unknown value as the generic case, and for an error use `retryable` and `remedy`. Ignore unknown keys.
 The producer's schema rejects unknown keys, so a producer bug fails its own build. The reader contract is to ignore them.
+**A value added within version 1.** `services.sso.default_role` can be `false` (releases before this change could not write a handoff for a manifest with `default_role: false`, so no earlier file has it). The artefact `schema_version` stays 1.
 
 ---
 
@@ -245,7 +246,7 @@ is a shared object that several fields use, described once. `[]` marks a list it
 | `services.sso.applications[].redirect_uris` | R | The effective, substituted redirect URIs. |
 | `services.sso.applications[].has_client_secret` | R | `true` only for `confidential-web`. The secret is then at the `secret_refs` path. |
 | `services.sso.roles` | o | The effective role keys. |
-| `services.sso.default_role` | o | The default role key, or `null`. |
+| `services.sso.default_role` | o | The default role key; `null` when the manifest does not set one (the platform leaves the default role untouched); `false` when the manifest sets `default_role: false` and the platform-owned grant was removed. A reader must accept all three. |
 | `services.sso.project_role_assertion` | o | Whether tokens carry the role claim. |
 | `services.sso.token` | o | What a token validator needs. |
 | `services.sso.token.scopes` | R | Scopes the app requests, with ids filled in where known. |

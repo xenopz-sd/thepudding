@@ -45,7 +45,7 @@ traefik_entrypoint_metrics_port: 8082
 # the guest's own VLAN-20 IP and the publish is INTERNAL-ONLY — never 0.0.0.0,
 # never a LAN-facing host port. NOT reused from traefik_tls_self_signed_sans's
 # hard-coded IP:10.0.20.10 (that is a SAN literal, not a reusable bind var).
-traefik_metrics_bind_ip: "10.0.20.12"
+traefik_metrics_bind_ip: "{{ platform_net_prefix }}.20.12"
 
 # --- Docker provider (SVC-09 FR-1) ---
 # exposedByDefault:false so a container must opt in with traefik.enable=true; the
@@ -96,7 +96,7 @@ traefik_tls_self_signed_sans:
   - "DNS:traefik.{{ traefik_platform_domain }}"
   - "DNS:svc09-20-01"
   - "DNS:localhost"
-  - "IP:10.0.20.10"
+  - "IP:{{ platform_net_prefix }}.20.10"
   - "IP:127.0.0.1"
 traefik_tls_self_signed_valid_days: 825
 # Where the mock cert/key are placed on the guest (bind-mounted :ro into the
@@ -130,9 +130,10 @@ traefik_state: "present"
 # (fail closed). The PowerDNS key is read from OpenBao by the installer and written 0600 on the guest (Option B,
 # decision-log row; same practice as Garage, Grafana and SVC-01), never templated into the repo.
 traefik_internal_ca_root_src: "{{ playbook_dir | dirname | dirname }}/.pki/platform-root-ca.pem"
-traefik_internal_acme_ca_server: "https://10.0.20.10:8200/v1/pki_int/roles/traefik/acme/directory"
-traefik_internal_pdns_api_url: "http://10.0.20.25:8081"
-traefik_internal_dns_resolvers: ["10.0.20.25:53"]
+traefik_internal_acme_ca_server: >-
+  https://{{ platform_net_prefix }}.20.10:8200/v1/pki_int/roles/traefik/acme/directory
+traefik_internal_pdns_api_url: "http://{{ platform_net_prefix }}.20.25:8081"
+traefik_internal_dns_resolvers: ["{{ platform_net_prefix }}.20.25:53"]
 traefik_internal_dns_inventory: >-
   {{ playbook_dir | dirname | dirname }}/ansible/inventory/svc-10-internal-dns.generated.yml
 traefik_internal_pdns_secret_path: "secret/proj-shared-dns/pdns"
@@ -141,7 +142,7 @@ traefik_internal_ca_file: "platform-root-ca.pem"
 traefik_internal_secret_env_file: "{{ traefik_config_dir }}/pdns.secret.env"
 traefik_internal_acme_storage: "{{ traefik_acme_mount }}/internal.json"
 # Where the installer reads the key (delegated bao CLI on the OpenBao primary, SVC-10 precedent).
-traefik_internal_openbao_cli_host: "10.0.20.10"
+traefik_internal_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 traefik_internal_openbao_cli_user: "root"
 traefik_internal_openbao_container: "openbao-openbao-1"
 traefik_internal_openbao_bao_addr: "https://127.0.0.1:8200"

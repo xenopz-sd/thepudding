@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <b>Self-hosted, EU-first developer services on Proxmox — provisioned with Terraform, configured with Ansible, shipped as Docker Compose.</b>
+  <b>The Pudding: lab infrastructure your coding agent sets up, on Proxmox.</b>
 </p>
 
 <p align="center">
@@ -73,7 +73,15 @@ more minute.
 
 **You need:** a Proxmox VE host (one node is enough) whose `root` password you know or that already accepts your SSH key, and a
 Linux workstation on the same LAN with Python 3, git and [Terraform](https://developer.hashicorp.com/terraform/install) 1.6 or newer
-(below 2.0). Your workstation must not route `10.0.0.0/16` elsewhere (a company VPN, for example): the platform uses that range.
+(below 2.0). The platform uses one address block, `10.<N>.0.0/16`: the wizard picks the lowest `N` your workstation does not route
+yet (`10.0.0.0/16` on most workstations; a company VPN or a second platform takes it) and writes it as `PLATFORM_INDEX`. A second
+platform reachable from the same workstation gets the next index and needs its own domain.
+
+> [!IMPORTANT]
+> **Two Proxmox hosts on one switch:** the platform's VLANs leave the host tagged on `vmbr0`. If the switch between two platform hosts
+> passes those VLAN tags, their VLAN 20 is one layer-2 segment, and traffic between the platforms does not pass either host's firewall.
+> Put each host's `vmbr0` on an access port, or use a switch that does not forward the platform VLAN ids
+> ([NET-00 §5](./requirements/NET-00-vlan-ip-addressing-plan.md)).
 
 **1. Get the code and the tooling** (once). Run every later command from the repository root.
 
@@ -96,8 +104,16 @@ your Proxmox host's LAN IP and the domain your platform services will use.
 
 - If the host does not accept your SSH key yet, the wizard asks for the `root` password once, installs the key with it and
   forgets it. Nothing stores the password.
+- It then checks that the host has the packages `sudo` and `iputils-arping` (a host installed from the Proxmox ISO has neither). The
+  wizard installs `sudo` and `iputils-arping` itself if they are missing, over the same root SSH, and nothing else (no upgrade); it
+  replaces Debian's `arping` package if the host has it, and says so. If the package lists are stale it refreshes them once; a 401
+  from the Proxmox enterprise repository (no subscription) is only a warning, and the wizard never changes the host's repositories.
+  Pass `--no-install-prerequisites` to install them yourself: the wizard then stops before writing anything and prints the one
+  command, for example `ssh root@<proxmox-ip> 'apt-get install -y sudo iputils-arping'`.
 - It reads the node, storage and template, and downloads the newest Debian 12 standard template when the host has none
   (`--no-template-download` stops instead).
+- It chooses the platform index and prints why (`--platform-index N` sets it; `--json` prints the result), and refuses a domain your
+  workstation already resolves through another address.
 - It allows admin access from your workstation's address only (`ADMIN_SOURCE_CIDR`, a /32), and writes `PLATFORM_ENVIRONMENT=dev`
   and `REGISTRATION_MODE=local`. **Local mode** is for one developer on one workstation: apply registers projects and installs
   platform services itself. A team sharing the cluster uses GitLab mode instead (see the end of this section).
@@ -130,9 +146,17 @@ resources. The result lists every install.
 - The first apply creates the Proxmox API token and writes it into `cluster.dev.env`. It replaces an earlier token of the same name
   on the host, so another clone that used that token must copy the new one.
 - If an install fails, the result names it (exit 5). Fix the cause and run the same command: what is installed is skipped.
-- `workstation_route_missing` (exit 2): your workstation does not reach the platform network yet. Run the `sudo ip route add`
-  command the result gives, once, then apply again. (Apply adds the route itself when sudo works without a password, or asks
-  for the password when you run it in a terminal.)
+- Your workstation needs one route to the platform, `10.<N>.0.0/16` via the Proxmox host, and an SSH identity pin for its guests.
+  Apply writes the pin itself, and adds the route itself when NetworkManager manages your network connection (no sudo; it stays
+  after a reboot). Otherwise it stops once with `workstation_route_missing` (exit 2) and the one-time workstation setup as the
+  command: `sudo python3 scripts/installer/workstation_setup.py install`. It installs a small root-owned helper and one sudoers rule
+  for that helper alone, so apply adds the platform routes from then on without a password (not persistent: after a reboot, apply adds
+  them again; the setup wizard warns about this). Trade-off: any process of your user can then add or remove the platform routes via
+  a directly connected host or their DNS files, and nothing else. Undo: `sudo python3 scripts/installer/workstation_setup.py remove`.
+  Apply never asks for a password.
+- Your workstation resolves the platform's domain through a small local DNS forwarder (dnsmasq on `127.0.0.153`, its own unit `thepudding-dns.service`), which the same
+  one-time setup installs. After SVC-10, apply gives each platform its own two files (`thepudding-<N>.conf`), so two platforms on one
+  workstation each reach their own DNS server.
 - The other exit codes are in the [apply reference](./docs/CONSUMER-APPLY-REFERENCE.md#exit-codes).
 
 Apply writes [`infra/projects/notes/consumer-handoff.yml`](./docs/CONSUMER-HANDOFF-REFERENCE.md): the status of each block, the
@@ -140,8 +164,11 @@ guests' addresses and the secret paths, never secret values. `expose` stays `pen
 
 **5. Deploy the app and use it.** The deploy tool copies the app to the workload guest, starts it with Docker Compose (its
 configuration comes only from the secrets file the platform renders on the guest), waits until it answers, creates the user `demo`
-with the role `editor` and updates the handoff (`expose` becomes `created`). It asks for the password of `demo`, or reads it from
-`NOTES_USER_PASSWORD`.
+with the role `editor` and updates the handoff (`expose` becomes `created`). It asks for the password of `demo` when stdin is a
+terminal, or reads it from `NOTES_USER_PASSWORD`. An agent passes `--generate-password`: the tool generates the password and stores
+it in OpenBao at `secret/proj-notes/first-user` (field `password`), never printed. Without a terminal and without either, it stops
+at once with `user_password_missing`, before it deploys anything. From a release unpacked from an archive (no `.git`), add `--no-git`: it copies the whole `examples/notes-app`
+directory instead of git's tracked files.
 
 <!-- doctest: requires-infra -->
 <!-- cwd: . -->
@@ -264,16 +291,16 @@ are in [What's in the box](#whats-in-the-box) above; the table below adds the
 ## Architecture at a glance
 
 The Proxmox instance is split into numbered VLANs. Each VLAN is a `/24` subnet
-whose third octet **is** its VLAN ID (`10.0.<vlan_id>.0/24`), and nobody ever picks
-a VLAN ID, IP or hostname by hand.
+whose third octet **is** its VLAN ID (`10.<N>.<vlan_id>.0/24`, where `N` is the platform index, 0 in the examples
+below), and nobody ever picks a VLAN ID, IP or hostname by hand.
 
 | VLAN | Subnet | Example address | Purpose |
 |---|---|---|---|
 | **10** | `10.0.10.0/24` | `10.0.10.x` | Management — Proxmox hosts and API only, never workloads |
 | **20** | `10.0.20.0/24` | `10.0.20.10` | Shared platform services — one instance each of SSO, secrets, Traefik, registry, observability… |
 | **30–99** | `10.0.30.0/24` … `10.0.99.0/24` | — | Reserved |
-| **100** | `10.0.100.0/24` | `10.0.100.10` | First project, e.g. `dronefleet` |
-| **101** | `10.0.101.0/24` | `10.0.101.10` | Second project, e.g. `mlvideo` — and so on, one VLAN per project, never reused |
+| **100** | `10.0.100.0/24` | `10.0.100.10` | First project, e.g. `acmefleet` |
+| **101** | `10.0.101.0/24` | `10.0.101.10` | Second project, e.g. `acmevideo` — and so on, one VLAN per project, never reused |
 
 ```mermaid
 graph TD
@@ -284,7 +311,7 @@ graph TD
         SEC["Secrets manager (OpenBao)"]
         SSO["Identity provider (SSO)"]
     end
-    subgraph proj["VLAN 100 · project 'dronefleet'"]
+    subgraph proj["VLAN 100 · project 'acmefleet'"]
         DB["Postgres"]
         WEB["Web server"]
     end
@@ -301,14 +328,14 @@ graph TD
 ### Addressing by example
 
 Hostnames follow `<svc-code>-<vlan_id>-<instance>`, and host IPs start at `.10` in
-each subnet (`.2`–`.9` are reserved). Say `dronefleet` is the first project
+each subnet (`.2`–`.9` are reserved). Say `acmefleet` is the first project
 onboarded, so it gets VLAN 100, and its first host is a PostgreSQL database
 (catalog service SVC-01):
 
 | Part | Value | Where it comes from |
 |---|---|---|
 | `svc-code` | `svc01` | Catalog slot SVC-01 (SQL database) |
-| `vlan_id` | `100` | `dronefleet` was the first project onboarded |
+| `vlan_id` | `100` | `acmefleet` was the first project onboarded |
 | `instance` | `01` | First instance of this service in the project |
 | **Hostname** | **`svc01-100-01`** | |
 | **IP address** | **`10.0.100.10`** | Subnet `10.0.100.0/24`, first host → `.10` |

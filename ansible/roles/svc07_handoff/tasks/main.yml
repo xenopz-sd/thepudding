@@ -153,7 +153,8 @@
       ~/venv/devinfra/bin/ansible-playbook
       -i ansible/inventory/svc-07-secrets-manager.generated.yml
       ansible/playbooks/openbao.yml --tags onboard
-      -e project_slug=<project-slug> -e openbao_tls_self_signed=true
+      -e project_slug=<project-slug> -e openbao_tls_self_signed=true{{ '' if (platform_index | int) == 0
+      else ' -e platform_index=' ~ platform_index }}
 
 - name: "Handoff | Print the Developer B completion summary banner"
   ansible.builtin.debug:

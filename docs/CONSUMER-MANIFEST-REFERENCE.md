@@ -351,7 +351,7 @@ The validator is offline and side-effect-free. Run it from the repository root. 
 <!-- cwd: . -->
 ```bash
 ~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
-  --check infra/projects/dronefleet/consumer-manifest.yml
+  --check infra/projects/acmefleet/consumer-manifest.yml
 ```
 
 JSON mode (exactly one document on stdout, the same findings plus the effective manifest when valid):
@@ -573,7 +573,7 @@ returns a policy denial — that is correct, and is exactly why the bridge exist
 
 A manifest without `schema_version` is version 1 and keeps working: the validator reads it with the v1 required fields and
 reports the warning `schema_version_missing`. The "v1" column of [Part B](#part-b--field-reference-v2) says how version 1
-differs field by field. The real project `infra/projects/dronefleet/consumer-manifest.yml` is a v1 manifest and stays valid.
+differs field by field. The real project `infra/projects/acmefleet/consumer-manifest.yml` is a v1 manifest and stays valid.
 
 To move to version 2:
 

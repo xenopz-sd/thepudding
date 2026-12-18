@@ -78,8 +78,8 @@
     # The two SVC-07 guest IPs, computed by NET-00 (cidrhost 10.0.20.0/24, +10 /
     # +11). Non-secret; read by provision (known_hosts) and handoff.
     svc07_guest_ips:
-      - "10.0.20.10"
-      - "10.0.20.11"
+      - "{{ platform_net_prefix }}.20.10"
+      - "{{ platform_net_prefix }}.20.11"
     # Clean-slate reset controls (Req 5). Off by default; the clean_slate branch
     # below routes to the reset path only when clean_slate is truthy. Both are
     # read by the play's `when:` gates AND the svc07_clean_slate role.
@@ -125,6 +125,12 @@
         name: platform_domain
       vars:
         platform_domain_var: platform_domain
+    # PLATFORM_INDEX in the cluster env file sets platform_index and the address
+    # prefix 10.<N> (platform-address-plan R5); an explicit -e still wins. Before
+    # any role that builds an address or runs Terraform.
+    - name: Resolve PLATFORM_INDEX from the cluster env file
+      ansible.builtin.import_role:
+        name: platform_address
     # ------------------------------------------------------------------ #
     # TOP-LEVEL BRANCH: clean-slate reset vs. the normal 4-phase install. #
     # Each phase is exactly one import_role wrapped in its own            #
@@ -218,7 +224,7 @@
                    — this captures the child run's full stdout+stderr to the
                    gitignored, mode-0600  .svc07-task84-child.log  on THIS control
                    node (it contains the revealed Admin_Token — delete after use).
-                2) Inspect the OpenBao primary guest directly, e.g. on 10.0.20.10:
+                2) Inspect the OpenBao primary guest directly, e.g. on {{ platform_net_prefix }}.20.10:
                      docker logs openbao-openbao-1      (or: docker compose logs)
 
     # ---- Phase 4: Health sanity & Developer B handoff ----
@@ -235,3 +241,11 @@
               SVC-07 installer FAILED in Phase 4 (Health sanity & handoff):
               {{ ansible_failed_task.name | default('unknown step') }}
               — {{ ansible_failed_result.msg | default('see the failing task above') }}
+    # ---- Completion marker: the last step of a successful install (only this marker means "installed") ----
+    - name: "Record that SVC-07 finished installing (completion marker)"
+      when: not (clean_slate | default(false) | bool)
+      ansible.builtin.import_role:
+        name: install_marker
+      vars:
+        install_marker_service: SVC-07
+        install_marker_inventory: ansible/inventory/svc-07-secrets-manager.generated.yml

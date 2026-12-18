@@ -1,10 +1,10 @@
 {
-  "slug": "dronefleet",
+  "slug": "acmefleet",
   "vlan_id": 100,
   "environment": "dev",
   "platform_domain": "platform.example.test",
   "manifest": {
-    "path": "infra/projects/dronefleet/consumer-manifest.yml",
+    "path": "infra/projects/acmefleet/consumer-manifest.yml",
     "schema_version": 2,
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
   },
@@ -17,7 +17,7 @@
       "attempted": true,
       "changes": [
         {
-          "resource": "database dronefleet",
+          "resource": "database acmefleet",
           "action": "create",
           "destructive": false
         },
@@ -27,7 +27,7 @@
           "destructive": false
         },
         {
-          "resource": "secret/data/dronefleet/db",
+          "resource": "secret/data/acmefleet/db",
           "action": "create",
           "destructive": false
         }
@@ -47,12 +47,12 @@
           "scope": "internal",
           "protocol": "postgresql"
         },
-        "database_name": "dronefleet",
-        "role_name": "dronefleet_app",
+        "database_name": "acmefleet",
+        "role_name": "acmefleet_app",
         "secret_refs": [
           {
             "purpose": "connection_url",
-            "path": "secret/data/dronefleet/db",
+            "path": "secret/data/acmefleet/db",
             "field": "database_url",
             "env": "DATABASE_URL",
             "app_readable": true,
@@ -61,7 +61,7 @@
         ],
         "operator_refs": [
           {
-            "path": "secret/proj-dronefleet/postgres",
+            "path": "secret/proj-acmefleet/postgres",
             "fields": [
               "app_role",
               "app_password",
@@ -78,17 +78,17 @@
       "attempted": true,
       "changes": [
         {
-          "resource": "application dronefleet-api",
+          "resource": "application acmefleet-api",
           "action": "create",
           "destructive": false
         },
         {
-          "resource": "application dronefleet-spa",
+          "resource": "application acmefleet-spa",
           "action": "create",
           "destructive": false
         },
         {
-          "resource": "organization proj-dronefleet",
+          "resource": "organization proj-acmefleet",
           "action": "create",
           "destructive": false
         }
@@ -112,7 +112,7 @@
           "protocol": "https"
         },
         "org": {
-          "name": "proj-dronefleet",
+          "name": "proj-acmefleet",
           "id": "000000000000000001",
           "scope": "urn:zitadel:iam:org:id:000000000000000001"
         },
@@ -121,20 +121,20 @@
         },
         "applications": [
           {
-            "name": "dronefleet-api",
+            "name": "acmefleet-api",
             "app_type": "api",
             "auth_method": "jwt-profile",
-            "client_id": "000000000000000004@dronefleet",
+            "client_id": "000000000000000004@acmefleet",
             "redirect_uris": [],
             "has_client_secret": false
           },
           {
-            "name": "dronefleet-spa",
+            "name": "acmefleet-spa",
             "app_type": "public-spa",
             "auth_method": "none",
-            "client_id": "000000000000000003@dronefleet",
+            "client_id": "000000000000000003@acmefleet",
             "redirect_uris": [
-              "https://dronefleet.platform.example.test/oauth/callback"
+              "https://acmefleet.platform.example.test/oauth/callback"
             ],
             "has_client_secret": false
           }
@@ -167,7 +167,7 @@
       "attempted": true,
       "changes": [
         {
-          "resource": "approle dronefleet-workload",
+          "resource": "approle acmefleet-workload",
           "action": "create",
           "destructive": false
         },
@@ -177,7 +177,7 @@
           "destructive": false
         },
         {
-          "resource": "policy policy-dronefleet",
+          "resource": "policy policy-acmefleet",
           "action": "create",
           "destructive": false
         }
@@ -197,16 +197,16 @@
           "scope": "internal",
           "protocol": "https"
         },
-        "policy": "policy-dronefleet",
+        "policy": "policy-acmefleet",
         "approle": {
           "mount": "approle",
-          "role": "dronefleet-workload",
+          "role": "acmefleet-workload",
           "login_path": "auth/approle/login"
         },
         "kv": {
           "mount": "secret",
           "version": 2,
-          "prefix": "secret/data/dronefleet"
+          "prefix": "secret/data/acmefleet"
         },
         "ttl": {
           "token_ttl_seconds": 3600,
@@ -216,8 +216,8 @@
         },
         "credential": {
           "mode": "approle_staged_files",
-          "role_id_file": "/etc/openbao-workload/dronefleet/dronefleet-workload-role-id",
-          "secret_id_file": "/etc/openbao-workload/dronefleet/dronefleet-workload-secret-id",
+          "role_id_file": "/etc/openbao-workload/acmefleet/acmefleet-workload-role-id",
+          "secret_id_file": "/etc/openbao-workload/acmefleet/acmefleet-workload-secret-id",
           "file_mode": "0600",
           "staged": true,
           "consumer": "openbao-agent sidecar",
@@ -240,14 +240,14 @@
             "mode": "command",
             "command": "<apply-command> refresh-credential --manifest <manifest> --cluster-env <cluster-env-file>",
             "needs_admin_token": false,
-            "scope": "update auth/approle/role/dronefleet-workload/secret-id",
+            "scope": "update auth/approle/role/acmefleet-workload/secret-id",
             "reload": "sidecar_restart"
           }
         },
         "app_secret_refs": [
           {
             "purpose": "connection_url",
-            "path": "secret/data/dronefleet/db",
+            "path": "secret/data/acmefleet/db",
             "field": "database_url",
             "env": "DATABASE_URL",
             "app_readable": true,
@@ -255,7 +255,7 @@
           },
           {
             "purpose": "s3_access_key_id",
-            "path": "secret/data/dronefleet/s3",
+            "path": "secret/data/acmefleet/s3",
             "field": "access_key_id",
             "env": "AWS_ACCESS_KEY_ID",
             "app_readable": true,
@@ -268,7 +268,7 @@
           },
           {
             "purpose": "s3_secret_access_key",
-            "path": "secret/data/dronefleet/s3",
+            "path": "secret/data/acmefleet/s3",
             "field": "secret_access_key",
             "env": "AWS_SECRET_ACCESS_KEY",
             "app_readable": true,
@@ -286,12 +286,12 @@
       "attempted": true,
       "changes": [
         {
-          "resource": "bucket proj-dronefleet-artifacts",
+          "resource": "bucket proj-acmefleet-artifacts",
           "action": "create",
           "destructive": false
         },
         {
-          "resource": "key proj-dronefleet-cikey",
+          "resource": "key proj-acmefleet-cikey",
           "action": "create",
           "destructive": false
         }
@@ -322,11 +322,11 @@
         },
         "region": "garage",
         "addressing": "path",
-        "key_name": "proj-dronefleet-cikey",
+        "key_name": "proj-acmefleet-cikey",
         "buckets": [
           {
             "purpose": "artifacts",
-            "name": "proj-dronefleet-artifacts",
+            "name": "proj-acmefleet-artifacts",
             "website": false,
             "website_url": null
           }
@@ -344,7 +344,7 @@
         "secret_refs": [
           {
             "purpose": "s3_access_key_id",
-            "path": "secret/data/dronefleet/s3",
+            "path": "secret/data/acmefleet/s3",
             "field": "access_key_id",
             "env": "AWS_ACCESS_KEY_ID",
             "app_readable": true,
@@ -352,7 +352,7 @@
           },
           {
             "purpose": "s3_secret_access_key",
-            "path": "secret/data/dronefleet/s3",
+            "path": "secret/data/acmefleet/s3",
             "field": "secret_access_key",
             "env": "AWS_SECRET_ACCESS_KEY",
             "app_readable": true,
@@ -361,7 +361,7 @@
         ],
         "operator_refs": [
           {
-            "path": "secret/proj-dronefleet/garage",
+            "path": "secret/proj-acmefleet/garage",
             "fields": [
               "access_key_id",
               "secret_access_key",
@@ -394,7 +394,7 @@
         "tier": "small",
         "count": 1,
         "tags": [
-          "proj-dronefleet-workload"
+          "proj-acmefleet-workload"
         ],
         "vmid": 100001,
         "ready": true,
@@ -414,14 +414,14 @@
             "user": "root"
           }
         },
-        "stack_dir": "/opt/compose/dronefleet-workload"
+        "stack_dir": "/opt/compose/acmefleet-workload"
       }
     },
     "expose": {
       "attempted": true,
       "changes": [
         {
-          "resource": "route dronefleet",
+          "resource": "route acmefleet",
           "action": "create",
           "destructive": false
         }
@@ -441,10 +441,10 @@
         "expose_redirect_uri_match"
       ],
       "data": {
-        "url": "https://dronefleet.platform.example.test",
-        "host": "dronefleet",
+        "url": "https://acmefleet.platform.example.test",
+        "host": "acmefleet",
         "endpoint": {
-          "host": "dronefleet.platform.example.test",
+          "host": "acmefleet.platform.example.test",
           "port": 443,
           "scope": "edge",
           "protocol": "https"

@@ -47,20 +47,25 @@ projects:
   - slug: dronefleet        # lowercase, hyphenated, <=20 chars (PF §4)
     vlan_id: 100            # integer, 100-254, sequential, never reused
     onboarding_date: "2024-06-01"   # ISO 8601 YYYY-MM-DD
-    status: active          # active | decommissioned (default active)
+    status: decommissioned  # active | decommissioned (default active)
+    decommissioned_date: "2026-12-13"   # their platform on the old throwaway host no longer exists
   - slug: mlvideo
     vlan_id: 101
     onboarding_date: "2024-06-14"
-    status: active
+    status: decommissioned
+    decommissioned_date: "2026-12-13"
   - slug: edge-sensors
     vlan_id: 102
     onboarding_date: "2024-07-02"
-    status: active
+    status: decommissioned
+    decommissioned_date: "2026-12-13"
   - slug: e2e-notes
     vlan_id: 103
     onboarding_date: "2026-12-01"
-    status: active
+    status: decommissioned
+    decommissioned_date: "2026-12-13"
   - slug: e2e-ledger
     vlan_id: 104
     onboarding_date: "2026-12-02"
-    status: active
+    status: decommissioned
+    decommissioned_date: "2026-12-13"

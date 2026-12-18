@@ -119,6 +119,11 @@
         - name: "Smoke | Put, get and delete an object from the control node (s3_smoke.py)"
           ansible.builtin.command:
             argv:
+              - sh
+              - -c
+              - >-
+                [ -t 0 ] && exec </dev/null; IFS= read -r S3_SECRET_ACCESS_KEY; export S3_SECRET_ACCESS_KEY;
+                exec "$0" "$@"
               - "{{ svc03_venv_python }}"
               - scripts/installer/s3_smoke.py
               - --endpoint
@@ -126,11 +131,13 @@
               - --bucket
               - "{{ garage_smoke_name }}"
               - roundtrip
+            stdin: |-
+              {{ ((garage_smoke_key.stdout | from_json).secretAccessKey)
+                 | default(undef('secret_missing: S3_SECRET_ACCESS_KEY is empty'), true) }}
           args:
             chdir: "{{ svc03_repo_root }}"
           environment:
             S3_ACCESS_KEY_ID: "{{ (garage_smoke_key.stdout | from_json).accessKeyId }}"
-            S3_SECRET_ACCESS_KEY: "{{ (garage_smoke_key.stdout | from_json).secretAccessKey }}"
           delegate_to: localhost
           register: garage_smoke_rt
           changed_when: false

@@ -62,6 +62,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "installer"))
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ROLES = _REPO_ROOT / "ansible" / "roles"
@@ -475,12 +478,14 @@ def test_preservation_oidc_secret_write_gate_nolog_and_token_in_exec_env():
     )
 
     argv_text = _argv_text(write)
-    # The token must travel in the delegated exec ENV via `BAO_TOKEN=`.
-    assert "BAO_TOKEN=" in argv_text, (
-        "the OpenBao token must be passed via the delegated docker-exec ENV "
-        "(`-e BAO_TOKEN=...`); found argv:\n"
+    # The token travels in the delegated exec ENV by name (`-e BAO_TOKEN`), its value on stdin, and the client
+    # secret as JSON on stdin (`kv put <path> -`), never on the argv (token-not-on-argv).
+    assert "BAO_TOKEN=" not in argv_text and "'BAO_TOKEN'" in argv_text, (
+        "the OpenBao token must be passed to the delegated docker exec by name (`-e BAO_TOKEN`); found argv:\n"
         f"{argv_text}"
     )
+    assert secret_stdin.reads_from_stdin(write, "BAO_TOKEN", "zop_bao_token"), "the token value must come from stdin"
+    assert "client_secret=" not in argv_text, f"the client secret must not be on the argv; found argv:\n{argv_text}"
     # The token must NOT appear as a bare argv `=` assignment of the admin token
     # or a top-level `token=` kv argument.
     assert "OPENBAO_ADMIN_TOKEN=" not in argv_text, (

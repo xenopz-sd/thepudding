@@ -155,7 +155,7 @@ def _load_read_view_ledger() -> dict:
 def _python_expected_ip() -> str:
     """Python mirror of HCL ``cidrhost("10.0.100.0/24", 10 + 0)`` via the shared
     reuse wrapper — the Python side of the host-IP cross-check."""
-    return consumer_db_host_ip(_VLAN_ID, _HOST_INDEX)  # "10.0.100.10"
+    return consumer_db_host_ip(_VLAN_ID, _HOST_INDEX, platform_index=0)  # "10.0.100.10"
 
 
 def _python_expected_hostname() -> str:
@@ -333,7 +333,7 @@ class TestConsumerDbProjectVlanCrossCheck:
         )
 
     def test_hcl_tag_is_project_postgres(self, db_container):
-        assert db_container.get("tags") == [f"proj-{_SLUG}-postgres"], (
+        assert db_container.get("tags") == [f"proj-{_SLUG}-postgres", "thepudding-n0"], (
             f"consumer DB tag must be ['proj-{_SLUG}-postgres'] (PF §4, Req 3.6); "
             f"got {db_container.get('tags')}"
         )

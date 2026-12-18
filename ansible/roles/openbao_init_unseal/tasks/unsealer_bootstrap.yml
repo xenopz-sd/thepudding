@@ -298,12 +298,16 @@
 - name: "Unsealer bootstrap — list enabled secrets engines (probe; tolerated, no change)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec']
-         + (['-e', 'BAO_TOKEN=' ~ openbao_unsealer_effective_token]
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec']
+         + (['-e', 'BAO_TOKEN']
             if (openbao_unsealer_effective_token | length > 0) else [])
          + [openbao_unsealer_container_name, openbao_bao_bin, 'secrets', 'list']
          + (['-tls-skip-verify'] if (openbao_unsealer_tls_skip_verify | bool) else [])
-         + ['-format=json'] }}
+         + ['-format=json']) }}
+    stdin: |-
+      {{ (openbao_unsealer_effective_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_unsealer_mounts
   check_mode: false
   changed_when: false
@@ -336,12 +340,16 @@
 - name: "Unsealer bootstrap — enable the Transit secrets engine (idempotent: tolerate already-enabled)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec']
-         + (['-e', 'BAO_TOKEN=' ~ openbao_unsealer_effective_token]
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec']
+         + (['-e', 'BAO_TOKEN']
             if (openbao_unsealer_effective_token | length > 0) else [])
          + [openbao_unsealer_container_name, openbao_bao_bin, 'secrets', 'enable']
          + (['-tls-skip-verify'] if (openbao_unsealer_tls_skip_verify | bool) else [])
-         + ['-path=' ~ openbao_transit_mount_path, 'transit'] }}
+         + ['-path=' ~ openbao_transit_mount_path, 'transit']) }}
+    stdin: |-
+      {{ (openbao_unsealer_effective_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_transit_enable
   # `bao secrets enable` errors if the path is ALREADY in use — that is the
   # idempotent no-op case, not a failure. Tolerate it; any OTHER non-zero rc is
@@ -364,13 +372,17 @@
 - name: "Unsealer bootstrap — create the Transit unseal key '{{ openbao_transit_key_name }}' (create-if-absent)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec']
-         + (['-e', 'BAO_TOKEN=' ~ openbao_unsealer_effective_token]
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec']
+         + (['-e', 'BAO_TOKEN']
             if (openbao_unsealer_effective_token | length > 0) else [])
          + [openbao_unsealer_container_name, openbao_bao_bin, 'write']
          + (['-tls-skip-verify'] if (openbao_unsealer_tls_skip_verify | bool) else [])
          + ['-f', openbao_transit_mount_path ~ '/keys/' ~ openbao_transit_key_name,
-            'type=' ~ openbao_transit_key_type] }}
+            'type=' ~ openbao_transit_key_type]) }}
+    stdin: |-
+      {{ (openbao_unsealer_effective_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_transit_key
   # `bao write -f transit/keys/<name>` is create-if-absent and does not rotate an
   # existing key, so rc==0 on both create and re-run; tolerate a benign
@@ -395,12 +407,16 @@
 # (the exec env carries the Root_Token).
 - name: "Unsealer bootstrap — write the openbao-seal scoped policy (encrypt/decrypt only, no_log)"
   ansible.builtin.command:
+    # The effective token is the first stdin line (read by the `sh -c` prefix), the policy HCL follows.
     argv: >-
-      {{ ['docker', 'exec', '-i', '-e', 'BAO_TOKEN=' ~ openbao_unsealer_effective_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_TOKEN',
           openbao_unsealer_container_name, openbao_bao_bin, 'policy', 'write']
          + (['-tls-skip-verify'] if (openbao_unsealer_tls_skip_verify | bool) else [])
-         + [openbao_seal_policy_name, '-'] }}
-    stdin: >-
+         + [openbao_seal_policy_name, '-']) }}
+    stdin: |-
+      {{ (openbao_unsealer_effective_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
       path "{{ openbao_transit_mount_path }}/encrypt/{{ openbao_transit_key_name }}" { capabilities = ["update"] }
       path "{{ openbao_transit_mount_path }}/decrypt/{{ openbao_transit_key_name }}" { capabilities = ["update"] }
   register: openbao_seal_policy_write
@@ -418,11 +434,15 @@
 - name: "Unsealer bootstrap — mint the periodic Bootstrap_Transit_Token (openbao-seal policy, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_unsealer_effective_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_unsealer_container_name, openbao_bao_bin, 'token', 'create']
          + (['-tls-skip-verify'] if (openbao_unsealer_tls_skip_verify | bool) else [])
          + ['-orphan', '-policy=' ~ openbao_seal_policy_name,
-            '-period=' ~ openbao_seal_token_period, '-field=token'] }}
+            '-period=' ~ openbao_seal_token_period, '-field=token']) }}
+    stdin: |-
+      {{ (openbao_unsealer_effective_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_seal_token_raw
   # READINESS-RETRY (fix-svc07-empty-transit-token-handoff, §5c). On a fresh
   # single-node Raft unsealer the token-create API can return rc==0 with an EMPTY
@@ -514,10 +534,14 @@
 - name: "Unsealer bootstrap — revoke the unsealer root token (bao token revoke -self, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ openbao_unsealer_effective_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           openbao_unsealer_container_name, openbao_bao_bin, 'token', 'revoke']
          + (['-tls-skip-verify'] if (openbao_unsealer_tls_skip_verify | bool) else [])
-         + ['-self'] }}
+         + ['-self']) }}
+    stdin: |-
+      {{ (openbao_unsealer_effective_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   register: openbao_unsealer_root_revoke
   changed_when: openbao_unsealer_root_revoke.rc == 0
   no_log: "{{ openbao_no_log }}"

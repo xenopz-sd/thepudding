@@ -877,7 +877,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"The access token is read from the {TOKEN_ENV_VAR} env var, never a flag."
     )
     parser.add_argument("--base-url", required=True, help="ZITADEL base URL, e.g. https://auth.platform.example.test")
-    parser.add_argument("--org", required=True, help="Organization name, e.g. proj-dronefleet")
+    parser.add_argument("--org", required=True, help="Organization name, e.g. proj-acmefleet")
     parser.add_argument("--project", required=True, help="Project name within the org")
     parser.add_argument("--app", required=True, help="OIDC application name")
     parser.add_argument("--redirect-uri", action="append", default=[], dest="redirect_uris",

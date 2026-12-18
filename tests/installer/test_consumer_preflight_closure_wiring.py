@@ -14,13 +14,15 @@ from pathlib import Path
 
 import pytest
 import yaml
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
+import sys  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 PREFLIGHT = REPO / "ansible" / "roles" / "consumer_preflight" / "tasks" / "main.yml"
 HELLO = REPO / "ansible" / "roles" / "hello_workload_deploy" / "tasks" / "main.yml"
 EXAMPLES = REPO / "docs" / "examples" / "consumer-manifests"
-ANSIBLE = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
-PYTHON = Path.home() / "venv" / "devinfra" / "bin" / "python"
+ANSIBLE = ansible_bin.path()
+PYTHON = Path(sys.executable)
 
 
 def _tasks(path: Path) -> list[dict]:
@@ -55,7 +57,7 @@ def test_no_role_implements_a_second_substitution_or_default():
 
 # --- Functional: run the real tasks -------------------------------------------------------------
 
-pytestmark_ansible = pytest.mark.skipif(not ANSIBLE.exists(), reason="ansible-playbook is not in the venv")
+pytestmark_ansible = ansible_bin.needs_ansible
 
 
 def _play(tmp_path: Path, tasks: list[dict], extra_vars: dict) -> subprocess.CompletedProcess:
@@ -180,7 +182,8 @@ def test_the_real_deploy_tasks_read_the_effective_manifest(tmp_path):
     playbook.write_text(yaml.safe_dump(play), encoding="utf-8")
     proc = subprocess.run(
         [str(ANSIBLE), "-i", "localhost,", str(playbook), "-e",
-         json.dumps({"hello_workload_manifest_path": str(manifest), "hello_workload_cluster_env_path": str(env)})],
+         json.dumps({"hello_workload_manifest_path": str(manifest), "hello_workload_cluster_env_path": str(env),
+                     "hello_workload_python": str(PYTHON)})],
         capture_output=True, text=True, cwd=tmp_path, check=False,
         env={**os.environ, "ANSIBLE_NOCOLOR": "1", "ANSIBLE_LOCALHOST_WARNING": "False"},
     )
@@ -216,6 +219,7 @@ def _repo(tmp_path: Path, installed: tuple[str, ...]) -> Path:
     (root / "scripts").symlink_to(REPO / "scripts")
     for node in installed:
         (root / "ansible" / "inventory" / f"{INVENTORY[node]}.generated.yml").write_text("all: {}\n")
+        (root / "ansible" / "inventory" / f"{INVENTORY[node]}.installed.json").write_text("{}\n")
     return root
 
 
@@ -252,7 +256,7 @@ def test_a_missing_service_names_the_install_command(tmp_path):  # AT-DEG04, AT-
     assert "Nothing was provisioned" in out
 
 
-@pytest.mark.skipif(not ANSIBLE.exists(), reason="ansible-playbook is not in the venv")
+@ansible_bin.needs_ansible
 def test_every_missing_service_is_reported_in_install_order(tmp_path):  # AT-D02
     proc = _closure(tmp_path, STORAGE, installed=(), openbao=SKIPPED)
     out = (proc.stdout + proc.stderr).replace("\\n", "\n")

@@ -76,11 +76,11 @@ existing callers keep every pre-existing key unchanged; `app_type` and
 <!-- doctest: display-only -->
 ```json
 {
-  "org":     { "name": "proj-dronefleet", "id": "<org-id>", "created": true },
-  "project": { "name": "dronefleet", "id": "<project-id>", "created": true },
+  "org":     { "name": "proj-acmefleet", "id": "<org-id>", "created": true },
+  "project": { "name": "acmefleet", "id": "<project-id>", "created": true },
   "roles_created": ["admin", "member", "viewer"],
   "oidc_app": {
-    "app_name": "dronefleet-spa",
+    "app_name": "acmefleet-spa",
     "app_type": "spa",
     "auth_method": "none",
     "client_id": "<client-id>",
@@ -134,11 +134,11 @@ Each `zop_app_registrations` entry (an **App_Registration**):
 <!-- doctest: display-only -->
 ```yaml
 zop_app_registrations:
-  - name: "dronefleet-spa"          # unique within the project
+  - name: "acmefleet-spa"          # unique within the project
     app_type: spa                   # spa | web | api
     auth_method: none               # optional; derived from app_type when omitted
-    redirect_uris: ["https://dronefleet.platform.example.test/callback"]
-  - name: "dronefleet-api"
+    redirect_uris: ["https://acmefleet.platform.example.test/callback"]
+  - name: "acmefleet-api"
     app_type: api
     auth_method: jwt
     redirect_uris: []               # resource servers have no redirect URIs
@@ -170,7 +170,7 @@ The token is read from OpenBao by default (auto-minted at ZITADEL first-init); n
 <!-- cwd: . -->
 ```bash
 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
-  ansible/playbooks/zitadel-org-provision.yml -e zop_project_slug=dronefleet
+  ansible/playbooks/zitadel-org-provision.yml -e zop_project_slug=acmefleet
 ```
 
 ### Two-client onboarding (SPA + API in one run)
@@ -182,13 +182,13 @@ Supply a `zop_app_registrations` list (here via an extra-vars file):
 ```bash
 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
   ansible/playbooks/zitadel-org-provision.yml \
-  -e zop_project_slug=dronefleet \
-  -e @onboard-dronefleet-two-client.yml
+  -e zop_project_slug=acmefleet \
+  -e @onboard-acmefleet-two-client.yml
 ```
 
-Both apps land in the **same** org `proj-dronefleet` and project `dronefleet`.
+Both apps land in the **same** org `proj-acmefleet` and project `acmefleet`.
 The API client's secret is written to
-`secret/proj-dronefleet/zitadel/oidc/dronefleet-api`; the SPA writes **nothing**
+`secret/proj-acmefleet/zitadel/oidc/acmefleet-api`; the SPA writes **nothing**
 (no secret). A re-run is a no-op success (already-exists).
 
 > Full provision-then-test walkthrough (stand ZITADEL up from nothing, then run

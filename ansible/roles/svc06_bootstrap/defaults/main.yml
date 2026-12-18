@@ -26,7 +26,7 @@ svc06_bootstrap_org_slug: "svc06-smoke"
 # empty password -> SQLSTATE 28P01; see fix-svc06-zitadel-db-app-password-mismatch.)
 # Override to "" ONLY for a deliberate dev/offline run with an explicit
 # zitadel_db_password_override.
-svc06_openbao_addr: "10.0.20.10"
+svc06_openbao_addr: "{{ platform_net_prefix }}.20.10"
 
 # Org-provision reachability path selector.
 #
@@ -55,4 +55,4 @@ svc06_openbao_addr: "10.0.20.10"
 svc06_org_provision_via_traefik: false
 svc06_zitadel_dev_guest_host: >-
   {{ '' if (svc06_org_provision_via_traefik | default(false) | bool)
-     else ('10.0.20.' ~ (10 + (svc06_zitadel_host_index | default(5) | int))) }}
+     else ((platform_net_prefix) ~ '.20.' ~ (10 + (svc06_zitadel_host_index | default(5) | int))) }}

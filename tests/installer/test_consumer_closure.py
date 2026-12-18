@@ -122,7 +122,7 @@ def test_closure_for_each_block_and_all_blocks():  # AT-D02
         ("schema_version: 2\nslug: a\n", []),
     ]:
         assert nodes(effective(text), environment="prod") == expected, text
-    full = effective((EXAMPLES / "full-dronefleet.yml").read_text(encoding="utf-8"))
+    full = effective((EXAMPLES / "full-acmefleet.yml").read_text(encoding="utf-8"))
     order = nodes(full, environment="prod")
     assert set(order) == {"platform-foundation", "SVC-07", "SVC-09", "SVC-06", "SVC-03"}
     assert len(order) == len(set(order))  # each once

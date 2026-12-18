@@ -15,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+from _orchestrator_prestep import phase_tasks  # noqa: E402  (platform-address-plan R5 pre-step)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ORCHESTRATOR = _REPO_ROOT / "ansible" / "playbooks" / "svc-01-bootstrap.yml"
@@ -65,7 +66,10 @@ def _module_names(t: dict) -> set[str]:
 def _play() -> dict:
     plays = _load_plays(_ORCHESTRATOR)
     assert len(plays) == 1, f"svc-01-bootstrap.yml must be a single-play orchestrator; found {len(plays)}"
-    return plays[0]
+    play = dict(plays[0])
+    # The platform_address pre-step (no platform_domain: SVC-01 names no domain) comes first and is not a phase.
+    play["tasks"] = phase_tasks(play.get("tasks"), domain=False)
+    return play
 
 
 def _all_tasks() -> list[dict]:

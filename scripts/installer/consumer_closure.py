@@ -228,11 +228,19 @@ def install_command(
     return " ".join(parts)
 
 
+def completion_marker(evidence_path: str) -> str:
+    """The completion marker beside a generated inventory (the ``install_marker`` role): ``<service>.installed.json``. Only the marker
+    means the install finished; the inventory alone means it started."""
+    if not evidence_path.endswith(".generated.yml"):
+        raise ClosureError(f"{evidence_path} is not a generated inventory path")
+    return evidence_path[: -len(".generated.yml")] + ".installed.json"
+
+
 def _check_text(node: Mapping[str, Any]) -> str:
-    """What was probed, worded for the failure: the evidence is absent."""
+    """What was probed, worded for the failure: the completion marker is absent."""
     evidence = node["evidence"]
     if evidence["type"] == "file":
-        return f"generated inventory {evidence['path']} is absent"
+        return f"completion marker {completion_marker(evidence['path'])} is absent - the install did not finish"
     return f"{evidence['check']}: not found"
 
 

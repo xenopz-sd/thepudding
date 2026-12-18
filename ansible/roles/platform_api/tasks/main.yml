@@ -27,7 +27,7 @@
 # ansible/playbooks/platform-bootstrap.yml; this role's phase-specific vars
 # (platform_api_tf_root, platform_api_cluster_env_helper, platform_api_tf_env,
 # ...) live in defaults/main.yml. NO secret value ever lives in this file — the
-# token is resolved no_log and only ever travels through platform_api_tf_env.
+# token is resolved no_log and only ever travels on stdin (platform_api_tf_proxmox_api_token).
 
 # ============================================================ #
 # Step 1 — terraform@pve token precondition (Req 4.2,          #
@@ -220,10 +220,18 @@
 - name: "Api | terraform init (local backend)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - init
       - -input=false
       - -reconfigure
+    stdin: |-
+      {{ (platform_api_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ platform_repo_root }}/{{ platform_api_tf_root }}"
   environment: "{{ platform_api_tf_env }}"
@@ -239,6 +247,11 @@
 - name: "Api | terraform init (GitLab HTTP backend)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - init
       - -input=false
@@ -247,10 +260,14 @@
       - "-backend-config=lock_address={{ platform_api_gitlab_state_address }}/lock"
       - "-backend-config=unlock_address={{ platform_api_gitlab_state_address }}/lock"
       - -backend-config=username=gitlab-ci-token
-      - "-backend-config=password={{ platform_api_ci_job_token }}"
+      - -backend-config=/dev/stdin
       - -backend-config=lock_method=POST
       - -backend-config=unlock_method=DELETE
       - -backend-config=retry_wait_min=5
+    stdin: |-
+      {{ (platform_api_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
+      password = {{ platform_api_ci_job_token | to_json }}
   args:
     chdir: "{{ platform_repo_root }}/{{ platform_api_tf_root }}"
   environment: "{{ platform_api_tf_env }}"
@@ -278,10 +295,18 @@
 - name: "Api | terraform apply (SDN VLAN fabric, non-interactive)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - apply
       - -input=false
       - -auto-approve
+    stdin: |-
+      {{ (platform_api_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ platform_repo_root }}/{{ platform_api_tf_root }}"
   environment: "{{ platform_api_tf_env }}"

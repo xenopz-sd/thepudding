@@ -1,0 +1,7 @@
+---
+# defaults/main.yml — platform_address
+#
+# The interpreter and the repository root the cluster env helper runs with, on the
+# controller. Overridable for tests and for a clone with its venv elsewhere.
+platform_address_python: "{{ lookup('ansible.builtin.env', 'HOME') }}/venv/devinfra/bin/python"
+platform_address_repo_root: "{{ playbook_dir | dirname | dirname }}"

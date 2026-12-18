@@ -26,6 +26,21 @@
 # task (failed_when:false) — the rc is the signal and the assert HALTS unless
 # rc==0. Mirrors svc01_clean_slate / svc07_clean_slate (testing-strategy.md
 # "Agent Live-Test Authorization").
+- name: "Clean-Slate | The OpenBao primary resolves from the controller's platform index (fail closed)"
+  ansible.builtin.assert:
+    that:
+      - controller.platform_net_prefix is defined
+      - controller.platform_index is defined
+      - controller.platform_net_prefix == ('10.' ~ (controller.platform_index | int))
+      - platform_net_prefix is not defined or platform_net_prefix == controller.platform_net_prefix
+    fail_msg: >-
+      platform_index_unresolved: consumer_clean_slate delegates to the OpenBao primary 10.<N>.20.10, and N is
+      read from the controller (hostvars['localhost']), but the controller has no platform index
+      (controller facts: {{ controller.keys() | select('match', '^platform_') | list }}). Remedy: run the play on
+      localhost and import the platform_address role first. Nothing was changed.
+    quiet: true
+  vars:
+    controller: "{{ hostvars['localhost'] }}"
 - name: "Clean-Slate | Consult the throwaway-cluster authorization guard (Agent_Live_Run only)"
   ansible.builtin.command:
     argv:
@@ -164,6 +179,39 @@
               | first | default('') | trim)) }}
   no_log: true
   changed_when: false
+# === What this teardown has to reverse (AC-12 run 3, 2026-12-16) ===========================================
+# A teardown must clean up whatever an apply left, also after an apply that stopped early. teardown_scope.py reads the
+# platform's own evidence (the completion and start markers of fix MR !264, the generated inventories, the registry, the
+# project's local Terraform state; read-only, at most a TCP connect to port 22): a step whose platform service was never
+# installed, or is partially installed with a guest that does not answer, has nothing of the project to remove and is
+# skipped with its reason. An installed service is always torn down: unreachable stays a failure in strict mode.
+- name: "Clean-Slate | Decide what to reverse from the platform's evidence (teardown_scope, read-only)"
+  ansible.builtin.command:
+    argv:
+      - "{{ consumer_venv_python }}"
+      - "{{ consumer_repo_root }}/scripts/installer/teardown_scope.py"
+      - --repo-root
+      - "{{ consumer_repo_root }}"
+      - --slug
+      - "{{ project_slug }}"
+      - --manifest
+      - "{{ consumer_repo_root }}/{{ consumer_manifest_path }}"
+      - --db-vmid
+      - "{{ consumer_svc01_vmid | int }}"
+      - --ssh-port
+      - "{{ consumer_cs_scope_ssh_port | int }}"
+  register: consumer_cs_scope_run
+  changed_when: false
+- name: "Clean-Slate | Bind the teardown scope"
+  ansible.builtin.set_fact:
+    consumer_cs_scope: "{{ (consumer_cs_scope_run.stdout | from_json).steps }}"
+  changed_when: false
+- name: "Clean-Slate | INFO — what is reversed and what is skipped"
+  ansible.builtin.debug:
+    msg: "{{ item.key }}: {{ item.value.action }} ({{ item.value.reason }})"
+  loop: "{{ consumer_cs_scope | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
 # === WS-C4 (ADR-0023): remove the per-org user-manager identity (teardown parity) =========
 # The onboarding mints a per-org ORG_USER_MANAGER machine user + a PAT in OpenBao. Its OWN
 # reversal path is the zitadel-user-provision.yml playbook (zup_action=teardown): it deletes the
@@ -174,10 +222,15 @@
 - name: "Clean-Slate | Compose the user-manager identity teardown (zitadel-user-provision, ADR-0023)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - ansible/inventory/localhost.yml
       - ansible/playbooks/zitadel-user-provision.yml
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - zup_action=teardown
       - -e
@@ -186,27 +239,25 @@
       - "zup_openbao_addr={{ openbao_addr }}"
       - -e
       - "zup_platform_domain={{ consumer_platform_domain | default('platform.example.test') }}"
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (consumer_openbao_admin_token) | default('', true) }}
   args:
     chdir: "{{ consumer_repo_root }}"
-  environment:
-    OPENBAO_ADMIN_TOKEN: "{{ consumer_openbao_admin_token }}"
   no_log: true
   register: consumer_cs_usermgr_run
   changed_when: "(consumer_cs_usermgr_run.stdout | default('')) is search('changed=[1-9]')"
-  failed_when:
-    - consumer_cs_usermgr_run.rc != 0
-    - consumer_cs_usermgr_teardown_strict | bool
+  failed_when: false  # judged below, with a redacted summary of the hidden output
   when:
     - consumer_manifest.sso is defined
     - (openbao_addr | default('') | trim) | length > 0
-- name: "Clean-Slate | WARN — user-manager identity teardown did not complete (non-strict mode)"
-  ansible.builtin.debug:
-    msg: >-
-      WARN: the user-manager identity teardown for '{{ project_slug }}' exited
-      {{ consumer_cs_usermgr_run.rc | default('?') }}. The ZITADEL machine user and/or the OpenBao secret
-      secret/proj-{{ project_slug }}/zitadel/usermgr may remain. Re-run
-      ansible/playbooks/zitadel-user-provision.yml -e zup_action=teardown -e zup_project_slug={{ project_slug }}
-      when ZITADEL and OpenBao are reachable.
+    - consumer_cs_scope.usermgr.action == 'run'
+- name: "Clean-Slate | Summarise a failed user-manager identity teardown (redacted)"
+  ansible.builtin.include_tasks: child_failure.yml
+  vars:
+    consumer_cs_child_run: "{{ consumer_cs_usermgr_run }}"
+    consumer_cs_child_what: "user-manager identity teardown (zitadel-user-provision)"
+    consumer_cs_child_strict: "{{ consumer_cs_usermgr_teardown_strict | bool }}"
   when:
     - consumer_cs_usermgr_run is defined
     - not (consumer_cs_usermgr_run.skipped | default(false))
@@ -220,10 +271,15 @@
 - name: "Clean-Slate | Compose the SSO organization teardown (zitadel-org-provision, teardown)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - ansible/inventory/localhost.yml
       - ansible/playbooks/zitadel-org-provision.yml
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - zop_action=teardown
       - -e
@@ -234,26 +290,25 @@
       - "zop_platform_domain={{ consumer_platform_domain | default('platform.example.test') }}"
       - -e
       - "{{ {'zop_org_name': consumer_manifest.sso.org_name | default('proj-' ~ project_slug)} | to_json }}"
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (consumer_openbao_admin_token) | default('', true) }}
   args:
     chdir: "{{ consumer_repo_root }}"
-  environment:
-    OPENBAO_ADMIN_TOKEN: "{{ consumer_openbao_admin_token }}"
   no_log: true
   register: consumer_cs_org_run
   changed_when: "(consumer_cs_org_run.stdout | default('')) is search('changed=[1-9]')"
-  failed_when:
-    - consumer_cs_org_run.rc != 0
-    - consumer_cs_org_teardown_strict | bool
+  failed_when: false  # judged below, with a redacted summary of the hidden output
   when:
     - consumer_manifest.sso is defined
     - (openbao_addr | default('') | trim) | length > 0
-- name: "Clean-Slate | WARN — SSO organization teardown did not complete (non-strict mode)"
-  ansible.builtin.debug:
-    msg: >-
-      WARN: the SSO organization teardown for '{{ project_slug }}' exited {{ consumer_cs_org_run.rc | default('?') }}.
-      The ZITADEL org and/or secret/proj-{{ project_slug }}/zitadel/oidc/* may remain. Re-run
-      ansible/playbooks/zitadel-org-provision.yml -e zop_action=teardown -e zop_project_slug={{ project_slug }}
-      when ZITADEL and OpenBao are reachable.
+    - consumer_cs_scope.org.action == 'run'
+- name: "Clean-Slate | Summarise a failed SSO organization teardown (redacted)"
+  ansible.builtin.include_tasks: child_failure.yml
+  vars:
+    consumer_cs_child_run: "{{ consumer_cs_org_run }}"
+    consumer_cs_child_what: "SSO organization teardown (zitadel-org-provision)"
+    consumer_cs_child_strict: "{{ consumer_cs_org_teardown_strict | bool }}"
   when:
     - consumer_cs_org_run is defined
     - not (consumer_cs_org_run.skipped | default(false))
@@ -267,10 +322,15 @@
 - name: "Clean-Slate | Compose the object-storage teardown (garage-bucket-provision, teardown)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - "{{ consumer_svc03_inventory }}"
       - "{{ consumer_garage_bucket_provision_playbook }}"
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - garage_bp_action=teardown
       - -e
@@ -279,45 +339,36 @@
       - "{{ {'bucket_purposes': consumer_manifest.object_storage.buckets} | to_json }}"
       - -e
       - "cluster_env_file={{ cluster_env_file }}"
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (consumer_openbao_admin_token) | default('', true) }}
   args:
     chdir: "{{ consumer_repo_root }}"
-  environment:
-    OPENBAO_ADMIN_TOKEN: "{{ consumer_openbao_admin_token }}"
   no_log: true
   register: consumer_cs_object_storage_run
   changed_when: "(consumer_cs_object_storage_run.stdout | default('')) is search('changed=[1-9]')"
   failed_when: false
-  when: consumer_manifest.object_storage is defined
-
-- name: "Clean-Slate | Fail (strict) with the teardown's output tail when the object-storage teardown failed"
-  ansible.builtin.fail:
-    msg: >-
-      The object-storage teardown for '{{ project_slug }}' failed (rc {{ consumer_cs_object_storage_run.rc }}).
-      Last output: {{ (consumer_cs_object_storage_run.stdout | default('')).splitlines()[-30:] | join(' | ') }}
   when:
     - consumer_manifest.object_storage is defined
-    - (consumer_cs_object_storage_run.rc | default(0)) != 0
-    - consumer_cs_object_storage_teardown_strict | bool
+    - consumer_cs_scope.object_storage.action == 'run'
 
-- name: "Clean-Slate | WARN — object-storage teardown did not complete (non-strict mode)"
-  ansible.builtin.debug:
-    msg: >-
-      WARN: the object-storage teardown for '{{ project_slug }}' exited
-      {{ consumer_cs_object_storage_run.rc | default('?') }}. Buckets proj-{{ project_slug }}-*, the key
-      proj-{{ project_slug }}-cikey and secret/proj-{{ project_slug }}/garage may remain. Re-run
-      ansible/playbooks/garage-bucket-provision.yml -e garage_bp_action=teardown -e project_slug={{ project_slug }}
-      when SVC-03 and OpenBao are reachable.
+- name: "Clean-Slate | Summarise a failed object-storage teardown (redacted)"
+  ansible.builtin.include_tasks: child_failure.yml
+  vars:
+    consumer_cs_child_run: "{{ consumer_cs_object_storage_run }}"
+    consumer_cs_child_what: "object-storage teardown (garage-bucket-provision)"
+    consumer_cs_child_strict: "{{ consumer_cs_object_storage_teardown_strict | bool }}"
   when:
-    - consumer_manifest.object_storage is defined
+    - consumer_cs_object_storage_run is defined
+    - not (consumer_cs_object_storage_run.skipped | default(false))
     - (consumer_cs_object_storage_run.rc | default(0)) != 0
-    - not (consumer_cs_object_storage_teardown_strict | bool)
 
 # === manifest-apply-entrypoint AP-CS-03: remove what apply adds beyond the onboarders ==========================
 # Apply bridges the S3 key and the OIDC client secrets into secret/<slug>/ and keeps the AppRole files in the
 # control-node directory. The onboarders' own reversal does not know these, so this role removes them, in the same
 # change that added them (teardown parity, AP-CS-04). Each removal is idempotent: an absent item is fine.
 # The registry row, the ledger rows, the slice and the manifest stay (Req 7.7). The admin token is the one
-# resolved above and travels by NAME (`-e BAO_TOKEN`, value in `environment:`), never on an argv.
+# resolved above and travels by NAME (`-e BAO_TOKEN`, value on stdin), never on an argv or in `environment:`.
 - name: "Clean-Slate | Assert project_slug is a plain slug before removing paths and records"
   ansible.builtin.assert:
     that:
@@ -331,16 +382,20 @@
          else ((consumer_cs_env_slurp.content | b64decode) is search(consumer_cs_tls_optin_regex)) }}
   no_log: true
   changed_when: false
-  when: (openbao_addr | default('') | trim) | length > 0
+  when:
+    - (openbao_addr | default('') | trim) | length > 0
+    - consumer_cs_scope.openbao.action == 'run'
 - name: "Clean-Slate | List the bridged oidc records (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_cs_bridge_container, 'bao', 'kv', 'list']
          + (['-tls-skip-verify'] if (consumer_cs_tls_self_signed | bool) else [])
-         + ['-format=json', 'secret/' ~ project_slug ~ '/oidc'] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+         + ['-format=json', 'secret/' ~ project_slug ~ '/oidc']) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_cs_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_cs_bridge_connection }}"
@@ -353,15 +408,18 @@
   when:
     - (openbao_addr | default('') | trim) | length > 0
     - (consumer_openbao_admin_token | default('')) | length > 0
+    - consumer_cs_scope.openbao.action == 'run'
 - name: "Clean-Slate | Remove the bridged s3, oidc and db records"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_cs_bridge_container, 'bao', 'kv', 'metadata', 'delete']
          + (['-tls-skip-verify'] if (consumer_cs_tls_self_signed | bool) else [])
-         + [item] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+         + [item]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_cs_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_cs_bridge_connection }}"
@@ -376,14 +434,23 @@
   loop: "{{ ['secret/' ~ project_slug ~ '/s3', 'secret/' ~ project_slug ~ '/db'] + consumer_cs_oidc_records }}"
   loop_control:
     label: "{{ item }}"
-  changed_when: true
+  register: consumer_cs_bridged_removed
+  changed_when: (consumer_cs_bridged_removed.rc | default(1)) == 0
+  # Not there is already removed (consumer_cs_teardown_absent_pattern); any other error fails.
+  failed_when:
+    - (consumer_cs_bridged_removed.rc | default(1)) != 0
+    - >-
+      ((consumer_cs_bridged_removed.stderr | default('')) ~ ' ' ~ (consumer_cs_bridged_removed.stdout | default('')))
+      is not search(consumer_cs_teardown_absent_pattern)
   no_log: true
   when:
     - (openbao_addr | default('') | trim) | length > 0
     - (consumer_openbao_admin_token | default('')) | length > 0
+    - consumer_cs_scope.openbao.action == 'run'
 - name: "Clean-Slate | Revoke the refresh token and remove the refresh policy and token role"
   when:
     - (openbao_addr | default('') | trim) | length > 0
+    - consumer_cs_scope.openbao.action == 'run'
   block:
     - name: "Clean-Slate | Read the refresh token file (no_log)"
       ansible.builtin.slurp:
@@ -394,11 +461,13 @@
     - name: "Clean-Slate | Revoke the refresh token with itself (revoke-self, no admin grant needed, no_log)"
       ansible.builtin.command:
         argv: >-
-          {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+             ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
               consumer_cs_bridge_container, 'bao', 'token', 'revoke', '-self']
-             + (['-tls-skip-verify'] if (consumer_cs_tls_self_signed | default(false) | bool) else []) }}
-      environment:
-        BAO_TOKEN: "{{ consumer_cs_refresh_token.content | default('') | b64decode | trim }}"
+             + (['-tls-skip-verify'] if (consumer_cs_tls_self_signed | default(false) | bool) else [])) }}
+        stdin: |-
+          {{ (consumer_cs_refresh_token.content | default('') | b64decode | trim)
+             | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
       delegate_to: "{{ consumer_cs_openbao_primary_host }}"
       vars:
         ansible_connection: "{{ consumer_cs_bridge_connection }}"
@@ -411,13 +480,15 @@
     - name: "Clean-Slate | Delete the refresh token role and policy (admin token, idempotent, no_log)"
       ansible.builtin.command:
         argv: >-
-          {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+             ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
               consumer_cs_bridge_container, 'bao']
              + item
              + (['-tls-skip-verify'] if (consumer_cs_tls_self_signed | default(false) | bool) else [])
-             + [] }}
-      environment:
-        BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+             + []) }}
+        stdin: |-
+          {{ (consumer_openbao_admin_token)
+             | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
       delegate_to: "{{ consumer_cs_openbao_primary_host }}"
       vars:
         ansible_connection: "{{ consumer_cs_bridge_connection }}"
@@ -439,6 +510,7 @@
     path: "{{ consumer_repo_root }}/infra/projects/{{ project_slug }}/consumer-handoff.yml"
     state: absent
 - name: "Clean-Slate | Remove the route fragment"
+  when: consumer_cs_scope.route.action in ['run', 'not_declared']
   block:
     - name: "Clean-Slate | Remove the route fragment from the Traefik guest (idempotent)"
       ansible.builtin.include_role:
@@ -465,6 +537,7 @@
   when:
     - (consumer_manifest.secrets is defined) or (consumer_manifest.database is defined)
     - (openbao_addr | default('') | trim) | length > 0
+    - consumer_cs_scope.openbao.action == 'run'
   block:
     - name: "Clean-Slate | Compose the Workload_AppRole teardown (openbao_workload_approle, teardown)"
       ansible.builtin.include_role:
@@ -522,7 +595,9 @@
   when: not (consumer_workload_enabled | bool)
 
 - name: "Clean-Slate | Workload teardown (compose terraform_clean_slate via clean-slate.yml)"
-  when: consumer_workload_enabled | bool
+  when:
+    - consumer_workload_enabled | bool
+    - consumer_cs_scope.workload.action == 'run'
   block:
     # Fail-closed: the reset delegates to clean-slate.yml against the Proxmox-host
     # inventory (runs `pct` on the node). Assert the host address BEFORE any
@@ -714,7 +789,9 @@
       {{ lookup('ansible.builtin.file', consumer_repo_root ~ '/' ~ consumer_generated_inventory, errors='ignore')
          | default('', true) }}
   changed_when: false
-  when: consumer_manifest.database is defined
+  when:
+    - consumer_manifest.database is defined
+    - consumer_cs_scope.db.action == 'run'
 - name: "Clean-Slate | Assert a concrete DB VMID is known before tearing the DB down"
   ansible.builtin.assert:
     that:
@@ -725,7 +802,9 @@
       vlan_id * 1000 + the DB's host index). Nothing was destroyed.
     success_msg: "DB VMID {{ consumer_svc01_vmid_effective }} resolved for the teardown."
     quiet: true
-  when: consumer_manifest.database is defined
+  when:
+    - consumer_manifest.database is defined
+    - consumer_cs_scope.db.action == 'run'
 - name: "Clean-Slate | Compose svc-01-bootstrap.yml clean-slate for the per-project DB (ADR-0011)"
   ansible.builtin.command:
     argv:
@@ -739,6 +818,8 @@
       - "clean_slate_confirm={{ clean_slate_confirm | default('') }}"
       - -e
       - "cluster_env_file={{ cluster_env_file }}"
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - "project_slug={{ project_slug }}"
       - -e
@@ -759,6 +840,7 @@
   when:
     - consumer_manifest.database is defined
     - consumer_vlan_id is defined
+    - consumer_cs_scope.db.action == 'run'
 
 # === The project DB's credential record (clean per-slug reset) =======================================
 # secret/proj-<slug>/postgres holds the passwords of the project's OWN DB instance, whose destroy this flow composes
@@ -767,35 +849,94 @@
 - name: "Clean-Slate | Remove the project DB's credential record (after the DB was destroyed, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_cs_bridge_container, 'bao', 'kv', 'metadata', 'delete']
          + (['-tls-skip-verify'] if (consumer_cs_tls_self_signed | default(false) | bool) else [])
-         + ['secret/proj-' ~ project_slug ~ '/postgres'] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+         + ['secret/proj-' ~ project_slug ~ '/postgres']) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_cs_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_cs_bridge_connection }}"
     ansible_user: root
     ansible_python_interpreter: /usr/bin/python3
-  changed_when: true
+  register: consumer_cs_db_record_removed
+  changed_when: (consumer_cs_db_record_removed.rc | default(1)) == 0
+  failed_when:
+    - (consumer_cs_db_record_removed.rc | default(1)) != 0
+    - >-
+      ((consumer_cs_db_record_removed.stderr | default(''))
+       ~ ' ' ~ (consumer_cs_db_record_removed.stdout | default('')))
+      is not search(consumer_cs_teardown_absent_pattern)
   no_log: true
   when:
     - consumer_manifest.database is defined
     - (openbao_addr | default('') | trim) | length > 0
     - (consumer_openbao_admin_token | default('')) | length > 0
+    - consumer_cs_scope.openbao.action == 'run'
 
+# === The project's own KV tree: every record under secret/proj-<slug>/, all versions ===
+# Whatever wrote it (apply, or the notes example's deploy: `first-user`), it belongs to the project and goes with it.
+# A slug that would name a shared platform tree (`shared`, `shared-*`) is refused before anything runs.
+- name: "Clean-Slate | Refuse a slug that names a shared platform tree before removing the project's KV tree"
+  ansible.builtin.assert:
+    that:
+      - project_slug is match('^[a-z0-9]+(-[a-z0-9]+)*$')
+      - project_slug is not match('^shared(-|$)')
+    fail_msg: >-
+      project_kv_tree_refused: '{{ project_slug }}' would name secret/proj-{{ project_slug }}/, a shared platform tree
+      (secret/proj-shared-*). Nothing was removed.
+    quiet: true
+  when:
+    - (openbao_addr | default('') | trim) | length > 0
+    - consumer_cs_scope.openbao.action == 'run'
+- name: "Clean-Slate | Remove every record under the project's KV tree secret/proj-<slug>/ (all versions)"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+          consumer_cs_bridge_container, 'sh', '-c', consumer_cs_project_tree_purge_script, 'purge',
+          'secret/proj-' ~ project_slug]
+         + (['-tls-skip-verify'] if (consumer_cs_tls_self_signed | default(false) | bool) else [])) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+  delegate_to: "{{ consumer_cs_openbao_primary_host }}"
+  vars:
+    ansible_connection: "{{ consumer_cs_bridge_connection }}"
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+  register: consumer_cs_project_tree_removed
+  changed_when: "'deleted ' in (consumer_cs_project_tree_removed.stdout | default(''))"
+  no_log: true
+  when:
+    - (openbao_addr | default('') | trim) | length > 0
+    - (consumer_openbao_admin_token | default('')) | length > 0
+    - consumer_cs_scope.openbao.action == 'run'
+- name: "Clean-Slate | INFO — the records removed from secret/proj-<slug>/ (names only)"
+  ansible.builtin.debug:
+    msg: >-
+      {{ (consumer_cs_project_tree_removed.stdout | default('')).splitlines()
+         | select('match', '^deleted secret/proj-') | list
+         or ['nothing left under secret/proj-' ~ project_slug ~ '/'] }}
+  when:
+    - consumer_cs_project_tree_removed is defined
+    - not (consumer_cs_project_tree_removed.skipped | default(false))
 # === Residue gate: nothing of the slug is left in OpenBao (clean per-slug reset, e2e precondition 5) ====
 # Read-only. Every listed path must be absent; a denied read fails closed. The ZITADEL org and the buckets are gated by
 # their own teardowns above.
 - name: "Clean-Slate | Read back what the slug may have left in OpenBao (read-only, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_cs_bridge_container, 'bao'] + item.cmd
-         + (['-tls-skip-verify'] if (consumer_cs_tls_self_signed | default(false) | bool) else []) + [item.target] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+         + (['-tls-skip-verify'] if (consumer_cs_tls_self_signed | default(false) | bool) else []) + [item.target]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_cs_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_cs_bridge_connection }}"
@@ -817,6 +958,7 @@
   when:
     - (openbao_addr | default('') | trim) | length > 0
     - (consumer_openbao_admin_token | default('')) | length > 0
+    - consumer_cs_scope.openbao.action == 'run'
 - name: "Clean-Slate | GATE — no OpenBao residue of the slug (a denied read fails closed)"
   ansible.builtin.assert:
     that:
@@ -866,11 +1008,25 @@
 - name: "Clean-Slate | Compose the workload line for the baseline report"
   ansible.builtin.set_fact:
     consumer_workload_report: >-
-      {{ 'destroyed (terraform_clean_slate)'
+      {{ ('destroyed (terraform_clean_slate)' if consumer_cs_scope.workload.action == 'run'
+          else ('skipped: ' ~ consumer_cs_scope.workload.reason))
          if (consumer_workload_enabled | default(false) | bool)
          else 'n/a (no workload declared)' }}
   changed_when: false
 
+- name: "Clean-Slate | Compose the step lines for the baseline report"
+  ansible.builtin.set_fact:
+    consumer_cs_report:
+      db: >-
+        {{ 'destroyed (via the DB own clean-slate)' if consumer_cs_scope.db.action == 'run'
+           else consumer_cs_scope.db.action ~ ': ' ~ consumer_cs_scope.db.reason }}
+      openbao: >-
+        {{ 'reversed via the onboarders own teardowns; no residue (gated)' if consumer_cs_scope.openbao.action == 'run'
+           else consumer_cs_scope.openbao.action ~ ': ' ~ consumer_cs_scope.openbao.reason }}
+      org: >-
+        {{ 'reversed' if consumer_cs_scope.org.action == 'run'
+           else consumer_cs_scope.org.action ~ ': ' ~ consumer_cs_scope.org.reason }}
+  changed_when: false
 - name: "Clean-Slate | Report an empty consumer baseline"
   ansible.builtin.debug:
     msg:
@@ -878,8 +1034,9 @@
       - "Consumer clean-slate complete for project '{{ project_slug }}'."
       - "============================================================"
       - "  Workload guest + <slug>-workload state: {{ consumer_workload_report }}"
-      - "  DB guest + <slug>-db state:  destroyed (via the DB's own clean-slate)"
-      - "  OpenBao/ZITADEL objects:     reversed via the onboarders' own teardowns; no OpenBao residue (gated)"
+      - "  DB guest + <slug>-db state:  {{ consumer_cs_report.db }}"
+      - "  OpenBao objects:             {{ consumer_cs_report.openbao }}"
+      - "  ZITADEL org + user-manager:  {{ consumer_cs_report.org }}"
       - "  Registry entry:              PRESERVED (never removed, Req 7.7)"
       - "  <slug>-infra network slice:  PRESERVED (never removed, Req 7.7)"
       - "Re-install is now safe."

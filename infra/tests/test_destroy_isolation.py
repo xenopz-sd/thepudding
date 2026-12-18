@@ -352,11 +352,13 @@ class TestDestroyIsolationStructure:
             f"destroy isolation (Requirement 6.1, 6.5). found {subnet_count}"
         )
         subnet_block = _resource_blocks(text, "proxmox_sdn_subnet")[0]
+        # platform-address-plan R4: 10.<N> from the platform index; VLAN 20 stays
+        # a literal. The N = 0 value is pinned by the plan golden.
         assert re.search(
-            r'^\s*cidr\s*=\s*"10\.0\.20\.0/24"', subnet_block, re.MULTILINE
+            r'^\s*cidr\s*=\s*"\$\{local\.platform_prefix\}\.20\.0/24"', subnet_block, re.MULTILINE
         ), (
-            "the foundation subnet's cidr must be the LITERAL shared "
-            "\"10.0.20.0/24\" (NET-00 §6) — NOT a per-project "
+            "the foundation subnet's cidr must be the shared "
+            "\"${local.platform_prefix}.20.0/24\" (NET-00 §6) — NOT a per-project "
             "`10.0.${local.vlan_id}.0/24` interpolation; a per-project subnet in "
             "foundation state would break destroy isolation (Requirement 6.1, 6.5)"
         )

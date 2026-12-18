@@ -9,7 +9,7 @@
 #
 # The workload guest is OPTIONAL: `workload_enabled` defaults to FALSE and
 # `workload_count` to 1. A project that does not enable it provisions nothing
-# here (Req 2.3 strict no-op). dronefleet keeps workload_enabled=false by default
+# here (Req 2.3 strict no-op). acmefleet keeps workload_enabled=false by default
 # — this reference root does NOT enable the guest on a bare apply.
 
 variable "project_slug" {
@@ -22,12 +22,13 @@ variable "project_slug" {
     using this slug; if either is absent the plan fails rather than provisioning
     with a guessed VLAN or a colliding default index.
 
-    Defaulted to the scaffold/test slug `dronefleet` so this example `workload/`
-    root is self-contained; a real per-project copy overrides it (or passes
-    `-var project_slug=<slug>`).
+    Defaulted to the example slug `acmefleet` so this template `workload/` root
+    validates on its own; it is not a registered slug, so a plan of the template
+    as-is fails closed on the registry lookup. A real per-project copy overrides
+    it (or passes `-var project_slug=<slug>`).
   EOT
   type        = string
-  default     = "dronefleet"
+  default     = "acmefleet"
 
   validation {
     condition     = can(regex("^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$", var.project_slug))
@@ -178,4 +179,15 @@ locals {
   # The project's SDN VNet this workload guest attaches to — referenced, not
   # created (the project's network-slice root owns VNet creation). p<vlan>.
   workload_vnet_id = "p${local.vlan_id}"
+}
+
+variable "platform_index" {
+  description = "The platform index N: the second octet of every platform address 10.<N>.<vlan_id>.<host> (NET-00, platform-address-plan R1, R2). 0 is the address plan of earlier releases. Fed by TF_VAR_platform_index."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.platform_index >= 0 && var.platform_index <= 255 && floor(var.platform_index) == var.platform_index
+    error_message = "platform_index must be an integer from 0 to 255 (the second octet of 10.<N>.<vlan_id>.<host>)."
+  }
 }

@@ -12,14 +12,15 @@ import threading
 from pathlib import Path
 import pytest
 import yaml
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
 REPO = Path(__file__).resolve().parents[2]
 ROLES = REPO / "ansible" / "roles"
 EXPOSE = ROLES / "consumer_expose" / "tasks" / "main.yml"
 EXPOSE_DEFAULTS = ROLES / "consumer_expose" / "defaults" / "main.yml"
 BOOTSTRAP = ROLES / "consumer_bootstrap" / "tasks" / "main.yml"
 AGENT = ROLES / "openbao-agent" / "tasks" / "main.yml"
-ANSIBLE = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
-needs_ansible = pytest.mark.skipif(not ANSIBLE.exists(), reason="ansible-playbook is not in the venv")
+ANSIBLE = ansible_bin.path()
+needs_ansible = ansible_bin.needs_ansible
 
 
 def load(path: Path):
@@ -72,7 +73,8 @@ def run_expose(tmp_path: Path, manifest: dict, status: int | None = 200, pre_fra
         "consumer_expose_traefik_connection": "local",
         "consumer_expose_ingress_host": f"127.0.0.1:{server.port}" if server else "127.0.0.1:1",
     }
-    tasks = [{"ansible.builtin.include_role": {"name": "consumer_expose"}},
+    tasks = [{"ansible.builtin.import_role": {"name": "platform_address"}},  # as every real play: the platform index first (the roles have no fallback)
+             {"ansible.builtin.include_role": {"name": "consumer_expose"}},
              {"ansible.builtin.debug": {"msg": "RESULT={{ consumer_expose_result | to_json }}"}}]
     (tmp_path / "ansible.cfg").write_text("[defaults]\nlocalhost_warning=False\n", encoding="utf-8")
     play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": tasks}]

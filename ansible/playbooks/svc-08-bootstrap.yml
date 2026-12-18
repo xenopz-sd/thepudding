@@ -22,8 +22,8 @@
     svc08_venv_python: "{{ ansible_env.HOME }}/venv/devinfra/bin/python"
     svc08_platform_domain: platform.example.test
     # SVC-07 primary (ledger index 0) and SVC-10 DNS (index 15) VLAN-20 addresses; every role reads these.
-    svc08_openbao_primary_ip: "10.0.20.10"
-    svc08_dns_ip: "10.0.20.25"
+    svc08_openbao_primary_ip: "{{ platform_net_prefix }}.20.10"
+    svc08_dns_ip: "{{ platform_net_prefix }}.20.25"
     pki_ca_root_publish_path: ".pki/platform-root-ca.pem"
     pki_ca_cli_host: "{{ svc08_openbao_primary_ip }}"
     pki_ca_public_base_url: "https://{{ svc08_openbao_primary_ip }}:8200"
@@ -39,6 +39,11 @@
         name: platform_domain
       vars:
         platform_domain_var: svc08_platform_domain
+    # The platform index (-e platform_index=N from the orchestrator, or PLATFORM_INDEX in
+    # cluster_env_file) sets the address prefix 10.<N> (platform-address-plan R5).
+    - name: Resolve the platform index
+      ansible.builtin.import_role:
+        name: platform_address
     # === Clean-Slate branch — runs ONLY when clean_slate is truthy. ===
     - name: Clean-Slate reset
       when: clean_slate | default(false) | bool
@@ -93,3 +98,11 @@
               SVC-08 installer FAILED in Phase 4 (Handoff):
               {{ ansible_failed_task.name | default('unknown step') }}
               — {{ ansible_failed_result.msg | default('see the failing task above') }}
+    # ---- Completion marker: the last step of a successful install (only this marker means "installed") ----
+    - name: "Record that SVC-08 finished installing (completion marker)"
+      when: not (clean_slate | default(false) | bool)
+      ansible.builtin.import_role:
+        name: install_marker
+      vars:
+        install_marker_service: SVC-08
+        install_marker_inventory: ansible/inventory/svc-08-internal-pki.generated.yml

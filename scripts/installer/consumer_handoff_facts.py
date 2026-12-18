@@ -20,6 +20,7 @@ the closed schema rejects an unknown key if one is added by mistake.
 from __future__ import annotations
 import argparse
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -29,6 +30,9 @@ import consumer_apply_resources as car
 import consumer_closure as cc
 import consumer_handoff as ch
 import consumer_secret_refs as csr
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra" / "platform-foundation" / "scripts"))
+from netfoundation import derivation  # noqa: E402
 __all__ = ["assemble", "platform_view", "probe_platform", "main", "SECTION_STEPS"]
 #: The steps that make up each section: any failed step fails the section; a changed step puts the section's resources in `changes`.
 SECTION_STEPS = {
@@ -50,6 +54,27 @@ STEP_ERROR_CODE = {
     "workload_approle": "secret_write_failed",
 }
 ENDPOINTS_PATH = Path(__file__).resolve().with_name("consumer-platform-endpoints.yaml")
+
+
+def _resolve_targets(node: Any, platform_index: int) -> Any:
+    """Replace each ``{vlan, host_index, ...}`` target by ``{host, ...}`` with the NET-00 address of the platform; keep explicit hosts."""
+    if isinstance(node, Mapping):
+        if "vlan" in node and "host_index" in node and "host" not in node:
+            rest = {k: v for k, v in node.items() if k not in ("vlan", "host_index")}
+            return {"host": derivation.host_ip(int(node["vlan"]), int(node["host_index"]), platform_index), **rest}
+        return {k: _resolve_targets(v, platform_index) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_resolve_targets(v, platform_index) for v in node]
+    return node
+
+
+def endpoints(platform_index: int, data: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The platform endpoint data with every guest address computed for the platform index (platform-address-plan R10).
+
+    ``data`` is an endpoint document (the committed file by default); a target that already names a ``host`` is kept as it is (tests point targets at
+    a closed local port)."""
+    raw = data if data is not None else yaml.safe_load(ENDPOINTS_PATH.read_text(encoding="utf-8"))
+    return _resolve_targets(raw, platform_index)
 DEFAULT_ROLES = ["admin", "member", "viewer"]
 ENGINE_PORT = {"postgres": 5432, "mariadb": 3306}
 ENGINE_PROTOCOL = {"postgres": "postgresql", "mariadb": "mysql"}
@@ -282,18 +307,24 @@ def _expose(eff: Mapping[str, Any], domain: str, cap: Mapping[str, Any], result:
     }
 
 
+def _endpoints_of(data: Mapping[str, Any] | None, platform_index: int) -> dict[str, Any]:
+    # The parameter of the two callers is called ``endpoints``, which shadows the module function; resolve through the module.
+    return sys.modules[__name__].endpoints(platform_index, data)
+
+
 # --- the platform section (HO-PLT-01 to 04) ---------------------------------------------------------------------------
 
 
 def platform_view(domain: str, environment: str, probes: Mapping[str, Any], root_published: bool, cluster_env_file: str = "cluster.env",
-                  endpoints: Mapping[str, Any] | None = None, graph: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                  endpoints: Mapping[str, Any] | None = None, graph: Mapping[str, Any] | None = None, *,
+                  platform_index: int) -> dict[str, Any]:
     """The five platform entries from the endpoint data and the read-only probe results.
 
     ``probes`` maps ``pki``, ``reverse_proxy``, ``dns``, ``observability``, ``mail`` to ``True`` (answers), ``False`` (does not) or
     ``None`` (not probed). An entry that does not answer is ``unavailable`` with the install command of its graph node, and never
     fails the run (AP-DEG-05, AP-DEG-06). The mail entry is shown for the environments the data names.
     """
-    ep = endpoints or yaml.safe_load(ENDPOINTS_PATH.read_text(encoding="utf-8"))
+    ep = _endpoints_of(endpoints, platform_index)
     graph = graph or cc.load_graph()
     mode = "platform_ca" if root_published else "self_signed_dev"
 
@@ -321,14 +352,14 @@ def platform_view(domain: str, environment: str, probes: Mapping[str, Any], root
 
 
 def probe_platform(environment: str, root_published: bool, timeout: float = 3.0, endpoints: Mapping[str, Any] | None = None,
-                   connect=socket.create_connection) -> dict[str, Any]:
+                   connect=socket.create_connection, *, platform_index: int) -> dict[str, Any]:
     """Read-only TCP probes of the platform-wide services, each bounded by ``timeout`` seconds (HO-NFR-04, AP-DEG-05).
 
     The result feeds :func:`platform_view`. A probe never changes anything and never raises: a refusal, a timeout or a name
     error is ``False``. ``pki`` is ``True`` with a published root and in dev (self-signed), else unknown. ``mail`` is probed only in
     the environments the endpoint data names.
     """
-    ep = endpoints or yaml.safe_load(ENDPOINTS_PATH.read_text(encoding="utf-8"))
+    ep = _endpoints_of(endpoints, platform_index)
 
     def tcp(target: Mapping[str, Any]) -> bool:
         try:
@@ -438,8 +469,23 @@ def assemble(record: Mapping[str, Any]) -> dict[str, Any]:
         "blocks": blocks,
         "platform": record.get("platform") or platform_view(
             domain, record["environment"], record.get("platform_probes") or {}, bool(record.get("root_published")),
-            record.get("cluster_env_file", "cluster.env")),
+            record.get("cluster_env_file", "cluster.env"), platform_index=_record_index(record)),
     }
+
+
+def _record_index(record: Mapping[str, Any]) -> int:
+    """The run record's platform index. It has no default: a record without it would describe the N = 0 platform's services
+    (AC-11). Raises :class:`consumer_handoff.HandoffWriteError` with reason ``platform_index_missing``."""
+    value = record.get("platform_index")
+    if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).strip().isdigit() or int(value) > 255:
+        raise ch.HandoffWriteError("platform_index_missing", PLATFORM_INDEX_REMEDY)
+    return int(value)
+
+
+#: The remedy of a run record or probe call without the platform index.
+PLATFORM_INDEX_REMEDY = ("platform_index_missing: the run record has no platform_index (0 to 255). The handoff names the platform's "
+                         "services at 10.<N>.x.x, so it needs the index of this platform: the play must import platform_address "
+                         "and pass platform_index in the record and --platform-index to probes.")
 
 
 def _declared(eff: Mapping[str, Any], section: str) -> bool:
@@ -448,20 +494,44 @@ def _declared(eff: Mapping[str, Any], section: str) -> bool:
     return eff.get(section) is not None
 
 
+def _leave_failure_marker(path: str | None, exc: "ch.HandoffWriteError") -> None:
+    """Tell the launcher why the file was not written: ``reason`` (schema or io), the schema path of the first problem, a short message (non-secret).
+    A schema failure repeats on every retry; the launcher reports it as not retryable (F-TP-25). Best effort: a failure here changes nothing else."""
+    if not path:
+        return
+    first = exc.detail.split("; ", 1)[0]
+    schema_path = first.split(": ", 1)[0] if exc.reason == "schema" and first.startswith("/") else ""
+    marker = {"reason": exc.reason, "path": schema_path[:200], "message": exc.detail[:300]}
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(marker, handle)
+    except OSError:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="consumer_handoff_facts", description="Build and write the handoff from a run record.")
     parser.add_argument("command", choices=["write", "facts", "probes"])
     parser.add_argument("--stdin", action="store_true", help="Read the run record as JSON from stdin.")
     parser.add_argument("--out", help="Target path of consumer-handoff.yml (write).")
     parser.add_argument("--generated-at")
+    parser.add_argument("--failure-out", help="write: a JSON marker (reason, schema path, short message) is left here when the file cannot be written.")
     parser.add_argument("--environment", default="prod")
     parser.add_argument("--root-published", action="store_true")
     parser.add_argument("--timeout", type=float, default=3.0)
+    parser.add_argument("--platform-index", type=int, default=None,
+                        help="probes: the platform index N of 10.<N>.<vlan>.<host>; required, there is no default.")
     parser.add_argument("--endpoints", help="Endpoint data file for the probes (default: the committed one). Tests point it at a closed port.")
     args = parser.parse_args(argv)
     if args.command == "probes":
+        if args.platform_index is None or not 0 <= args.platform_index <= 255:
+            print("platform_index_missing: probes needs --platform-index N (0 to 255), the index of this platform; it has no "
+                  "default, so a probe never reaches another platform's addresses.", file=sys.stderr)
+            return 3
         endpoints = yaml.safe_load(Path(args.endpoints).read_text(encoding="utf-8")) if args.endpoints else None
-        print(json.dumps(probe_platform(args.environment, args.root_published, args.timeout, endpoints=endpoints)))
+        print(json.dumps(probe_platform(args.environment, args.root_published, args.timeout, endpoints=endpoints,
+                                        platform_index=args.platform_index)))
         return 0
     if not args.stdin or not args.generated_at:
         parser.error("--stdin and --generated-at are required for write and facts")
@@ -477,7 +547,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except ch.HandoffWriteError as exc:
         print(str(exc), file=sys.stderr)
-        return 1 if exc.reason == "schema" else 2
+        _leave_failure_marker(args.failure_out, exc)
+        return {"schema": 1, "platform_index_missing": 3}.get(exc.reason, 2)
     except (ValueError, KeyError, TypeError, ch.HandoffError, OSError) as exc:
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

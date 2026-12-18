@@ -2,7 +2,7 @@
 
 ## Questions and issues
 
-This public repository receives tagged releases from a private primary repository, so merge requests are not
+This public repository receives tagged releases from a private primary repository, built by an allowlist export, so merge requests are not
 accepted here yet. Questions, bug reports and feature requests are welcome as issues on the repository where you
 found this release. For a suspected security
 vulnerability, do **not** open a public issue; follow [`SECURITY.md`](./SECURITY.md).

@@ -121,3 +121,103 @@ def test_main_refuses_without_a_successful_apply(tmp_path, monkeypatch, capsys):
     (tmp_path / "infra/projects/notes").mkdir(parents=True)
     (tmp_path / "infra/projects/notes/consumer-handoff.yml").write_text(yaml.safe_dump({**HANDOFF, "result": {"exit_code": 5}}))
     assert deploy.main(["--cluster-env", "c.env"]) == 2 and "did not succeed" in capsys.readouterr().err
+
+
+# --- A release without .git (AC-11 of platform-address-plan: the remedy named --no-git, which deploy.py did not accept) ---
+NOTES_FILES = ["Dockerfile", "README.md", "app.py", "compose.yaml", "consumer-manifest.yml", "deploy.py"]
+
+
+def test_the_example_deploys_from_a_tree_without_git(tmp_path, monkeypatch):
+    import shutil
+    import consumer_deploy as cdep
+    app = tmp_path / "export" / "examples" / "notes-app"
+    shutil.copytree(REPO / "examples" / "notes-app", app, ignore=shutil.ignore_patterns("__pycache__"))
+    with pytest.raises(cdep.DeployError) as exc:
+        cdep.context_files(app, no_git=False)
+    assert exc.value.code == "context_not_git" and "--no-git" in exc.value.description
+    assert cdep.context_files(app, no_git=True) == NOTES_FILES
+    monkeypatch.setattr(deploy, "REPO", tmp_path)
+    (tmp_path / "infra/projects/notes").mkdir(parents=True)
+    (tmp_path / "infra/projects/notes/consumer-handoff.yml").write_text(yaml.safe_dump(HANDOFF))
+    seen = {}
+    def fake_deploy(slug, env_file, ssh_opts, run_deploy=None, *, no_git=False):
+        seen["no_git"] = no_git
+        return {"exit_code": 0, "app_url": "https://notes.lab.example.test", "handoff": {"updated": True}}
+    monkeypatch.setattr(deploy, "deploy", fake_deploy)
+    assert deploy.main(["--cluster-env", "c.env", "--no-user", "--no-git"]) == 0 and seen == {"no_git": True}
+
+
+def test_the_no_git_remedy_names_a_flag_both_entry_points_accept(tmp_path):
+    import re
+    import consumer_deploy as cdep
+    with pytest.raises(cdep.DeployError) as exc:
+        cdep.context_files(tmp_path, no_git=False)
+    named = set(re.findall(r"(?<![\w-])(--[a-z][a-z-]+)", exc.value.description))
+    assert named == {"--no-git"}
+    for source in (REPO / "examples/notes-app/deploy.py", REPO / "scripts/installer/consumer_deploy.py"):
+        assert 'add_argument("--no-git"' in source.read_text(encoding="utf-8"), source
+
+
+# --- No terminal, no password: fail at once, never wait (AC-11 of platform-address-plan: the deploy waited 25 minutes on getpass) ---
+def _main_with_handoff(tmp_path, monkeypatch, argv, *, tty: bool, environ=None):
+    monkeypatch.setattr(deploy, "REPO", tmp_path)
+    (tmp_path / "infra/projects/notes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "infra/projects/notes/consumer-handoff.yml").write_text(yaml.safe_dump(HANDOFF))
+    monkeypatch.setattr(deploy.sys.stdin, "isatty", lambda: tty, raising=False)
+    for key in ("NOTES_USER_PASSWORD",):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in (environ or {}).items():
+        monkeypatch.setenv(key, value)
+    calls = []
+    monkeypatch.setattr(deploy, "deploy", lambda *a, **k: calls.append("deploy") or
+                        {"exit_code": 0, "app_url": "https://notes.lab.example.test", "handoff": {"updated": True}})
+    monkeypatch.setattr(deploy.getpass, "getpass", lambda *_a: (_ for _ in ()).throw(AssertionError("must not prompt")))
+    return deploy.main(["--cluster-env", "c.env", *argv]), calls
+
+
+def test_without_a_terminal_or_a_password_it_fails_before_deploying(tmp_path, monkeypatch, capsys):
+    code, calls = _main_with_handoff(tmp_path, monkeypatch, [], tty=False)
+    err = json.loads(capsys.readouterr().err)
+    assert code == 2 and calls == [] and err["code"] == "user_password_missing" and err["retryable"] is False
+    assert "--generate-password" in err["remedy"]["description"] and "--no-user" in err["remedy"]["description"]
+
+
+def test_generate_password_stores_it_in_openbao_and_never_prints_it(tmp_path, monkeypatch, capsys):
+    import zitadel_app_user as zau
+    stored, created = {}, {}
+    monkeypatch.setattr(zau, "bao_put", lambda env, path, fields, opts: stored.update(path=path, **fields))
+    monkeypatch.setattr(zau, "create_user", lambda slug, env, user, password, domain, **_k: created.update(password=password))
+    monkeypatch.setattr(zau, "bao_field", lambda *_a, **_k: "token")
+    monkeypatch.setattr(zau, "grant_role", lambda *_a, **_k: "grant")
+    code, calls = _main_with_handoff(tmp_path, monkeypatch, ["--generate-password"], tty=False)
+    out = capsys.readouterr()
+    assert code == 0 and calls == ["deploy"]
+    assert stored["path"] == "secret/proj-notes/first-user" and stored["password"] == created["password"] and stored["username"] == "demo"
+    assert stored["password"] not in out.out + out.err and json.loads(out.out.split("...\n", 1)[1])["password_ref"] == \
+        "secret/proj-notes/first-user#password"
+
+
+def test_a_generated_password_meets_the_policy():
+    for _ in range(50):
+        value = deploy.generate_password()
+        assert len(value) == 24 and any(c.islower() for c in value) and any(c.isupper() for c in value)
+        assert any(c.isdigit() for c in value) and any(not c.isalnum() for c in value)
+
+
+def test_the_environment_password_needs_no_terminal(tmp_path, monkeypatch):
+    assert deploy.first_user_password({"NOTES_USER_PASSWORD": "Aa1!x-SENTINEL"}, interactive=False, generate=False) == ("Aa1!x-SENTINEL", False)
+
+
+def test_bao_put_sends_the_token_and_the_values_on_stdin_only(monkeypatch, tmp_path):
+    import zitadel_app_user as zau
+    env_file = tmp_path / "c.env"
+    env_file.write_text("OPENBAO_ADMIN_TOKEN=SENTINEL-bao\n")
+    seen = {}
+    def fake_run(argv, **kw):
+        seen.update(argv=argv, input=kw["input"])
+        class R:
+            returncode, stdout, stderr = 0, "", ""
+        return R()
+    monkeypatch.setattr(zau.subprocess, "run", fake_run)
+    zau.bao_put(env_file, "secret/proj-notes/first-user", {"password": "Aa1!SENTINEL-pw"})
+    assert "SENTINEL" not in " ".join(seen["argv"]) and seen["input"].startswith("SENTINEL-bao\n") and "Aa1!SENTINEL-pw" in seen["input"]

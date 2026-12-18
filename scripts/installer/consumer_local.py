@@ -85,8 +85,24 @@ def template_files(repo_root: Path) -> dict[str, bytes]:
     return {p: (repo_root / p).read_bytes() for p in sorted(paths)}
 
 
+def _read_mapping(repo_root: Path, rel: str, list_key: str) -> dict[str, Any]:
+    """A registry file as a mapping whose ``list_key`` is a list (or absent). Fails closed with ``registry_unreadable`` (exit 2): an
+    unreadable or malformed registry must stop the run with a remedy, never allocate from a guess."""
+    try:
+        data = yaml.safe_load((repo_root / rel).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise LocalError("registry_unreadable", f"{rel} cannot be read: {exc.strerror or exc}.", 2, path=rel, reason="io") from None
+    except yaml.YAMLError as exc:
+        raise LocalError("registry_unreadable", f"{rel} is not valid YAML: {str(exc).splitlines()[0]}.", 2, path=rel,
+                         reason="yaml") from None
+    data = data or {}
+    if not isinstance(data, dict) or not isinstance(data.get(list_key) or [], list):
+        raise LocalError("registry_unreadable", f"{rel} is not a mapping with a {list_key} list.", 2, path=rel, reason="shape")
+    return data
+
+
 def _registry(repo_root: Path) -> dict[str, Any]:
-    return yaml.safe_load((repo_root / REGISTRY).read_text(encoding="utf-8")) or {}
+    return _read_mapping(repo_root, REGISTRY, "projects")
 
 
 def plan_registration(repo_root: Path, effective: Mapping[str, Any], cluster: Cluster, *,
@@ -116,7 +132,13 @@ def plan_registration(repo_root: Path, effective: Mapping[str, Any], cluster: Cl
         tags = sorted({t for g in foreign for t in g.tags}) or ["(untagged)"]
         raise LocalError("vlan_in_use", f"VLAN {vlan} already holds guests of another project ({', '.join(tags)[:120]}).", 2,
                          vlan_id=vlan, guests=",".join(str(g.vmid) for g in foreign), tags=",".join(tags))
-    ledger = yaml.safe_load((repo_root / LEDGER).read_text(encoding="utf-8")) or {}
+    try:
+        ledger = yaml.safe_load((repo_root / LEDGER).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise LocalError("registry_unreadable", f"{LEDGER} cannot be read as YAML: {str(exc).splitlines()[0]}.", 2, path=LEDGER,
+                         reason="yaml") from None
+    if not isinstance(ledger, dict):
+        raise LocalError("registry_unreadable", f"{LEDGER} is not a mapping of VLAN ids.", 2, path=LEDGER, reason="shape")
     missing = consumer_ledger.missing_ledger_rows(dict(effective), vlan, ledger)
     project = repo_root / "infra" / "projects" / slug
     template = {} if row is not None else {p: b for p, b in template_files(repo_root).items()
@@ -143,6 +165,13 @@ def apply_registration(repo_root: Path, plan: Plan) -> dict[str, Any]:
     Returns the ``registration`` object of the apply result.
     """
     project = repo_root / "infra" / "projects" / plan.slug
+    registry_path = repo_root / REGISTRY
+    registry_content = None
+    if plan.new_row is not None:  # computed before anything is written: a registry that cannot be updated changes nothing
+        try:
+            registry_content = onboard_project.registry_with_entry(registry_path.read_text(encoding="utf-8"), plan.new_row)
+        except onboard_project.OnboardingError as exc:
+            raise LocalError("registry_unreadable", f"{REGISTRY}: {exc}", 2, path=REGISTRY, reason="update") from None
     for source, content in sorted(plan.template.items()):
         target = project / source[len(TEMPLATE):]
         mode = (repo_root / source).stat().st_mode & 0o777 if (repo_root / source).exists() else 0o644
@@ -151,13 +180,8 @@ def apply_registration(repo_root: Path, plan: Plan) -> dict[str, Any]:
         ledger_path = repo_root / LEDGER
         text = consumer_ledger.extend_ledger_text(ledger_path.read_text(encoding="utf-8"), plan.vlan_id, list(plan.ledger_rows))
         _write_atomic(ledger_path, text.encode("utf-8"))
-    if plan.new_row is not None:
-        registry_path = repo_root / REGISTRY
-        with tempfile.TemporaryDirectory() as tmp:
-            scratch = Path(tmp) / "projects.yaml"
-            scratch.write_bytes(registry_path.read_bytes())
-            content = onboard_project.append_entry(scratch, plan.new_row)
-        _write_atomic(registry_path, content.encode("utf-8"))
+    if registry_content is not None:
+        _write_atomic(registry_path, registry_content.encode("utf-8"))
     return {"slug": plan.slug, "vlan_id": plan.vlan_id, "merge_request": None, "merged": False,
             "registered_locally": plan.new_row is not None, "ledger_rows_added": len(plan.ledger_rows)}
 
@@ -177,14 +201,44 @@ FOUNDATION = "platform-foundation"
 
 
 def present_nodes(graph: Mapping[str, Any], repo_root: Path, *, foundation_present: bool) -> set[str]:
-    """The installed nodes, from the same evidence as the preflight: a generated inventory file in this clone; the prerequisites from
-    the cluster (``foundation_present``: the API token is set and the shared VNet ``p20`` exists)."""
+    """The installed nodes, from the same evidence as the preflight: the completion marker its bootstrap writes as its last step
+    (``<service>.installed.json`` beside the generated inventory); the prerequisites from the cluster (``foundation_present``: the API
+    token is set and the shared VNet ``p20`` exists). A generated inventory without the marker is a partial install, not present."""
+    import consumer_closure as cc
+
     out = {FOUNDATION} if foundation_present else set()
     for node_id, node in graph["nodes"].items():
         evidence = node.get("evidence") or {}
-        if evidence.get("type") == "file" and (repo_root / evidence["path"]).exists():
+        if evidence.get("type") == "file" and (repo_root / cc.completion_marker(evidence["path"])).exists():
             out.add(node_id)
     return out
+
+
+def _unfinished(graph: Mapping[str, Any], repo_root: Path) -> list[tuple[str, str, bool]]:
+    """``(node, inventory path, started)`` for each generated inventory without its completion marker; ``started``: this clone's
+    launcher started the install (its start marker exists)."""
+    import consumer_closure as cc
+    import service_adopt as sa
+
+    out = []
+    for node_id, node in graph["nodes"].items():
+        evidence = node.get("evidence") or {}
+        if (evidence.get("type") == "file" and (repo_root / evidence["path"]).exists()
+                and not (repo_root / cc.completion_marker(evidence["path"])).exists()):
+            out.append((node_id, evidence["path"], (repo_root / sa.started_marker(evidence["path"])).exists()))
+    return out
+
+
+def partial_nodes(graph: Mapping[str, Any], repo_root: Path) -> list[tuple[str, str]]:
+    """The partly installed nodes: ``(node, inventory path)`` for each install this clone's launcher started (its start marker exists)
+    that did not reach its completion marker. ``apply --install-missing`` runs the bootstrap again to finish it."""
+    return [(n, inv) for n, inv, started in _unfinished(graph, repo_root) if started]
+
+
+def legacy_nodes(graph: Mapping[str, Any], repo_root: Path) -> list[tuple[str, str]]:
+    """The nodes installed by an earlier release (or by hand): a generated inventory, no completion marker, no start marker. Apply
+    adopts them after their health checks (``service_adopt``); it never reinstalls them."""
+    return [(n, inv) for n, inv, started in _unfinished(graph, repo_root) if not started]
 
 
 def install_plan(effective: Mapping[str, Any], graph: Mapping[str, Any], *, environment: str, present: set[str],

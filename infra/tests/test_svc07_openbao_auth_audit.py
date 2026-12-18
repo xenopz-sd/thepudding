@@ -45,6 +45,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "installer"))
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ROLE_DIR = _REPO_ROOT / "ansible" / "roles" / "openbao_init_unseal"
@@ -271,16 +274,14 @@ class TestOidcMethod:
         assert "auth/" in tokens
         assert "/config" in tokens
         assert "openbao_oidc_mount_path" in raw
-        # each key= is a concat literal prefix + var.
-        assert "oidc_discovery_url=" in tokens
-        assert "openbao_oidc_discovery_url" in raw
-        assert "oidc_client_id=" in tokens
-        assert "openbao_oidc_client_id" in raw
+        # the fields travel as JSON on stdin after the token line (`write <path> -`, token-not-on-argv).
+        data = secret_stdin.stdin_of(t)
+        assert "-" in tokens and "oidc_client_secret=" not in tokens and "openbao_oidc_client_secret" not in raw
+        assert "'oidc_discovery_url': openbao_oidc_discovery_url" in data
+        assert "'oidc_client_id': openbao_oidc_client_id" in data
         # the client secret comes from a var (resolved from env), never a literal
-        assert "oidc_client_secret=" in tokens
-        assert "openbao_oidc_client_secret" in raw
-        assert "default_role=" in tokens
-        assert "openbao_oidc_default_role" in raw
+        assert "'oidc_client_secret': openbao_oidc_client_secret" in data
+        assert "'default_role': openbao_oidc_default_role" in data
         _asserts_tls_skip_splice(argv)
         # discovery is ZITADEL, not GitLab
         assert defaults["openbao_oidc_discovery_url"].startswith("https://")

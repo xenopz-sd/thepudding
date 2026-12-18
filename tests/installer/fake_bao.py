@@ -9,8 +9,14 @@
 The fake refuses a call whose argv carries a token value, so a task that puts a token on a command line fails the test
 (HT-95, AT-SEC03). Logical paths are the ones the tasks use (``secret/<slug>/s3``).
 
-Supported: ``kv get|put|list``, ``kv metadata get|delete``, ``policy write|read|delete``, ``read``, ``write``, ``delete``,
-``token create|lookup|renew|revoke -self``. A refresh token may only ``write auth/approle/role/<role>/secret-id`` when its policy
+``unmount(name)`` marks an auth method (``approle``) as never enabled, as on a platform where no project got as far as the workload
+AppRole: ``delete`` and ``write`` below ``auth/<name>/`` then answer what OpenBao 2.4 answers (404 ``no handler for route``, exit 2,
+measured live on the throwaway host 2026-12-15) and ``read`` finds nothing. A delete of an absent object on a mounted path succeeds, as
+on the real thing (role, policy, KV metadata, token role).
+Supported: ``kv get|put|list|patch``, ``kv metadata get|delete``, ``policy write|read|delete``, ``read``, ``write``, ``delete``,
+``token create|lookup|renew|revoke -self``, and ``sh -c <script> ...`` (an in-container script, such as the project KV-tree
+purge: it runs under the real ``sh`` with a ``bao`` that calls back into this fake, and ``kv list`` then answers in the table
+format with ``/`` on subtrees). A refresh token may only ``write auth/approle/role/<role>/secret-id`` when its policy
 allows that path, and ``lookup``, ``renew`` and ``revoke -self`` itself.
 """
 from __future__ import annotations
@@ -51,7 +57,19 @@ if not argv or argv[0] != "exec" or not caller:
 i = 1
 while i < len(argv) and argv[i].startswith("-"):
     i += 2 if argv[i] == "-e" else 1
+only = os.environ.get("FAKE_BAO_ONLY_CONTAINER")
+if only and argv[i] != only:
+    sys.stderr.write("Error response from daemon: No such container: " + argv[i] + "\n"); sys.exit(1)
 rest = [a for a in argv[i + 1:] if not a.startswith("-tls-skip") and not a.startswith("-format")]
+if rest[0] == "sh":  # an in-container script (the project KV-tree purge): run it with a `bao` that comes back here
+    import subprocess, tempfile
+    shim_dir = tempfile.mkdtemp(prefix="fake-bao-shim-")
+    shim = os.path.join(shim_dir, "bao")
+    with open(shim, "w") as handle:
+        handle.write('#!/bin/sh\nFAKE_BAO_TABLE=1 exec "%s" exec -e BAO_TOKEN "%s" bao "$@"\n' % (sys.argv[0], argv[i]))
+    os.chmod(shim, 0o755)
+    env = {**os.environ, "PATH": shim_dir + os.pathsep + os.environ["PATH"]}
+    sys.exit(subprocess.run(argv[i + 1:], env=env).returncode)
 assert rest[0] == "bao", rest
 cmd = rest[1:]
 if who == "other":
@@ -84,6 +102,13 @@ if sub == "kv":
         if mop == "get":
             sys.exit(0) if path in store else (sys.stderr.write("No value found at " + path + "\n"), sys.exit(2))
         store.pop(path, None); save(); sys.exit(0)
+    if op == "patch":
+        flags_free = [a for a in cmd[2:] if not a.startswith("-")]
+        path, assignment = flags_free[0], flags_free[1]
+        if path not in store:
+            sys.stderr.write("No value found at " + path.replace("secret/", "secret/data/", 1) + "\n"); sys.exit(2)
+        field = assignment.split("=", 1)[0]
+        store[path][field] = stdin.strip(); save(); sys.exit(0)
     path = cmd[2]
     if op == "get":
         if path not in store:
@@ -94,6 +119,12 @@ if sub == "kv":
         store[path] = json.loads(stdin); save(); sys.exit(0)
     if op == "list":
         prefix = path.rstrip("/") + "/"
+        if os.environ.get("FAKE_BAO_TABLE"):  # the table format a script parses: subtrees end in "/"
+            keys = sorted({p[len(prefix):].split("/")[0] + ("/" if "/" in p[len(prefix):] else "")
+                           for p in store if p.startswith(prefix) and not p.startswith("_")})
+            if not keys:
+                sys.stderr.write("No value found at " + prefix.replace("secret/", "secret/metadata/", 1) + "\n"); sys.exit(2)
+            print("Keys\n----\n" + "\n".join(keys)); sys.exit(0)
         names = sorted({p[len(prefix):].split("/")[0] for p in store if p.startswith(prefix)})
         if not names:
             sys.exit(2)
@@ -114,6 +145,14 @@ if sub in ("write", "read", "delete"):
     path = cmd[1]
     if denied_for_admin(path):
         deny()
+    parts = path.split("/")
+    if parts[0] == "auth" and len(parts) > 1 and parts[1] in store.get("_unmounted", []):
+        if sub == "read":
+            sys.stderr.write("No value found at " + path + "\n"); sys.exit(2)
+        sys.stderr.write("Error %s %s: Error making API request.\n\nURL: %s https://127.0.0.1:8200/v1/%s\nCode: 404. Errors:\n\n"
+                         "* no handler for route \"%s\". route entry not found.\n"
+                         % ("deleting" if sub == "delete" else "writing to", path, "DELETE" if sub == "delete" else "PUT", path, path))
+        sys.exit(2)
     roles = store.setdefault("_roles", {})
     if sub == "write":
         roles[path] = dict(a.split("=", 1) for a in cmd[2:] if "=" in a); save(); sys.exit(0)
@@ -168,6 +207,10 @@ class FakeDocker:
         data.update(records)
         self.state.write_text(json.dumps(data), encoding="utf-8")
 
+    def unmount(self, name: str) -> None:
+        data = self.store
+        data.setdefault("_unmounted", []).append(name)
+        self.state.write_text(json.dumps(data), encoding="utf-8")
     def deny(self, prefix: str) -> None:
         data = self.store
         data.setdefault("_deny", []).append(prefix)

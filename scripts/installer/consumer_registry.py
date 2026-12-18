@@ -41,7 +41,7 @@ Invoke the offline ``--resolve`` doctest surface via the venv binary by absolute
 path, e.g.::
 
     ~/venv/devinfra/bin/python scripts/installer/consumer_registry.py \
-      --resolve dronefleet
+      --resolve acmefleet
 """
 
 from __future__ import annotations

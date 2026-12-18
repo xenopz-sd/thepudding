@@ -162,6 +162,8 @@ module "workload" {
   peer_host_indices = local.peer_host_indices
 
   ssh_public_keys = var.operator_ssh_public_keys # forward-compat echo; injected on the guest below
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }
 
 # ---------------------------------------------------------------------------

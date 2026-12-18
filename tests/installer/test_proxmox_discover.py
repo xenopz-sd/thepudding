@@ -42,6 +42,8 @@ class FakeHost:
         command = argv[-1]
         if command == "true":
             return 0, ""
+        if command == pd.PREREQUISITE_CHECK:  # host-prerequisites: both present on the recorded host
+            return 0, "sudo=ok\narping=iputils\n"
         if command.startswith("pvesh get /cluster/status"):
             return 0, json.dumps(SHAPE["cluster_status"])
         if command.startswith("pvesh get /nodes/node1/storage --"):

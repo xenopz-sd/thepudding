@@ -48,4 +48,7 @@ galaxy_info:
 # role_id/secret_id this role's Agent reads. Those orderings are expressed in the
 # playbook, not as a hard meta dependency here (so this role can be included
 # standalone once its credential files exist on the host).
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: openbao-agent

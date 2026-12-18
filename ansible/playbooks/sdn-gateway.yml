@@ -45,4 +45,8 @@
   hosts: proxmox
   become: true
   roles:
+    # The platform index arrives from the orchestrator as -e platform_index=<N>
+    # (platform_gateway, platform_clean_slate); platform_address turns it into the
+    # prefix 10.<N> (platform-address-plan R5). Run by hand without it: index 0.
+    - role: platform_address
     - role: sdn_gateway

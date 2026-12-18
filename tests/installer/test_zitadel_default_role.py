@@ -269,7 +269,9 @@ def test_role_renders_the_tristate_arg_in_both_paths(frag, val, want):
 
 def test_role_argv_includes_the_arg_in_both_paths_and_default_is_null():
     text = (_ROOT / "ansible/roles/zitadel-org-provision/tasks/main.yml").read_text()
-    assert text.count("zop_default_role_arg }}") + text.count("zop_default_role_arg + ") >= 2
+    # `) }}`: the argv sits inside the secret-on-stdin prefix's `+ ( … )` (token-not-on-argv).
+    assert (text.count("zop_default_role_arg }}") + text.count("zop_default_role_arg) }}")
+            + text.count("zop_default_role_arg + ")) >= 2
     d = yaml.safe_load((_ROOT / "ansible/roles/zitadel-org-provision/defaults/main.yml").read_text())
     assert d["zop_default_role"] is None
 

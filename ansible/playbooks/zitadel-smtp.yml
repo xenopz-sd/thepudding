@@ -16,4 +16,7 @@
   connection: local
   gather_facts: true
   roles:
+    # The platform index (-e platform_index=N from the orchestrator) sets the address
+    # prefix 10.<N> (platform-address-plan R5).
+    - role: platform_address
     - role: zitadel_smtp_catcher

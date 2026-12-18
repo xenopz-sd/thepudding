@@ -192,14 +192,34 @@
   register: platform_cs_inventory_stat
   when: (clean_slate_scope | default('all')) != 'fabric-only'
 
-- name: "Clean-Slate | Build the discovered-services set (entries whose generated inventory exists)"
+# A service whose install started but never finished has the launcher's start marker and no generated inventory
+# (AC-12 run 6: SVC-06 stopped inside its backing-DB child, so its backing SVC-01 guest existed and nothing tore it
+# down). It is discovered too, so its own clean-slate runs, as in the project teardown (!278).
+- name: "Clean-Slate | Stat each catalog service's start marker (an install that started)"
+  ansible.builtin.stat:
+    path: >-
+      {{ platform_repo_root }}/{{ item.generated_inventory
+         | regex_replace('[.]generated[.]yml$', '.install-started.json') }}
+  loop: "{{ platform_clean_slate_services }}"
+  loop_control:
+    label: "{{ item.service }}"
+  register: platform_cs_started_stat
+  when: (clean_slate_scope | default('all')) != 'fabric-only'
+- name: "Clean-Slate | Build the discovered-services set (a generated inventory or a start marker exists)"
   ansible.builtin.set_fact:
+    platform_cs_present_complete: >-
+      {{ platform_cs_inventory_stat.results | default([]) | selectattr('stat.exists', 'defined')
+         | selectattr('stat.exists') | map(attribute='item.service') | list }}
+    platform_cs_present_started: >-
+      {{ platform_cs_started_stat.results | default([]) | selectattr('stat.exists', 'defined')
+         | selectattr('stat.exists') | map(attribute='item.service') | list }}
     platform_clean_slate_discovered: >-
-      {{ platform_cs_inventory_stat.results
-         | default([])
-         | selectattr('stat.exists', 'defined')
-         | selectattr('stat.exists')
-         | map(attribute='item')
+      {{ platform_clean_slate_services
+         | selectattr('service', 'in',
+                      (platform_cs_inventory_stat.results | default([]) | selectattr('stat.exists', 'defined')
+                       | selectattr('stat.exists') | map(attribute='item.service') | list)
+                      + (platform_cs_started_stat.results | default([]) | selectattr('stat.exists', 'defined')
+                         | selectattr('stat.exists') | map(attribute='item.service') | list))
          | list }}
   when: (clean_slate_scope | default('all')) != 'fabric-only'
 
@@ -225,6 +245,8 @@
     msg: >-
       INFO: discovered services on the fabric (file-mediated):
       {{ platform_clean_slate_discovered | default([]) | map(attribute='service') | list }}
+      (partially installed, start marker without a generated inventory:
+      {{ platform_cs_present_started | default([]) | difference(platform_cs_present_complete | default([])) }})
       — registry served-VLAN context:
       {{ (platform_cs_vlan_status.stdout | default('{}') | from_json) }}.
   when: (clean_slate_scope | default('all')) != 'fabric-only'
@@ -293,7 +315,8 @@
           item.bootstrap_playbook,
           '-e', 'clean_slate=true',
           '-e', 'clean_slate_confirm=force',
-          '-e', 'cluster_env_file=' ~ cluster_env_file]
+          '-e', 'cluster_env_file=' ~ cluster_env_file,
+          '-e', 'platform_index=' ~ (platform_index)]
          + (['-e', item.proxmox_host_var ~ '=' ~ platform_clean_slate_proxmox_host]
             if (item.proxmox_host_var is defined
                 and (item.proxmox_host_var | trim | length) > 0)
@@ -506,10 +529,18 @@
 - name: "Clean-Slate | terraform init (platform-foundation, before destroy)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - init
       - -input=false
       - -reconfigure
+    stdin: |-
+      {{ (platform_clean_slate_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ platform_repo_root }}/{{ platform_clean_slate_foundation_root }}"
   environment: "{{ platform_clean_slate_tf_env }}"
@@ -530,10 +561,18 @@
 - name: "Clean-Slate | terraform destroy (platform-foundation SDN fabric, scoped)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - destroy
       - -input=false
       - -auto-approve
+    stdin: |-
+      {{ (platform_clean_slate_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ platform_repo_root }}/{{ platform_clean_slate_foundation_root }}"
   environment: "{{ platform_clean_slate_tf_env }}"
@@ -640,6 +679,9 @@
       # the ambiguity.
       - --extra-vars
       - "sdn_gateway_served_project_vlan_ids={{ [] | to_json }}"
+      # The platform index for the addresses the teardown removes, 10.<N> (platform-address-plan R5).
+      - --extra-vars
+      - "platform_index={{ platform_index }}"
   args:
     chdir: "{{ platform_repo_root }}"
   register: platform_cs_gateway_teardown
@@ -970,13 +1012,44 @@
   changed_when: false
   failed_when: false
 
-- name: "Clean-Slate | GATE — compute surviving service container VMIDs"
+# Every guest on the host with its tags (read-only). The empty-platform check does not depend on which services
+# were discovered: it counts every guest that carries this platform's tag `thepudding-n<N>` (set by the
+# proxmox-compute module on create), and, for guests created before the tag existed, every guest whose VMID belongs to
+# one of the platform's catalog services (all of them, not only the discovered ones).
+- name: "Clean-Slate | GATE — list every guest on the host with its tags (pvesh, read-only)"
+  ansible.builtin.command:
+    argv:
+      - "{{ platform_venv_python | dirname }}/ansible"
+      - proxmox
+      - -i
+      - "{{ platform_clean_slate_proxmox_inventory }}"
+      - --extra-vars
+      - "ansible_host={{ platform_clean_slate_proxmox_host }}"
+      - -m
+      - ansible.builtin.command
+      - -a
+      - "pvesh get /cluster/resources --type vm --output-format json"
+  args:
+    chdir: "{{ platform_repo_root }}"
+  register: platform_cs_gate_guests
+  changed_when: false
+- name: "Clean-Slate | GATE — compute the surviving guests (the platform tag, or a known service VMID)"
+  vars:
+    platform_cs_gate_guest_list: >-
+      {{ (platform_cs_gate_guests.stdout | default('')
+          | regex_search('(?s)[\[].*[\]]') | default('[]', true)) | from_json }}
+    platform_cs_platform_tag: "thepudding-n{{ platform_index }}"
+    platform_cs_known_vmids: >-
+      {{ platform_clean_slate_services | map(attribute='verify_vmids') | flatten | map('int') | list }}
   ansible.builtin.set_fact:
     platform_cs_surviving_vmids: >-
-      {{ platform_clean_slate_discovered | default([])
-         | map(attribute='verify_vmids') | flatten | map('string')
-         | select('in', (platform_cs_gate_pct_list.stdout | default('')))
-         | list }}
+      {{ (platform_cs_gate_guest_list
+          | selectattr('tags', 'defined')
+          | selectattr('tags', 'search', '(^|;)' ~ platform_cs_platform_tag ~ '(;|$)')
+          | map(attribute='vmid') | map('int') | list)
+         + (platform_cs_gate_guest_list | map(attribute='vmid') | map('int')
+            | select('in', platform_cs_known_vmids) | list)
+         | unique | sort | map('string') | list }}
 
 # (2) terraform state list — for each discovered service TF root AND
 # platform-foundation. state lives on the control node.
@@ -1192,8 +1265,9 @@
       - "(platform_cs_surviving_zone | length) == 0"
       - "(platform_cs_unexpected_firewall_rules | length) == 0"
     fail_msg: >-
-      Platform clean-slate did NOT reach an empty baseline. Surviving service
-      container(s): {{ platform_cs_surviving_vmids | join(', ') | default('none', true) }};
+      Platform clean-slate did NOT reach an empty baseline. Surviving guest(s) of this platform (tag
+      thepudding-n{{ platform_index }}, or a known service VMID):
+      {{ platform_cs_surviving_vmids | join(', ') | default('none', true) }};
       surviving Terraform state address(es):
       {{ platform_cs_surviving_state_addrs | join(', ') | default('none', true) }};
       surviving SDN object(s):
@@ -1208,11 +1282,137 @@
       all are empty before re-provisioning. The two standing isolation DENY rules are
       expected residue and are not counted.
     success_msg: >-
-      Platform clean-slate complete — zero discovered-service containers on the
-      host, zero Terraform state addresses (service roots + platform-foundation),
+      Platform clean-slate complete — no guest of this platform left on the host (tag
+      thepudding-n{{ platform_index }} or a known service VMID), zero Terraform state addresses
+      (service roots + platform-foundation),
       no surviving SDN object or zone, and no platform-owned cluster firewall rule
       other than the standing isolation DENY rules (expected residue, by design).
 
+# The workstation's host keys of this platform's guests (fix MR !264): its own known_hosts file, and the entries an
+# earlier release wrote for its range into ~/.ssh/known_hosts. A reinstall's new host keys then meet no stale key.
+- name: "Clean-Slate | Remove this platform's known_hosts file on the control node"
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.ssh/known_hosts.d/thepudding-{{ platform_index }}{{ item }}"
+    state: absent
+  # `.old`: the backup `ssh-keygen -R` (known_hosts_refresh) leaves beside it, with the old host keys
+  # (AC-12, 2026-12-16).
+  loop: ["", ".old"]
+  delegate_to: localhost
+  become: false
+- name: "Clean-Slate | Remove the legacy host keys of this platform's range from ~/.ssh/known_hosts"
+  ansible.builtin.lineinfile:
+    path: "{{ ansible_env.HOME }}/.ssh/known_hosts"
+    regexp: "{{ item }}"
+    state: absent
+  loop:
+    - "^{{ platform_net_prefix | regex_escape }}\\.[0-9]+\\.[0-9]+[ ,]"
+    - "^# (BEGIN|END) .*{{ platform_net_prefix | regex_escape }}\\.[0-9]+\\.[0-9]+$"
+  delegate_to: localhost
+  become: false
+  failed_when: false
+# --- Opt-in: revoke the installer's host access (platform_clean_slate_revoke_host_access) ---------------
+# Without it the API token in the cluster env file keeps working on the host after a teardown.
+- name: "Clean-Slate | Revoke host access | Read the token id from {{ cluster_env_file }} (no_log)"
+  ansible.builtin.command:
+    argv:
+      - "{{ platform_venv_python }}"
+      - "{{ platform_clean_slate_cluster_env_helper }}"
+      - --env-file
+      - "{{ cluster_env_file }}"
+  args:
+    chdir: "{{ platform_repo_root }}"
+  register: platform_cs_revoke_env
+  changed_when: false
+  no_log: true
+  when: platform_clean_slate_revoke_host_access | bool
+- name: "Clean-Slate | Revoke host access | Split the token into user and id (no secret kept)"
+  ansible.builtin.set_fact:
+    platform_cs_revoke_token: >-
+      {{ ((platform_cs_revoke_env.stdout | from_json).TF_VAR_proxmox_api_token | default('')).split('=')[0] }}
+  no_log: true
+  when: platform_clean_slate_revoke_host_access | bool
+- name: "Clean-Slate | Revoke host access | A token user!id must be set to revoke"
+  ansible.builtin.assert:
+    that:
+      - platform_cs_revoke_token is match('^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$')
+    fail_msg: >-
+      host_access_not_revoked: {{ cluster_env_file }} has no PROXMOX_API_TOKEN of the form user!id=secret,
+      so there is no token to revoke. Nothing was changed on the host.
+    quiet: true
+  when: platform_clean_slate_revoke_host_access | bool
+- name: "Clean-Slate | Revoke host access | Remove the API token on the Proxmox host (pveum user token remove)"
+  ansible.builtin.command:
+    argv:
+      - "{{ platform_venv_python | dirname }}/ansible"
+      - proxmox
+      - -i
+      - "{{ platform_clean_slate_proxmox_inventory }}"
+      - --extra-vars
+      - "ansible_host={{ platform_clean_slate_proxmox_host }}"
+      - -m
+      - ansible.builtin.command
+      - -a
+      - >-
+        pveum user token remove {{ platform_cs_revoke_token.split('!')[0] }}
+        {{ platform_cs_revoke_token.split('!')[1] }}
+  args:
+    chdir: "{{ platform_repo_root }}"
+  register: platform_cs_revoke
+  changed_when: platform_cs_revoke.rc == 0
+  when: platform_clean_slate_revoke_host_access | bool
+- name: "Clean-Slate | Revoke host access | Remove PROXMOX_API_TOKEN from {{ cluster_env_file }}"
+  ansible.builtin.lineinfile:
+    path: >-
+      {{ (platform_repo_root ~ '/' ~ cluster_env_file)
+         if not (cluster_env_file is match('^/')) else cluster_env_file }}
+    regexp: "^PROXMOX_API_TOKEN="
+    state: absent
+  delegate_to: localhost
+  become: false
+  when: platform_clean_slate_revoke_host_access | bool
+- name: "Clean-Slate | Revoke host access | Report"
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('Host access revoked: token ' ~ platform_cs_revoke_token ~ ' removed on ' ~ platform_clean_slate_proxmox_host
+          ~ ' and PROXMOX_API_TOKEN removed from ' ~ cluster_env_file ~ '; the next local-mode apply mints a new one.')
+         if (platform_clean_slate_revoke_host_access | bool)
+         else ('The installer API token in ' ~ cluster_env_file ~ ' still works on the host. To revoke it, run this '
+               ~ 'clean-slate with -e platform_clean_slate_revoke_host_access=true.') }}
+# The workstation's part of this platform (workstation-networking R17): its route (by the path it was
+# added with: the NetworkManager profile or the root-owned helper), its SSH pin and its DNS files, on
+# the control node, never another platform's. The role itself never elevates there. A failure is a
+# warning, not a failed teardown: the host is already clean.
+- name: "Clean-Slate | Undo this platform's workstation route, SSH pin and DNS on the control node"
+  ansible.builtin.command:
+    argv:
+      - "{{ platform_venv_python }}"
+      - scripts/installer/workstation_network.py
+      - undo
+      - --cluster-env
+      - "{{ cluster_env_file }}"
+      - --format
+      - json
+  args:
+    chdir: "{{ platform_repo_root }}"
+  delegate_to: localhost
+  become: false
+  register: platform_cs_workstation_undo
+  changed_when: >-
+    platform_cs_workstation_undo.rc == 0
+    and '"removed": []' not in platform_cs_workstation_undo.stdout
+  failed_when: false
+- name: "Clean-Slate | Report the workstation undo"
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('Workstation: removed '
+          ~ ((platform_cs_workstation_undo.stdout | from_json).removed | join('; ') or 'nothing')
+          ~ '; left ' ~ ((platform_cs_workstation_undo.stdout | from_json).left | join('; ') or 'nothing')
+          ~ ' (the forwarder and the helper stay: workstation_setup.py remove).')
+         if platform_cs_workstation_undo.rc == 0
+         else ('WARNING: the workstation undo failed (exit ' ~ platform_cs_workstation_undo.rc ~ '): '
+               ~ (platform_cs_workstation_undo.stderr | default('') | truncate(200)) ~ '. Run it by hand: '
+               ~ '~/venv/devinfra/bin/python scripts/installer/workstation_network.py undo --cluster-env '
+               ~ cluster_env_file) }}
 - name: "Clean-Slate | Report the platform prerequisites baseline is empty"
   ansible.builtin.debug:
     msg: >-

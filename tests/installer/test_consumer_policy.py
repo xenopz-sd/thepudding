@@ -351,7 +351,7 @@ def test_reserved_list_covers_every_platform_host():  # MT-95, HT-130
 def test_validation_time_guard_with_ten_siblings(tmp_path):  # MT-98
     for i in range(10):
         project(tmp_path, f"example-p{i}", exposed(f"h{i}") | {"slug": f"example-p{i}"})
-    text = (EXAMPLES / "full-dronefleet.yml").read_text(encoding="utf-8")
+    text = (EXAMPLES / "full-acmefleet.yml").read_text(encoding="utf-8")
     start = time.monotonic()
     result = cm.validate_text(text, platform_domain=DOMAIN, policy=POLICY, projects_dir=tmp_path)
     elapsed = time.monotonic() - start

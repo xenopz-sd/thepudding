@@ -95,7 +95,7 @@ def test_remedy_command_cannot_carry_a_shell_expansion():  # HT-91
 
 
 def test_role_id_value_is_never_written():  # HT-92
-    f = facts("full-dronefleet")
+    f = facts("full-acmefleet")
     cred = f["blocks"]["secrets"]["data"]["credential"]
     assert "role_id" not in cred and cred["role_id_file"].startswith("/etc/openbao-workload/")
     uuid = "6a1f0c52-8d3e-4b7a-9c10-2f4e5d6a7b8c"

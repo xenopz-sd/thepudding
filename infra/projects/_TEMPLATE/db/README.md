@@ -8,10 +8,10 @@ VLAN 20).
 
 - **Spec:** [`.kiro/specs/project-consumer-onboarding/`](../../../../.kiro/specs/project-consumer-onboarding/)
 - **ADR:** [ADR-0019 — per-project SVC-01 consumer root pattern](../../../../.kiro/decisions/0019-per-project-svc01-consumer-root-pattern.md)
-- **Install runbook (provision-then-test):** [`../INSTALL-RUNBOOK.md`](../../dronefleet/INSTALL-RUNBOOK.md)
+- **Install runbook (provision-then-test):** [`../INSTALL-RUNBOOK.md`](../../acmefleet/INSTALL-RUNBOOK.md)
 - **Consumer journey (end-to-end):** [`../../../../docs/CONSUMER-JOURNEY.md`](../../../../docs/CONSUMER-JOURNEY.md)
 
-> This is the **copy source** (WS-C9, ADR-0019). `dronefleet/db` is the scaffolded
+> This is the **copy source** (WS-C9, ADR-0019). `acmefleet/db` is the scaffolded
 > test instance. Copy this whole `db/` directory to
 > `infra/projects/<your-slug>/db/` and change `var.project_slug`'s default (or
 > pass `-var project_slug=<slug>`). Everything else — `vlan_id`, `host_index`,
@@ -47,7 +47,7 @@ the committed ledger, so a missing/colliding index **fails the plan** at the
 
 | Variable | Purpose |
 |---|---|
-| `project_slug` | The **only** project-identifying input. Must match a `slug` in [`projects.yaml`](../../../platform-foundation/projects.yaml). The root resolves `vlan_id` from the Registry and `host_index` from the ledger using it — **never** a free `vlan_id`/`host_index` input (Req 2.3, 3.8). Default `dronefleet`. |
+| `project_slug` | The **only** project-identifying input. Must match a `slug` in [`projects.yaml`](../../../platform-foundation/projects.yaml). The root resolves `vlan_id` from the Registry and `host_index` from the ledger using it — **never** a free `vlan_id`/`host_index` input (Req 2.3, 3.8). Default `acmefleet`. |
 | `db_engine` | `postgres` (default) or `mariadb` (strict-EU). |
 | `tier` | `small` (default) or `medium`. |
 | `proxmox_node_name`, `svc01_vmid`, `svc01_template_file_id`, `svc01_datastore_id` | Per-cluster plumbing threaded into the reused SVC-01 module. |
@@ -70,13 +70,13 @@ layer (Req 8.1).
 |---|---|
 | `https://pve.example.internal:8006/` | `TF_VAR_proxmox_endpoint` |
 | `USER@REALM!TOKENID=UUID` | `TF_VAR_proxmox_api_token` |
-| `<slug>` | the real project slug (e.g. `dronefleet`) |
+| `<slug>` | the real project slug (e.g. `acmefleet`) |
 | `<GITLAB-HOST>` / `<PROJECT-ID>` | `CI_API_V4_URL` / `CI_PROJECT_ID` |
 
 > **Terraform is not installed in the local authoring environment.** The
 > `offline` commands below (no infra/credentials) run anywhere the binary
 > exists. See [`TESTING.md`](../../../../docs/TESTING.md) and
-> [`../INSTALL-RUNBOOK.md`](../../dronefleet/INSTALL-RUNBOOK.md) for the full offline-vs-cluster
+> [`../INSTALL-RUNBOOK.md`](../../acmefleet/INSTALL-RUNBOOK.md) for the full offline-vs-cluster
 > guide and the provision-then-test walkthrough.
 
 ---
@@ -88,14 +88,14 @@ Format and validate the root with no infrastructure or credentials:
 <!-- doctest: offline -->
 <!-- cwd: . -->
 ```bash
-terraform -chdir=infra/projects/dronefleet/db fmt -check -recursive
+terraform -chdir=infra/projects/acmefleet/db fmt -check -recursive
 ```
 
 <!-- doctest: offline -->
 <!-- cwd: . -->
 ```bash
-terraform -chdir=infra/projects/dronefleet/db init -backend=false
-terraform -chdir=infra/projects/dronefleet/db validate
+terraform -chdir=infra/projects/acmefleet/db init -backend=false
+terraform -chdir=infra/projects/acmefleet/db validate
 ```
 
 Validate the Consumer_Manifest the orchestrator reads (offline, side-effect-free):
@@ -104,7 +104,7 @@ Validate the Consumer_Manifest the orchestrator reads (offline, side-effect-free
 <!-- cwd: . -->
 ```bash
 ~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
-  --check infra/projects/dronefleet/consumer-manifest.yml
+  --check infra/projects/acmefleet/consumer-manifest.yml
 ```
 
 ## Provision + test
@@ -112,6 +112,6 @@ Validate the Consumer_Manifest the orchestrator reads (offline, side-effect-free
 The real `terraform apply` (which creates the DB guest on the live project VLAN)
 and the `requires-infra`-gated tests that run against the freshly-provisioned DB
 are documented, in order, in the
-[**provision-then-test walkthrough**](../../dronefleet/INSTALL-RUNBOOK.md) — that runbook is
+[**provision-then-test walkthrough**](../../acmefleet/INSTALL-RUNBOOK.md) — that runbook is
 the single authoritative place for standing the DB up from nothing and then
 testing it.

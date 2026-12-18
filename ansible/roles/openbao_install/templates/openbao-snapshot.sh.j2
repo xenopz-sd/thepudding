@@ -118,9 +118,12 @@ fi
 SNAPSHOT_TOKEN="$(cat "${TOKEN_FILE}")"
 
 save_rc=0
-docker exec \
+# `docker exec` gets the NAME only (`-e BAO_TOKEN`) and takes the value from its own
+# environment (the assignment prefix): `-e BAO_TOKEN=<value>` would put the token in
+# the host's process list for the duration of the save.
+BAO_TOKEN="${SNAPSHOT_TOKEN}" docker exec \
   -e "BAO_ADDR=${BAO_ADDR}" \
-  -e "BAO_TOKEN=${SNAPSHOT_TOKEN}" \
+  -e BAO_TOKEN \
   -e "BAO_SKIP_VERIFY=true" \
   "${CONTAINER}" \
   "${BAO_BIN}" operator raft snapshot save "${CONTAINER_TMP}" || save_rc=$?

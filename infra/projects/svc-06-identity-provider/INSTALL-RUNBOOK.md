@@ -145,12 +145,12 @@ backing DB `proj-shared-zitadel` with its own isolated state, then
 # Default path: no ZITADEL_PROVISION_TOKEN needed — the role reads the
 # auto-minted token from OpenBao. OPENBAO_ADMIN_TOKEN must be in the env.
 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
-  ansible/playbooks/zitadel-org-provision.yml -e zop_project_slug=dronefleet
+  ansible/playbooks/zitadel-org-provision.yml -e zop_project_slug=acmefleet
 ```
 
-Creates org `proj-dronefleet`, default roles, and the `dronefleet-webapp` OIDC
+Creates org `proj-acmefleet`, default roles, and the `acmefleet-webapp` OIDC
 app; a re-run is a no-op success (already-exists). The OIDC client secret is
-written to OpenBao at `secret/proj-dronefleet/zitadel/oidc/dronefleet-webapp`.
+written to OpenBao at `secret/proj-acmefleet/zitadel/oidc/acmefleet-webapp`.
 
 > **Project role vocabulary + assertion (fix-zitadel-onboarding-role-keys-assertion,
 > §4).** Onboarding now provisions EXACTLY the project's declared role vocabulary
@@ -177,7 +177,7 @@ never passed on the argv, and `no_log` throughout:
 # Override path: a non-empty env token wins over the OpenBao value.
 export ZITADEL_PROVISION_TOKEN='<service-account-PAT>'
 ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
-  ansible/playbooks/zitadel-org-provision.yml -e zop_project_slug=dronefleet
+  ansible/playbooks/zitadel-org-provision.yml -e zop_project_slug=acmefleet
 ```
 
 ### A.3 — Verify OIDC discovery resolves

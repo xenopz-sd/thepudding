@@ -45,6 +45,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "installer"))
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ROLE_DIR = _REPO_ROOT / "ansible" / "roles" / "openbao_init_unseal"
@@ -253,10 +256,10 @@ class TestSection73ReadsBackAndAsserts:
         # the policy name is a BARE (unquoted) positional var in the concat
         # expression, so assert it via the raw expression string.
         assert "openbao_platform_admin_policy_name" in raw
-        # authenticates with the Root_Token in the exec env: `'BAO_TOKEN=' ~
-        # openbao_root_token` — literal prefix token + the var spliced in.
-        assert "BAO_TOKEN=" in tokens
-        assert "openbao_root_token" in raw
+        # authenticates with the Root_Token in the exec env by name (`-e BAO_TOKEN`), the
+        # value on stdin (token-not-on-argv), never `BAO_TOKEN=<value>` on the argv.
+        assert "BAO_TOKEN" in tokens and "BAO_TOKEN=" not in tokens and "openbao_root_token" not in raw
+        assert secret_stdin.stdin_value(t, "BAO_TOKEN") == "{{ openbao_root_token }}"
         # the -tls-skip-verify conditional splice is present and gated
         _asserts_tls_skip_splice(argv)
         # a read never reports a change (idempotent, Req 13)

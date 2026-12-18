@@ -271,7 +271,7 @@
 # and a de-masked failure condition makes a silent false-success impossible.
 - name: "Clean-Slate | Ensure ~/.ssh exists (0700) for the Traefik_Guest known_hosts reconcile"
   ansible.builtin.file:
-    path: "{{ ansible_env.HOME }}/.ssh"
+    path: "{{ ansible_env.HOME }}/.ssh/known_hosts.d"
     state: directory
     mode: "0700"
 
@@ -282,7 +282,7 @@
       - -R
       - "{{ svc07_traefik_guest_host }}"
       - -f
-      - "{{ ansible_env.HOME }}/.ssh/known_hosts"
+      - "{{ ansible_env.HOME }}/.ssh/known_hosts.d/thepudding-{{ svc07_traefik_guest_host.split('.')[1] }}"
   register: svc07_traefik_knownhosts_purge
   changed_when: "'updated' in (svc07_traefik_knownhosts_purge.stderr | default(''))"
   failed_when: false
@@ -312,7 +312,7 @@
 
 - name: "Clean-Slate | Append the Traefik_Guest host key to known_hosts (only when reachable)"
   ansible.builtin.blockinfile:
-    path: "{{ ansible_env.HOME }}/.ssh/known_hosts"
+    path: "{{ ansible_env.HOME }}/.ssh/known_hosts.d/thepudding-{{ svc07_traefik_guest_host.split('.')[1] }}"
     create: true
     mode: "0600"
     marker: "# {mark} SVC-07 clean-slate Traefik_Guest key for {{ svc07_traefik_guest_host }}"

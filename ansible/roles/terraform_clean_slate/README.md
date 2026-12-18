@@ -51,7 +51,7 @@ localhost). Recreate is a SEPARATE step — after the reset, run the normal
   ansible/playbooks/clean-slate.yml \
   --extra-vars "ansible_host=<real-proxmox-lan-ip>" \
   -e clean_slate_enabled=true -e clean_slate_confirm=1070 \
-  -e '{"clean_slate_targets":[{"name":"svc07-20-01","terraform_root":"infra/projects/svc-07-secrets-manager","resource_address":"proxmox_virtual_environment_container.primary","node":"shrimp","vmid":1070}]}'
+  -e '{"clean_slate_targets":[{"name":"svc07-20-01","terraform_root":"infra/projects/svc-07-secrets-manager","resource_address":"proxmox_virtual_environment_container.primary","node":"<node>","vmid":1070}]}'
 ```
 
 The role never runs `terraform apply`/`destroy`; `prevent_destroy` on the guests

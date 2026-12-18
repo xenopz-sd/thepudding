@@ -11,4 +11,7 @@ galaxy_info:
     records reconciled from the generated inventories (dns_records_sync).
   license: MIT
   min_ansible_version: "2.14"
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: svc10_bootstrap

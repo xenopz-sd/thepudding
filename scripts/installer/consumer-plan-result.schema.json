@@ -203,6 +203,84 @@
         "$ref": "#/$defs/problem"
       }
     },
+    "adoption_preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "services"
+      ],
+      "description": "plan only: what apply would do with each service of an earlier release (an inventory, no completion marker) or an unfinished install of this clone, from the same health checks as apply. Read-only: nothing is written. Absent when there is no such service.",
+      "properties": {
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "service",
+              "inventory",
+              "decision",
+              "reason",
+              "checks",
+              "needed",
+              "blocks_apply"
+            ],
+            "properties": {
+              "service": {
+                "type": "string"
+              },
+              "inventory": {
+                "type": "string"
+              },
+              "decision": {
+                "enum": [
+                  "adopt",
+                  "reinstall",
+                  "unadoptable"
+                ],
+                "description": "adopt: every health check passed, apply writes the completion marker without a bootstrap. unadoptable: a check failed, apply never reinstalls it (and stops with exit 8 when the manifest needs it). reinstall: an install this clone started did not finish, apply --install-missing runs its bootstrap again."
+              },
+              "reason": {
+                "type": "string"
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "check",
+                    "ok"
+                  ],
+                  "properties": {
+                    "check": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "expect": {
+                      "type": "string"
+                    },
+                    "got": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "needed": {
+                "type": "boolean",
+                "description": "the manifest needs this service"
+              },
+              "blocks_apply": {
+                "type": "boolean",
+                "description": "unadoptable and needed: apply stops on it (platform_service_unadoptable, exit 8)"
+              }
+            }
+          }
+        }
+      }
+    },
     "local": {
       "type": "object",
       "additionalProperties": false,
@@ -269,6 +347,173 @@
         "gitlab",
         null
       ]
+    },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Platform-level facts read from the cluster, not from the manifest (platform-address-plan). Optional: absent when the API cannot be read yet (a bare host).",
+      "properties": {
+        "isolation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "current",
+            "desired"
+          ],
+          "description": "The standing cross-project DROP rule: update (apply changes its coverage in place), none, absent or unknown (the rules could not be read).",
+          "properties": {
+            "state": {
+              "enum": [
+                "update",
+                "none",
+                "absent",
+                "unknown"
+              ]
+            },
+            "current": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "maxLength": 43
+              }
+            },
+            "desired": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 43
+              }
+            }
+          }
+        },
+        "address_plan": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "index",
+            "block",
+            "duplicate_gateway",
+            "macs"
+          ],
+          "description": "status only (platform-address-plan R14): the duplicate-gateway check on VLAN 20 over root SSH. found names the foreign MACs; unknown says why (no arping, no p20, SSH failed).",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "block": {
+              "type": "string",
+              "maxLength": 18
+            },
+            "duplicate_gateway": {
+              "enum": [
+                "none",
+                "found",
+                "unknown"
+              ]
+            },
+            "macs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+              }
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        }
+      }
+    },
+    "workstation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "status only: this workstation's part of the platform, read-only (workstation-networking R19): whether it reaches VLAN 20 and by which path the route would be added, whether its SSH pin is there, and the helper's state.",
+      "properties": {
+        "route": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reaches",
+            "message",
+            "path",
+            "persistent"
+          ],
+          "properties": {
+            "reaches": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            },
+            "path": {
+              "enum": [
+                "nm",
+                "helper",
+                "announced"
+              ]
+            },
+            "persistent": {
+              "type": "boolean"
+            }
+          }
+        },
+        "ssh_pin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "present"
+          ],
+          "properties": {
+            "present": {
+              "type": "boolean"
+            }
+          }
+        },
+        "helper": {
+          "enum": [
+            "ok",
+            "outdated",
+            "missing",
+            "refused"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "dns": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "files_current",
+            "resolves"
+          ],
+          "properties": {
+            "path": {
+              "enum": [
+                "helper",
+                "announced"
+              ]
+            },
+            "files_current": {
+              "type": "boolean"
+            },
+            "resolves": {
+              "type": "boolean",
+              "description": "127.0.0.153 answers svc10-20-01.<domain> with 10.<N>.20.25"
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -298,7 +543,14 @@
             "internal_error",
             "handoff_unreadable",
             "vlan_in_use",
-            "registry_exhausted"
+            "registry_exhausted",
+            "isolation_rule_update",
+            "platform_index_mismatch",
+            "platform_index_unverified",
+            "address_plan_collision",
+            "platform_service_partial",
+            "platform_service_legacy",
+            "platform_service_unadoptable"
           ]
         },
         "message": {

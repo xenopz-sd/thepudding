@@ -26,7 +26,7 @@ svc06_proxmox_host_inventory: ansible/inventory/proxmox-hosts.yml
 #   * svc06_traefik_guest_host — the Traefik (SVC-09) guest the fragment lives on
 #     (the file-provider owner, delegate target). Default is the SVC-09 VLAN-20
 #     IP (10.0.20.12 per ADR-0015), matching zitadel-server's default.
-svc06_traefik_guest_host: "10.0.20.12"
+svc06_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 svc06_traefik_guest_user: "root"
 svc06_traefik_guest_python: "/usr/bin/python3"
 # SSH private key used to reach the Traefik_Guest when the removal delegates from
@@ -62,14 +62,15 @@ svc06_zitadel_route_fragment: "{{ svc06_traefik_dynamic_config_dir }}/zitadel-ro
 # the ZITADEL masterkey; losing it forces a full data re-encryption). Names mirror
 # zitadel-server/defaults so the SAME source + container are targeted (the clear
 # undoes exactly what zitadel-server wrote). BAO_TOKEN comes from
-# OPENBAO_ADMIN_TOKEN and is passed to `docker exec` as `-e BAO_TOKEN=<value>` (on
-# that argv on the guest, WS-C62); the clear task is no_log.
+# OPENBAO_ADMIN_TOKEN and is passed to `docker exec` by name (`-e BAO_TOKEN`) with
+# the value on stdin; the clear task is no_log.
 #
 # svc06_openbao_addr is ALSO a play-level var in svc-06-bootstrap.yml (default
 # 10.0.20.10); it is repeated here as a role default so a standalone role run has
 # a value. Empty -> the clear is skipped (OpenBao unwired).
 svc06_openbao_addr: ""
-svc06_openbao_cli_host: "10.0.20.10"         # delegate_to the OpenBao primary (VLAN-20 IP)
+# delegate_to the OpenBao primary (VLAN-20 IP)
+svc06_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 svc06_openbao_cli_user: "root"
 svc06_openbao_cli_python: "/usr/bin/python3"
 svc06_openbao_primary_container_name: "openbao-openbao-1"
@@ -82,3 +83,10 @@ svc06_openbao_tls_skip_verify: true
 # throwaway guard under its OWN --service, so a narrow AGENT_LIVE_AUTHORIZED_SERVICES scope
 # must grant them all. Composes svc-01-bootstrap.yml clean-slate.
 svc06_guard_composed_services: [svc01]
+# "Not there" is already removed (AC-12 run 1, 2026-12-15). OpenBao answers a delete below an auth method that was
+# never enabled with `Code: 404 ... no handler for route`, and a read or patch of an absent record with
+# `No value found at`; Proxmox answers a guest or bridge with `does not exist`. A teardown after an apply that
+# stopped early must not fail on those. Any other error (403, a sealed or unreachable OpenBao, a missing container)
+# stays a failure in strict mode. The same pattern is in every role that tears down; a test compares them and
+# checks it against the messages measured on a real OpenBao.
+svc06_cs_teardown_absent_pattern: '(?i)no handler for route|code: 404|no value found at|does not exist'

@@ -22,7 +22,7 @@ zitadel_smtp_base_url: "https://auth.{{ zitadel_smtp_platform_domain }}"
 # Dev self-signed Traefik cert (ADR-0013) => skip verification; set false once a real CA exists (P4).
 zitadel_smtp_base_url_tls_skip_verify: true
 # The catcher: VLAN-20 IP + SMTP port (kept in sync with mailcatcher_install/defaults).
-zitadel_smtp_catcher_host: "10.0.20.21"
+zitadel_smtp_catcher_host: "{{ platform_net_prefix }}.20.21"
 zitadel_smtp_catcher_port: 1025
 zitadel_smtp_sender_address: "noreply@{{ zitadel_smtp_platform_domain }}"
 zitadel_smtp_sender_name: "ZITADEL (dev)"
@@ -36,7 +36,7 @@ zitadel_smtp_venv_python: "{{ ansible_env.HOME }}/venv/devinfra/bin/python"
 zitadel_smtp_helper: "scripts/installer/zitadel_smtp.py"
 
 # --- Token source 2: OpenBao (same path/field as zitadel-org-provision) -------------------
-zitadel_smtp_openbao_cli_host: "10.0.20.10"
+zitadel_smtp_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 zitadel_smtp_openbao_container: "openbao-openbao-1"
 zitadel_smtp_openbao_bao_bin: "bao"
 zitadel_smtp_openbao_bao_addr: "https://127.0.0.1:8200"

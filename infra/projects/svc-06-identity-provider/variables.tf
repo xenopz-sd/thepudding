@@ -63,9 +63,9 @@ variable "zitadel_vmid" {
 variable "zitadel_host_index" {
   description = <<-EOT
     Zero-based host position within VLAN 20 for the ZITADEL guest. The module
-    computes the static IPv4 as cidrhost("10.0.20.0/24", 10 + host_index). MUST
+    computes the static IPv4 as cidrhost("10.<platform_index>.20.0/24", 10 + host_index). MUST
     differ from the backing DB's host_index (svc06_db_host_index=4 in the
-    installer) so the two guests do not collide. Default 5 -> 10.0.20.15.
+    installer) so the two guests do not collide. Default 5 -> 10.<platform_index>.20.15.
   EOT
   type        = number
   default     = 5
@@ -112,4 +112,15 @@ variable "operator_ssh_public_keys" {
   EOT
   type        = list(string)
   default     = []
+}
+
+variable "platform_index" {
+  description = "The platform index N: the second octet of every platform address 10.<N>.<vlan_id>.<host> (NET-00, platform-address-plan R1, R2). 0 is the address plan of earlier releases. Fed by TF_VAR_platform_index."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.platform_index >= 0 && var.platform_index <= 255 && floor(var.platform_index) == var.platform_index
+    error_message = "platform_index must be an integer from 0 to 255 (the second octet of 10.<N>.<vlan_id>.<host>)."
+  }
 }

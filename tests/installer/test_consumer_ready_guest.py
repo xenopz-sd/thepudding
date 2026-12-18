@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 import consumer_secret_refs as refs
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
 REPO = Path(__file__).resolve().parents[2]
 ROLES = REPO / "ansible" / "roles"
 READY = ROLES / "consumer_ready_guest" / "tasks" / "main.yml"
@@ -22,8 +23,8 @@ DECISION = ROLES / "consumer_bootstrap" / "tasks" / "credential_decision.yml"
 BOOTSTRAP = ROLES / "consumer_bootstrap" / "tasks" / "main.yml"
 PLAYBOOK = REPO / "ansible" / "playbooks" / "consumer-workload-ready.yml"
 EXAMPLES = REPO / "docs" / "examples" / "consumer-manifests"
-ANSIBLE = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
-needs_ansible = pytest.mark.skipif(not ANSIBLE.exists(), reason="ansible-playbook is not in the venv")
+ANSIBLE = ansible_bin.path()
+needs_ansible = ansible_bin.needs_ansible
 
 
 def load(path: Path):
@@ -193,7 +194,8 @@ def test_ready_guest_order():  # AT-R03
     assert positions == sorted(positions)
     play = load(PLAYBOOK)[0]
     assert play["hosts"] == "workload"
-    assert [r["role"] for r in play["roles"]] == ["common", "consumer_ready_guest"], "common runs first (AP-RDY-03)"
+    assert [r["role"] for r in play["roles"]] == ["platform_address", "common", "consumer_ready_guest"], (
+        "common runs first after the platform index resolver (AP-RDY-03, platform-address-plan R5)")
     steps = [t["vars"]["consumer_step_id"] for t in flat(load(BOOTSTRAP))
              if (t.get("ansible.builtin.include_role") or {}).get("tasks_from") == "step"]
     assert steps.index("oidc_bridge") < steps.index("ready_guest") < steps.index("credential_staging") < steps.index("agent_sidecar") < steps.index("ready_checks")
@@ -216,7 +218,7 @@ def test_the_ready_playbook_is_not_a_bootstrap_playbook():  # AT-E03, AT-W06
 
 def test_reference_deployer_only_deploys_the_app():  # AT-R05
     play = load(REPO / "ansible" / "playbooks" / "hello-workload-deploy.yml")[0]
-    assert [r["role"] for r in play["roles"]] == ["hello_workload_deploy"]
+    assert [r["role"] for r in play["roles"]] == ["platform_address", "hello_workload_deploy"]
     names = [str(t.get("name", "")) for t in flat(load(ROLES / "hello_workload_deploy" / "tasks" / "main.yml"))]
     assert not any("Stage the secret_id" in n or "Stage the role_id" in n for n in names)
     assert any("Stand up the reference workload via the existing openbao-agent role" in n for n in names)
@@ -340,7 +342,7 @@ def test_app_secret_refs_equal_the_example_handoff(path):  # HO-SCR-04
 
 
 def test_mappings_use_the_subpath_and_field_names_only():
-    got = refs.agent_mappings(refs.app_secret_refs(effective_of("full-dronefleet"), "dronefleet"))
+    got = refs.agent_mappings(refs.app_secret_refs(effective_of("full-acmefleet"), "dronefleet"))
     assert got == [{"kv_subpath": "db", "kv_field": "database_url", "env_key": "DATABASE_URL"},
                    {"kv_subpath": "s3", "kv_field": "access_key_id", "env_key": "AWS_ACCESS_KEY_ID"},
                    {"kv_subpath": "s3", "kv_field": "secret_access_key", "env_key": "AWS_SECRET_ACCESS_KEY"}]

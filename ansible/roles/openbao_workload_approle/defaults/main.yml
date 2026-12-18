@@ -19,8 +19,8 @@
 # AUTH: a PLATFORM-ADMIN token (NOT the Root_Token — revoked after bootstrap).
 # Supplied at runtime from an operator-controlled, NEVER-COMMITTED env var (a
 # gitignored .env or a GitLab CI/CD protected+masked variable) via an `env`
-# lookup. Passed to every `bao` call as `-e BAO_TOKEN={{ openbao_admin_token }}`
-# on the docker exec, with `no_log: "{{ openbao_no_log }}"` — hidden by DEFAULT
+# lookup. Passed to every `bao` call by name (`-e BAO_TOKEN` on the docker exec)
+# with the value on stdin, with `no_log: "{{ openbao_no_log }}"` — hidden by DEFAULT
 # (openbao_no_log resolves to true when the DEV-ONLY openbao_dev_expose_secrets
 # opt-in is off, the NON-NEGOTIABLE acceptance/production posture). Mirrors the
 # sibling openbao_project_onboard / openbao_init_unseal roles.
@@ -60,7 +60,7 @@ openbao_projects_yaml_path: >-
 # The control-plane writes run via `docker exec` against the PRIMARY OpenBao
 # container (consistent with openbao_project_onboard), using the server's own
 # `bao` binary/version — no host bao install needed.
-openbao_primary_ip: "10.0.20.10"
+openbao_primary_ip: "{{ platform_net_prefix }}.20.10"
 openbao_api_port: 8200
 openbao_primary_addr: "https://{{ openbao_primary_ip }}:{{ openbao_api_port }}"
 
@@ -203,3 +203,10 @@ openbao_workload_approle_mint_secret_id: true
 # How the teardown reaches the primary (the offline tests set `local`), and the role it deletes.
 openbao_teardown_connection: ssh
 openbao_workload_role_path: "auth/{{ openbao_approle_mount_path }}/role/{{ openbao_workload_role_name }}"
+# "Not there" is already removed (AC-12 run 1, 2026-12-15). OpenBao answers a delete below an auth method that was
+# never enabled with `Code: 404 ... no handler for route`, and a read or patch of an absent record with
+# `No value found at`; Proxmox answers a guest or bridge with `does not exist`. A teardown after an apply that
+# stopped early must not fail on those. Any other error (403, a sealed or unreachable OpenBao, a missing container)
+# stays a failure in strict mode. The same pattern is in every role that tears down; a test compares them and
+# checks it against the messages measured on a real OpenBao.
+openbao_workload_teardown_absent_pattern: '(?i)no handler for route|code: 404|no value found at|does not exist'

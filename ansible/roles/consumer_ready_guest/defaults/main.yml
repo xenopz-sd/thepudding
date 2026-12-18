@@ -18,7 +18,7 @@ consumer_app_mappings: []
 # Whether the manifest declares `secrets` (the credential, the OpenBao check and the sidecar apply).
 consumer_ready_secrets_declared: true
 # OpenBao health probe from the guest (AP-RDY-02). The primary address matches the other consumer roles.
-consumer_ready_openbao_addr: "10.0.20.10"
+consumer_ready_openbao_addr: "{{ platform_net_prefix }}.20.10"
 consumer_ready_openbao_health_codes: [200, 429, 472, 473, 501, 503]
 consumer_ready_openbao_timeout: 10
 # Dev TLS posture of the primary (explicit opt-in, as everywhere else). false means verify.

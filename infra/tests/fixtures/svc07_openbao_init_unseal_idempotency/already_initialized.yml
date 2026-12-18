@@ -65,4 +65,6 @@
     # The guard + gating machinery under test is identical for both roles.
     openbao_role: "unsealer"
   roles:
+    # The platform index first, as every real play (the roles have no N = 0 fallback; platform-address-plan AC-11).
+    - role: platform_address
     - role: openbao_init_unseal

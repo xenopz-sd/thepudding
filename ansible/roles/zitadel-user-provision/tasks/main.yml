@@ -23,7 +23,8 @@
     fail_msg: >-
       This action reads/removes the org's user-manager secret in OpenBao
       ({{ zup_openbao_usermgr_secret_path }}), so it needs zup_openbao_addr set (e.g. -e
-      zup_openbao_addr=10.0.20.10) and OPENBAO_ADMIN_TOKEN in the environment. No secret is shown.
+      zup_openbao_addr={{ platform_net_prefix }}.20.10) and OPENBAO_ADMIN_TOKEN in the environment.
+      No secret is shown.
     quiet: true
   no_log: true
 - name: "ZITADEL-user | Run the '{{ zup_action }}' action"

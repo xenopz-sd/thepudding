@@ -40,6 +40,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 # tests/installer/test_zitadel_org_provision_production_tls.py -> repo root parents[2].
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -84,7 +85,7 @@ def _command_argv_text(task: dict) -> str | None:
     for mod in ("ansible.builtin.command", "command"):
         spec = task.get(mod)
         if isinstance(spec, dict):
-            argv = spec.get("argv")
+            argv = secret_stdin.inner_argv(task)  # the command behind the secret-on-stdin prefix
             if isinstance(argv, list):
                 return " ".join(str(a) for a in argv)
             if isinstance(argv, str):
@@ -258,16 +259,16 @@ def test_dev_guest_path_has_no_insecure():
 def test_production_task_keeps_no_log_and_token_in_env():
     """Preservation (Validates: Req 3.2).
 
-    The production-path task keeps no_log: true and carries the token via
-    environment: ZITADEL_PROVISION_TOKEN — never on the argv.
+    The production-path task keeps no_log: true and hands ZITADEL_PROVISION_TOKEN
+    to the helper's environment from stdin — never on the argv and never in
+    `environment:` (token-not-on-argv).
     """
     tasks = _load_role_tasks(_ZOP_TASKS)
     prod = _find_production_helper_task(tasks)
     assert prod is not None, "production-path helper task not found."
     assert prod.get("no_log") is True, "production-path task must keep no_log: true (Req 3.2)."
-    env = prod.get("environment") or {}
-    assert "ZITADEL_PROVISION_TOKEN" in env, (
-        "production-path task must carry the token via environment: (Req 3.2)."
+    assert secret_stdin.reads_from_stdin(prod, "ZITADEL_PROVISION_TOKEN"), (
+        "production-path task must hand the token over on stdin (Req 3.2)."
     )
     argv = _command_argv_text(prod) or ""
     assert "ZITADEL_PROVISION_TOKEN" not in argv, (

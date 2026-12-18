@@ -43,4 +43,7 @@ galaxy_info:
 # enabled the KV v2 engine, and after openbao_project_onboard has created the
 # policy-<slug> isolation triple the Workload_AppRole binds to. The ordering is
 # expressed in the playbook, not as a hard meta dependency here.
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: openbao_workload_approle

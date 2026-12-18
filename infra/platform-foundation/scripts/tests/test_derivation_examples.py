@@ -73,22 +73,22 @@ _HOST_INDICES_YAML = (
 
 def test_vlan_102_subnet_cidr():
     """VLAN 102 -> ``10.0.102.0/24`` (NET-00 worked example, Req 2.1)."""
-    assert subnet_cidr(102) == "10.0.102.0/24"
+    assert subnet_cidr(102, platform_index=0) == "10.0.102.0/24"
 
 
 def test_vlan_102_gateway():
     """VLAN 102 gateway is ``10.0.102.1`` (NET-00 worked example, Req 2.1)."""
-    assert gateway_ip(102) == "10.0.102.1"
+    assert gateway_ip(102, platform_index=0) == "10.0.102.1"
 
 
 def test_vlan_102_first_host_is_dot_10():
     """First host (index 0) on VLAN 102 is ``.10`` (Req 2.2, 2.3)."""
-    assert host_ip(102, 0) == "10.0.102.10"
+    assert host_ip(102, 0, platform_index=0) == "10.0.102.10"
 
 
 def test_vlan_102_second_host_is_dot_11():
     """Second host (index 1) on VLAN 102 is ``.11`` (Req 2.3)."""
-    assert host_ip(102, 1) == "10.0.102.11"
+    assert host_ip(102, 1, platform_index=0) == "10.0.102.11"
 
 
 def test_first_host_hostname_svc01_102_01():
@@ -124,8 +124,8 @@ def test_shared_registry_svc14_20_01_hostname():
 
 def test_shared_registry_svc14_first_host_at_10_0_20_10():
     """Shared registry first host is ``10.0.20.10`` (NET-00 worked example)."""
-    assert subnet_cidr(20) == "10.0.20.0/24"
-    assert host_ip(20, 0) == "10.0.20.10"
+    assert subnet_cidr(20, platform_index=0) == "10.0.20.0/24"
+    assert host_ip(20, 0, platform_index=0) == "10.0.20.10"
 
 
 # --- Edge/error: VLAN-ID allocation (Requirements 1.5, 9.1, 9.2) ---------
@@ -156,13 +156,13 @@ def test_registry_at_max_raises_vlan_exhaustion():
 
 def test_host_index_at_254_boundary_ok():
     """Index 244 maps to the last usable octet ``.254`` (boundary is inclusive)."""
-    assert host_ip(102, 244) == "10.0.102.254"
+    assert host_ip(102, 244, platform_index=0) == "10.0.102.254"
 
 
 def test_host_index_beyond_254_raises_exhaustion():
     """Index 245 would push past ``.254`` -> ``HostAddressExhaustionError`` (Req 2.6)."""
     with pytest.raises(HostAddressExhaustionError):
-        host_ip(102, 245)
+        host_ip(102, 245, platform_index=0)
 
 
 # --- Edge/error: slug rejection (Requirement 3.1 token validation) -------
@@ -254,7 +254,7 @@ def test_vlan20_concrete_index_to_ip_map():
     }
     for key, (index, ip) in expected.items():
         assert by_key[key] == index, f"{key} expected host_index {index}"
-        assert host_ip(20, index) == ip, f"{key} expected {ip}"
+        assert host_ip(20, index, platform_index=0) == ip, f"{key} expected {ip}"
 
 
 def test_vlan20_allocated_indices_all_distinct():
@@ -325,7 +325,7 @@ def test_svc09_assigned_host_index_is_2():
     """SVC-09 Traefik's assigned host index on VLAN 20 is 2 (-> 10.0.20.12)."""
     ledger = _vlan20_read_view_ledger()
     assert assigned_host_index(ledger, 20, "svc09") == 2
-    assert host_ip(20, assigned_host_index(ledger, 20, "svc09")) == "10.0.20.12"
+    assert host_ip(20, assigned_host_index(ledger, 20, "svc09"), platform_index=0) == "10.0.20.12"
 
 
 def test_svc09_peer_host_indices_exclude_self():

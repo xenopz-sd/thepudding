@@ -77,8 +77,10 @@ def test_the_guard_never_prints_the_value_and_names_the_remedy():
 def test_BUG_the_orchestrator_wires_openbao_by_default():
     plays = yaml.safe_load(_PLAY.read_text(encoding="utf-8"))
     v = plays[0]["vars"]
-    assert v["obs_openbao_addr"] == "10.0.20.10"
-    assert v["obs_openbao_cli_host"] == "10.0.20.10"
+    # platform-address-plan R10: 10.<N>.20.10 from the platform prefix; the rendered N = 0 value 10.0.20.10 is pinned by
+    # the services render golden (tests/installer/test_address_plan_services.py).
+    assert v["obs_openbao_addr"] == "{{ platform_net_prefix }}.20.10"
+    assert v["obs_openbao_cli_host"] == "{{ platform_net_prefix }}.20.10"
 
 
 # --------------------------------------------------------------------------- #

@@ -135,7 +135,19 @@
 
 - name: "Provisioning | terraform init (local backend)"
   ansible.builtin.command:
-    argv: [terraform, init, -input=false, -reconfigure]
+    argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
+      - terraform
+      - init
+      - -input=false
+      - -reconfigure
+    stdin: |-
+      {{ (svc01_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ svc01_tf_root }}"
   environment: "{{ svc01_tf_env }}"
@@ -147,6 +159,11 @@
 - name: "Provisioning | terraform init (GitLab HTTP backend, per-slug state)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - init
       - -input=false
@@ -155,10 +172,14 @@
       - "-backend-config=lock_address={{ svc01_env_gitlab_state_address }}/lock"
       - "-backend-config=unlock_address={{ svc01_env_gitlab_state_address }}/lock"
       - -backend-config=username=gitlab-ci-token
-      - "-backend-config=password={{ svc01_env_ci_job_token }}"
+      - -backend-config=/dev/stdin
       - -backend-config=lock_method=POST
       - -backend-config=unlock_method=DELETE
       - -backend-config=retry_wait_min=5
+    stdin: |-
+      {{ (svc01_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
+      password = {{ svc01_env_ci_job_token | to_json }}
   args:
     chdir: "{{ svc01_tf_root }}"
   environment: "{{ svc01_tf_env }}"
@@ -187,6 +208,11 @@
   when: not (svc01_consumer_wrapper | bool)
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - apply
       - -input=false
@@ -222,6 +248,9 @@
       - "-var=enable_timescaledb={{ enable_timescaledb | default(false) | string | lower }}"
       - "-var=app_subnet_cidr={{ app_subnet_cidr | default('') }}"
       - "-var=enable_firewall_rules={{ enable_firewall_rules | default(false) | string | lower }}"
+    stdin: |-
+      {{ (svc01_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ svc01_tf_root }}"
   environment: "{{ svc01_tf_env }}"
@@ -237,6 +266,11 @@
   when: svc01_consumer_wrapper | bool
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - apply
       - -input=false
@@ -248,6 +282,9 @@
       - "-var=svc01_vmid={{ svc01_vmid }}"
       - "-var=svc01_template_file_id={{ svc01_template_file_id }}"
       - "-var=svc01_datastore_id={{ svc01_datastore_id }}"
+    stdin: |-
+      {{ (svc01_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ svc01_tf_root }}"
   environment: "{{ svc01_tf_env }}"
@@ -258,7 +295,19 @@
 # downstream role (known_hosts, bootstrap, handoff) uses the TRUE guest IP.
 - name: "Provisioning | Read the wrapper's ledger-resolved host_index (wrapper mode)"
   ansible.builtin.command:
-    argv: [terraform, output, -raw, host_index]
+    argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
+      - terraform
+      - output
+      - -raw
+      - host_index
+    stdin: |-
+      {{ (svc01_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ svc01_tf_root }}"
   environment: "{{ svc01_tf_env }}"
@@ -318,7 +367,7 @@
     name: "svc01-{{ vlan_id }}-01"
     groups:
       - postgres
-    ansible_host: "10.0.{{ vlan_id }}.{{ 10 + (host_index | default(0) | int) }}"
+    ansible_host: "{{ platform_net_prefix }}.{{ vlan_id }}.{{ 10 + (host_index | default(0) | int) }}"
     ansible_user: root
     ansible_connection: ssh
   changed_when: false
@@ -334,5 +383,5 @@
     name: known_hosts_refresh
   vars:
     khr_hosts:
-      - ip: "10.0.{{ vlan_id }}.{{ 10 + (host_index | default(0) | int) }}"
+      - ip: "{{ platform_net_prefix }}.{{ vlan_id }}.{{ 10 + (host_index | default(0) | int) }}"
         marker: "# {mark} SVC-01 installer host keys for {{ project_slug }}"

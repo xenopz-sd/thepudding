@@ -46,12 +46,15 @@
 - name: "Postgres | Read any existing DB credentials from OpenBao (no_log)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'
       - docker
       - exec
       - -e
       - "BAO_ADDR={{ postgres_openbao_cli_bao_addr | default('https://127.0.0.1:8200') }}"
       - -e
-      - "BAO_TOKEN={{ openbao_token | default(lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN'), true) }}"
+      - BAO_TOKEN
       - "{{ postgres_openbao_cli_container | default('openbao-openbao-1') }}"
       - bao
       - kv
@@ -59,7 +62,12 @@
       - "{{ postgres_openbao_tls_skip_verify | default(true) | ternary('-tls-skip-verify', '') }}"
       - -format=json
       - "secret/proj-{{ postgres_project_slug }}/postgres"
-  delegate_to: "{{ postgres_openbao_cli_host | default(groups['openbao'][0] | default('10.0.20.10')) }}"
+    stdin: |-
+      {{ (openbao_token | default(lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN'), true))
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+  delegate_to: >-
+    {{ postgres_openbao_cli_host
+       | default(groups['openbao'][0] | default((platform_net_prefix) ~ '.20.10')) }}
   vars:
     ansible_user: "{{ postgres_openbao_cli_user | default('root') }}"
     ansible_python_interpreter: "{{ postgres_openbao_cli_python | default('/usr/bin/python3') }}"
@@ -141,17 +149,21 @@
 # against the SVC-07 primary (the SAME mechanism the platform already uses to
 # talk to OpenBao — e.g. the openbao onboard role), rather than adding a new
 # community.hashi_vault collection dependency. The admin token is passed to
-# `docker exec` as `-e BAO_TOKEN=<value>`, so it is on that process's argv on the
-# guest for the call's duration (accepted on single-tenant guests; new code uses the
-# name-only `-e BAO_TOKEN` form, WS-C62). no_log on the whole task.
+# `docker exec` by name (`-e BAO_TOKEN`) with the value on the first stdin line;
+# the credentials follow on stdin as JSON (`kv put <path> -`), never on an argv.
+# no_log on the whole task.
 # Gated on an OpenBao address being available (OPENBAO_ADDR / openbao_addr): when
 # OpenBao is not reachable (e.g. an offline unit render) the write is skipped and
 # the generated passwords remain only in the 0600 runtime env on the guest.
 - name: "Postgres | Persist DB credentials to OpenBao via the bao CLI (no_log)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'
       - docker
       - exec
+      - -i
       - -e
       # BAO_ADDR is the address as seen FROM INSIDE the OpenBao container's own
       # network namespace, which is the container-local loopback — NOT the
@@ -160,22 +172,27 @@
       # 10.0.20.x:8200 refuses the connection; the listener answers on 127.0.0.1.
       - "BAO_ADDR={{ postgres_openbao_cli_bao_addr | default('https://127.0.0.1:8200') }}"
       - -e
-      - "BAO_TOKEN={{ openbao_token | default(lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN'), true) }}"
+      - BAO_TOKEN
       - "{{ postgres_openbao_cli_container | default('openbao-openbao-1') }}"
       - bao
       - kv
       - put
       - "{{ postgres_openbao_tls_skip_verify | default(true) | ternary('-tls-skip-verify', '') }}"
       - "secret/proj-{{ postgres_project_slug }}/postgres"
-      - "superuser_password={{ postgres_superuser_password }}"
-      - "app_role={{ postgres_app_role }}"
-      - "app_password={{ postgres_app_password }}"
-      - "exporter_role={{ postgres_exporter_role }}"
-      - "exporter_password={{ postgres_exporter_password }}"
-      - "db_name={{ postgres_db_name }}"
-      - "host={{ postgres_bind_ip }}"
-      - "port={{ postgres_port }}"
-  delegate_to: "{{ postgres_openbao_cli_host | default(groups['openbao'][0] | default('10.0.20.10')) }}"
+      - "-"
+    # The token, then the record as JSON (`kv put <path> -`, every field a string as the `k=v` form stored it):
+    # the passwords are not on the argv.
+    stdin: |-
+      {{ ((openbao_token | default(lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN'), true)))
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+      {{ ({'superuser_password': postgres_superuser_password | string,
+             'app_role': postgres_app_role | string, 'app_password': postgres_app_password | string,
+             'exporter_role': postgres_exporter_role | string, 'exporter_password': postgres_exporter_password | string,
+             'db_name': postgres_db_name | string, 'host': postgres_bind_ip | string,
+             'port': postgres_port | string} | to_json) }}
+  delegate_to: >-
+    {{ postgres_openbao_cli_host
+       | default(groups['openbao'][0] | default((platform_net_prefix) ~ '.20.10')) }}
   # The delegate (the OpenBao guest) is addressed by IP and is NOT necessarily a
   # defined inventory host in the child postgres.yml play — so pin its connection
   # vars explicitly. Without a pinned interpreter, ansible runs interpreter
@@ -405,8 +422,13 @@
 - name: "Postgres | Probe whether the app role already matches (attributes, grants, password) (no_log)"
   ansible.builtin.shell:
     executable: /bin/bash
+    # PGPASSWORD arrives on stdin (the heredocs below give each `docker exec -i` its own stdin).
+    stdin: |-
+      {{ (postgres_app_password)
+         | default(undef('secret_missing: PGPASSWORD is empty'), true) }}
     cmd: |
       set -o pipefail
+      [ -t 0 ] && exec </dev/null; IFS= read -r PGPASSWORD; export PGPASSWORD
       attrs=$(docker exec -i {{ postgres_container_name }} psql -U postgres -tA 2>/dev/null <<'SQL' || true
       SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreaterole
         AND rolcreatedb = {{ postgres_app_role_createdb | default(false) | bool | ternary('true', 'false') }}
@@ -424,8 +446,6 @@
       docker exec -e PGPASSWORD {{ postgres_container_name }} \
         psql -h 127.0.0.1 -U {{ postgres_app_role }} -d {{ postgres_db_name }} -tAc 'SELECT 1' \
         >/dev/null 2>&1 && echo OK || echo DRIFT
-  environment:
-    PGPASSWORD: "{{ postgres_app_password }}"
   register: postgres_app_role_probe
   changed_when: false
   no_log: true
@@ -435,9 +455,10 @@
 # only if absent), then ALTER sets the attributes + password every run (so a
 # rotation re-applies). no_log — the stdin carries the app password.
 - name: "Postgres | Create/update the least-privilege app role (no SUPERUSER, no_log)"
-  ansible.builtin.shell:
-    cmd: |
-      docker exec -i {{ postgres_container_name }} psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+  # The SQL (it carries the password) goes on stdin: a `shell` cmd is the target's `sh -c` command line.
+  ansible.builtin.command:
+    argv: [docker, exec, -i, "{{ postgres_container_name }}", psql, -U, postgres, -v, ON_ERROR_STOP=1]
+    stdin: |
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='{{ postgres_app_role }}') THEN
           CREATE ROLE {{ postgres_app_role }} LOGIN;
@@ -452,7 +473,6 @@
       -- without this the app connects but cannot create its own tables (live E2E L1 finding). Own database only.
       \connect {{ postgres_db_name }}
       GRANT USAGE, CREATE ON SCHEMA public TO {{ postgres_app_role }};
-      SQL
   register: postgres_app_role_create
   changed_when: true
   no_log: true
@@ -461,8 +481,13 @@
 - name: "Postgres | Probe whether the exporter role already matches (attributes, grants, password) (no_log)"
   ansible.builtin.shell:
     executable: /bin/bash
+    # PGPASSWORD arrives on stdin (the heredocs below give each `docker exec -i` its own stdin).
+    stdin: |-
+      {{ (postgres_exporter_password)
+         | default(undef('secret_missing: PGPASSWORD is empty'), true) }}
     cmd: |
       set -o pipefail
+      [ -t 0 ] && exec </dev/null; IFS= read -r PGPASSWORD; export PGPASSWORD
       attrs=$(docker exec -i {{ postgres_container_name }} psql -U postgres -tA 2>/dev/null <<'SQL' || true
       SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb
         AND has_database_privilege(rolname, '{{ postgres_db_name }}', 'CONNECT')
@@ -473,8 +498,6 @@
       docker exec -e PGPASSWORD {{ postgres_container_name }} \
         psql -h 127.0.0.1 -U {{ postgres_exporter_role }} -d {{ postgres_db_name }} -tAc 'SELECT 1' \
         >/dev/null 2>&1 && echo OK || echo DRIFT
-  environment:
-    PGPASSWORD: "{{ postgres_exporter_password }}"
   register: postgres_exporter_role_probe
   changed_when: false
   no_log: true
@@ -482,9 +505,10 @@
 # Create / update the read-only exporter role (NOSUPERUSER). no_log — stdin
 # carries the exporter password.
 - name: "Postgres | Create/update the read-only exporter role (no_log)"
-  ansible.builtin.shell:
-    cmd: |
-      docker exec -i {{ postgres_container_name }} psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+  # The SQL (it carries the password) goes on stdin: a `shell` cmd is the target's `sh -c` command line.
+  ansible.builtin.command:
+    argv: [docker, exec, -i, "{{ postgres_container_name }}", psql, -U, postgres, -v, ON_ERROR_STOP=1]
+    stdin: |
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='{{ postgres_exporter_role }}') THEN
           CREATE ROLE {{ postgres_exporter_role }} LOGIN;
@@ -493,7 +517,6 @@
       ALTER ROLE {{ postgres_exporter_role }}
         WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{{ postgres_exporter_password }}';
       GRANT CONNECT ON DATABASE {{ postgres_db_name }} TO {{ postgres_exporter_role }};
-      SQL
   register: postgres_exporter_role_create
   changed_when: true
   no_log: true

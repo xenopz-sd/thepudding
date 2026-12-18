@@ -26,11 +26,11 @@ output "vlan_id" {
 }
 
 output "subnet_cidr" {
-  description = "The project's /24 subnet CIDR, equal to 10.0.<vlan_id>.0/24 (NET-00 §3, Requirement 6.4). Non-secret, formula-derived from the assigned vlan_id."
+  description = "The project's /24 subnet CIDR, equal to 10.<platform_index>.<vlan_id>.0/24 (NET-00 §3, Requirement 6.4). Non-secret, formula-derived from the assigned vlan_id."
   value       = local.subnet_cidr
 }
 
 output "gateway_ip" {
-  description = "The project's subnet gateway address, equal to 10.0.<vlan_id>.1 (NET-00 §3, Requirement 6.4). Non-secret, formula-derived from the assigned vlan_id."
+  description = "The project's subnet gateway address, equal to 10.<platform_index>.<vlan_id>.1 (NET-00 §3, Requirement 6.4). Non-secret, formula-derived from the assigned vlan_id."
   value       = local.gateway_ip
 }

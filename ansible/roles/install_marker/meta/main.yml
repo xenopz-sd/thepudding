@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: install_marker
+  namespace: devinfra
+  author: Developer Services Platform
+  description: >-
+    Write the completion marker of a platform service install, as the last step of its bootstrap playbook (the
+    generated inventory alone only says the install started).
+  license: MIT
+  min_ansible_version: "2.14"
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: install_marker

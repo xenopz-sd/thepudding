@@ -33,9 +33,9 @@ platform_devmachine_served_vlan_default: "20"
 # section (c). This is a path, never a key value.
 platform_devmachine_ssh_identity_default: "~/.ssh/git.xenopz.com_id_ed25519"
 
-# --- APPLY-mode targets (used only when devmachine_apply=true) ---
+# --- What EMIT prints for a manual setup (the role writes nothing) ---
 
-# Persistence drop-in path written in apply mode (the ifupdown /
+# Persistence drop-in path printed by EMIT (the ifupdown /
 # /etc/network/interfaces.d form from TESTING.md section (b)). Per-VLAN filename
 # `sdn-route-<vlan>.cfg` is composed in tasks/main.yml.
 platform_devmachine_persist_dir: /etc/network/interfaces.d

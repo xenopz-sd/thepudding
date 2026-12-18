@@ -39,7 +39,7 @@
 | AC / FR | Evidence status | Classification | Note |
 |---|---|---|---|
 | FR-1..FR-5 (provision, SDN, compute, inventory, bring-up skeleton) | CONFIRMED-live | — | TF + provisioning layer proven live. |
-| FR-6 OpenBao credential write | CONFIRMED-live | — | Closed by WS-C34 (2026-11-07, `shrimp`): the wired backing-DB run stores all eight keys at `secret/proj-shared-zitadel/postgres`, and a re-run no longer creates a new KV version (check-then-write; spec `fix-svc01-openbao-write-and-role-idempotency`). |
+| FR-6 OpenBao credential write | CONFIRMED-live | — | Closed by WS-C34 (2026-11-07, the throwaway cluster): the wired backing-DB run stores all eight keys at `secret/proj-shared-zitadel/postgres`, and a re-run no longer creates a new KV version (check-then-write; spec `fix-svc01-openbao-write-and-role-idempotency`). |
 | FR-7 / AC-7 MariaDB full DB bring-up | DEFERRED | **real-gap** | Only the Terraform layer ran live; local-backend state-collision artifact + the role is still a skeleton. |
 | gap(c) PostGIS / TimescaleDB extension images | DEFERRED | **real-gap** (deliberate) | Only `pgvector` is wired; the other extension images are declared-not-wired. |
 | FR-8 clean-slate (`svc01_clean_slate`, `clean_slate=true`) | CLOSED-by-later-work | — | Exercised live through the installer in `fix-svc01-db-install-first-run-transient`, `fix-consumer-db-wrapper-routing`, `fix-consumer-clean-slate-workload-guest-destroy` and the platform clean-slate runs; `validation.md` of SVC-01 predates them. |

@@ -28,7 +28,7 @@
 # host_index 2 -> 10.0.20.12 (NOT the stale pre-ADR-0015 10.0.20.10 some
 # defaults still carry). This is the `delegate_to` target for every task that
 # touches the file-provider directory, mirroring obs_traefik_guest_host.
-traefik_guest_host: "10.0.20.12"
+traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 traefik_guest_user: "root"
 traefik_guest_python: "/usr/bin/python3"
 

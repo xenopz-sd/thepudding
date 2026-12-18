@@ -100,10 +100,18 @@
 - name: "Provisioning | terraform init (local backend)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - init
       - -input=false
       - -reconfigure
+    stdin: |-
+      {{ (obs_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ obs_tf_root }}"
   environment: "{{ obs_tf_env }}"
@@ -115,6 +123,11 @@
 - name: "Provisioning | terraform init (GitLab HTTP backend)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - init
       - -input=false
@@ -123,10 +136,14 @@
       - "-backend-config=lock_address={{ obs_env_gitlab_state_address }}/lock"
       - "-backend-config=unlock_address={{ obs_env_gitlab_state_address }}/lock"
       - -backend-config=username=gitlab-ci-token
-      - "-backend-config=password={{ obs_env_ci_job_token }}"
+      - -backend-config=/dev/stdin
       - -backend-config=lock_method=POST
       - -backend-config=unlock_method=DELETE
       - -backend-config=retry_wait_min=5
+    stdin: |-
+      {{ (obs_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
+      password = {{ obs_env_ci_job_token | to_json }}
   args:
     chdir: "{{ obs_tf_root }}"
   environment: "{{ obs_tf_env }}"
@@ -172,6 +189,11 @@
 - name: "Provisioning | terraform apply (non-interactive, auto-approve)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - apply
       - -input=false
@@ -190,6 +212,9 @@
       - "-var=loki_vmid={{ obs_loki_vmid }}"
       - "-var=loki_template_file_id={{ obs_loki_template_file_id }}"
       - "-var=loki_datastore_id={{ obs_loki_datastore_id }}"
+    stdin: |-
+      {{ (obs_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ obs_tf_root }}"
   environment: "{{ obs_tf_env }}"
@@ -269,9 +294,10 @@
     ansible_user: root
     ansible_connection: ssh
   loop:
-    - { role: "prometheus", hostname: "svc17-prometheus-20-01", ip: "10.0.20.18" }
-    - { role: "grafana", hostname: "svc17-grafana-20-01", ip: "10.0.20.19" }
-    - { role: "loki", hostname: "svc18-loki-20-01", ip: "10.0.20.20" }
+    - { role: "prometheus", hostname: "svc17-prometheus-20-01",
+        ip: "{{ platform_net_prefix }}.20.18" }
+    - { role: "grafana", hostname: "svc17-grafana-20-01", ip: "{{ platform_net_prefix }}.20.19" }
+    - { role: "loki", hostname: "svc18-loki-20-01", ip: "{{ platform_net_prefix }}.20.20" }
   loop_control:
     label: "{{ item.hostname }} ({{ item.ip }})"
   changed_when: false

@@ -5,9 +5,9 @@ consumer_observed_out: ""
 # OpenBao reads go to the primary the same way consumer_bootstrap reaches it.
 consumer_status_container: openbao-openbao-1
 consumer_status_connection: ssh
-consumer_status_traefik_guest_host: "10.0.20.12"
+consumer_status_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 consumer_status_traefik_dir: /etc/traefik/dynamic
-consumer_status_ingress_host: "10.0.20.12"
+consumer_status_ingress_host: "{{ platform_net_prefix }}.20.12"
 consumer_status_probe_scheme: https
 consumer_status_probe_timeout: 10
 # sso reader: the operator's provisioning token (OpenBao, read by name) and the issuer the search goes to.

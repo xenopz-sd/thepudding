@@ -36,7 +36,7 @@ zup_openbao_usermgr_secret_path: "{{ zup_openbao_kv_mount }}/proj-{{ zup_project
 zup_openbao_usermgr_token_field: "pat"
 zup_openbao_provision_secret_path: "{{ zup_openbao_kv_mount }}/proj-shared-zitadel/zitadel"
 zup_openbao_provision_token_field: "provision_token"
-zup_openbao_cli_host: "10.0.20.10"
+zup_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 zup_openbao_cli_bao_addr: "https://127.0.0.1:8200"
 zup_openbao_cli_user: "root"
 zup_openbao_cli_python: "/usr/bin/python3"

@@ -12,4 +12,7 @@ galaxy_info:
     sweeps the non-guest terraform_data residue.
   license: MIT
   min_ansible_version: "2.14"
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: obs_clean_slate

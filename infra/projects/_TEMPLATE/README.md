@@ -145,7 +145,7 @@ terraform validate
 
 An offline plan with placeholder credentials and `-refresh=false` validates the
 VNet/subnet/applier graph and the registry precondition without a live Proxmox.
-`project_slug` must be a slug present in `projects.yaml` (e.g. `dronefleet`).
+`project_slug` must be a slug present in `projects.yaml` (e.g. `acmefleet`).
 
 <!-- doctest: offline -->
 <!-- cwd: . -->
@@ -153,7 +153,7 @@ VNet/subnet/applier graph and the registry precondition without a live Proxmox.
 cd infra/projects/_TEMPLATE
 terraform plan \
   -refresh=false \
-  -var="project_slug=dronefleet" \
+  -var="project_slug=acmefleet" \
   -var="proxmox_endpoint=https://pve.example.internal:8006/" \
   -var="proxmox_api_token=USER@REALM!TOKENID=UUID" \
   -out=tfplan.project
@@ -221,13 +221,13 @@ consumer layer lives alongside this root, not inside it:
   project's VLAN is provisioned by the SVC01_Consumer_Root at
   `infra/projects/<slug>/db/` (its own `<slug>-db` Terraform state, distinct from
   this root's `<slug>-infra` state). See
-  [`../dronefleet/db/README.md`](../dronefleet/db/README.md) for the root and
-  [`../dronefleet/INSTALL-RUNBOOK.md`](../dronefleet/INSTALL-RUNBOOK.md) for the
+  [`../acmefleet/db/README.md`](../acmefleet/db/README.md) for the root and
+  [`../acmefleet/INSTALL-RUNBOOK.md`](../acmefleet/INSTALL-RUNBOOK.md) for the
   provision-then-test walkthrough. **Scaffold it once** (WS-C9): copy this
   template's [`db/`](db/) to `infra/projects/<slug>/db/` (`cp -r
   infra/projects/_TEMPLATE/db infra/projects/<slug>/db`); the consumer installer
   drives that root (state `<slug>-db`) and fails closed with this command if it is
-  missing. `dronefleet/db` is the scaffolded test instance.
+  missing. `acmefleet/db` is the scaffolded test instance.
 
 - **Declare the manifest:** create `infra/projects/<slug>/consumer-manifest.yml`
   per the [manifest-format reference](../../../docs/CONSUMER-MANIFEST-REFERENCE.md).
@@ -237,7 +237,7 @@ consumer layer lives alongside this root, not inside it:
   <!-- cwd: . -->
   ```bash
   ~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
-    --check infra/projects/dronefleet/consumer-manifest.yml
+    --check infra/projects/acmefleet/consumer-manifest.yml
   ```
 
 - **Run the orchestrator:** one Ansible-only command wires the declared services
@@ -249,7 +249,7 @@ consumer layer lives alongside this root, not inside it:
   ~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
     ansible/playbooks/project-consumer-bootstrap.yml \
     -e cluster_env_file=cluster.dev.env \
-    -e project_slug=dronefleet \
+    -e project_slug=acmefleet \
     -e svc01_vmid=1101
   ```
 

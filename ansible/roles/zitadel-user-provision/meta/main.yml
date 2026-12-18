@@ -11,4 +11,7 @@ galaxy_info:
     - name: Debian
       versions:
         - bookworm
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: zitadel-user-provision

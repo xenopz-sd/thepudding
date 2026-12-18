@@ -497,7 +497,7 @@ class TestSvc09PlanJsonShape:
         assert ipv4.get("address") == f"{exp['ipv4']}/24", (
             f"traefik computed IP must be {exp['ipv4']}/24 (NET-00 §3); got {ipv4.get('address')}"
         )
-        assert after.get("tags") == [exp["tag"]], (
+        assert after.get("tags") == [exp["tag"], "thepudding-n0"], (
             f"traefik tag must be [{exp['tag']!r}]; got {after.get('tags')}"
         )
 

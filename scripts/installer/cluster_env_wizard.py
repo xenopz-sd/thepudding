@@ -597,20 +597,38 @@ def main(argv: list[str] | None = None) -> int:
     discover.add_argument("--no-template-download", action="store_true",
                           help="Stop instead of downloading the default Debian 12 template when none is on the instance.")
     discover.add_argument("--ssh-option", action="append", default=[], help="An extra ssh -o option (repeatable).")
+    discover.add_argument("--platform-index", type=int, default=None,
+                          help="PLATFORM_INDEX to write (0 to 255). Default: an index already in the file, else the lowest free one.")
+    discover.add_argument("--no-install-prerequisites", action="store_true",
+                          help="Stop and print the install command instead of installing missing sudo / iputils-arping on the host "
+                               "(iputils-arping replaces Debian's arping).")
+    discover.add_argument("--json", action="store_true",
+                          help="Print the result as JSON last (env file, platform_index and its reason, host_prerequisites); on a "
+                               "failure, one JSON document with the error (code, message, command, context).")
     args = parser.parse_args(argv)
     if args.discover:
+        import json
+
         import proxmox_discover as pd
         if not args.host or not args.domain:
             parser.error("--discover needs --host and --domain")
+        report: dict = {}
         try:
             pd.discover(host=args.host, domain=args.domain, env_file=Path(args.env_file), ssh_key=args.ssh_key,
                         environment=args.environment, mode=args.mode, download=not args.no_template_download,
-                        ssh_options=args.ssh_option)
+                        ssh_options=args.ssh_option, platform_index=args.platform_index, report=report,
+                        install_prerequisites=not args.no_install_prerequisites)
         except (pd.DiscoverError, cluster_env.ValidationError) as exc:
             print(f"cluster_env_wizard: {exc}", file=sys.stderr)
             if getattr(exc, "command", ""):
                 print(f"  run: {exc.command}", file=sys.stderr)
+            if args.json:
+                error = {"code": getattr(exc, "code", "discover_failed"), "message": str(exc), "command": getattr(exc, "command", "") or None,
+                         "context": dict(getattr(exc, "context", {}) or {})}
+                print(json.dumps({"env_file": str(args.env_file), "error": error, **report}))
             return 1
+        if args.json:
+            print(json.dumps({"env_file": str(args.env_file), **report}))
         return 0
     return run_wizard(args.env_file)
 

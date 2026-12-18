@@ -15,9 +15,11 @@
     msg: "INFO: Phase 4 (Health/Handoff) — bounded health polls for '{{ project_slug }}'."
 
 # --- DB guest reachability poll (bounded) — when a database was declared ------
-- name: "Handoff | Compute the DB guest endpoint (cidrhost 10.0.<vlan>.0/24, +10)"
+- name: >-
+    Handoff | Compute the DB guest endpoint
+    (cidrhost {{ platform_net_prefix }}.<vlan>.0/24, +10)
   ansible.builtin.set_fact:
-    consumer_db_guest_ip: "10.0.{{ consumer_vlan_id }}.10"
+    consumer_db_guest_ip: "{{ platform_net_prefix }}.{{ consumer_vlan_id }}.10"
   changed_when: false
   when: consumer_manifest.database is defined
 
@@ -58,10 +60,14 @@
 - name: "Handoff | Poll OpenBao for the project policy until present (bounded, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ consumer_handoff_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           consumer_openbao_primary_container_name, consumer_openbao_bao_bin, 'policy', 'read']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_skip_verify | bool) else [])
-         + ['policy-' ~ project_slug] }}
+         + ['policy-' ~ project_slug]) }}
+    stdin: |-
+      {{ (consumer_handoff_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_ip }}"
   vars:
     ansible_connection: ssh
@@ -104,10 +110,14 @@
 - name: "Handoff | Probe the DB-credential path presence in OpenBao (READ-ONLY, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ consumer_handoff_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           consumer_openbao_primary_container_name, consumer_openbao_bao_bin, 'kv', 'metadata', 'get']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_skip_verify | bool) else [])
-         + [consumer_db_secret_path] }}
+         + [consumer_db_secret_path]) }}
+    stdin: |-
+      {{ (consumer_handoff_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_ip }}"
   vars:
     ansible_connection: ssh
@@ -148,10 +158,14 @@
 - name: "Handoff | Read back each secret-bearing OIDC app secret (READ-ONLY, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN=' ~ consumer_handoff_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN',
           consumer_openbao_primary_container_name, consumer_openbao_bao_bin, 'kv', 'metadata', 'get']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_skip_verify | bool) else [])
-         + [consumer_sso_secret_path_prefix ~ '/' ~ item.name] }}
+         + [consumer_sso_secret_path_prefix ~ '/' ~ item.name]) }}
+    stdin: |-
+      {{ (consumer_handoff_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_ip }}"
   vars:
     ansible_connection: ssh
@@ -212,17 +226,19 @@
 - name: "Handoff | Probe the object-storage credential path in OpenBao (READ-ONLY, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN', consumer_openbao_primary_container_name,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN', consumer_openbao_primary_container_name,
           consumer_openbao_bao_bin, 'kv', 'metadata', 'get']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_skip_verify | bool) else [])
-         + ['secret/proj-' ~ project_slug ~ '/garage'] }}
+         + ['secret/proj-' ~ project_slug ~ '/garage']) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token | default(''))
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_ip }}"
   vars:
     ansible_connection: ssh
     ansible_user: "{{ consumer_openbao_cli_user }}"
     ansible_python_interpreter: "{{ consumer_openbao_cli_python }}"
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token | default('') }}"
   register: consumer_object_storage_probe
   changed_when: false
   failed_when: false

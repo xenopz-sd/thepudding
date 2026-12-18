@@ -159,7 +159,7 @@
 # teardown may have removed Traefik already), and keep a REAL failure condition.
 - name: "Clean-Slate | Ensure ~/.ssh exists (0700) for the Traefik guest known_hosts reconcile"
   ansible.builtin.file:
-    path: "{{ ansible_env.HOME }}/.ssh"
+    path: "{{ ansible_env.HOME }}/.ssh/known_hosts.d"
     state: directory
     mode: "0700"
 - name: "Clean-Slate | Remove any stale known_hosts fingerprint for the Traefik guest"
@@ -169,7 +169,7 @@
       - -R
       - "{{ svc03_traefik_guest_host }}"
       - -f
-      - "{{ ansible_env.HOME }}/.ssh/known_hosts"
+      - "{{ ansible_env.HOME }}/.ssh/known_hosts.d/thepudding-{{ svc03_traefik_guest_host.split('.')[1] }}"
   register: svc03_traefik_knownhosts_purge
   changed_when: "'updated' in (svc03_traefik_knownhosts_purge.stderr | default(''))"
   failed_when: false
@@ -190,7 +190,7 @@
          and ((svc03_traefik_keyscan.stdout | default('') | trim | length) > 0) }}
 - name: "Clean-Slate | Append the Traefik guest host key to known_hosts (only when reachable)"
   ansible.builtin.blockinfile:
-    path: "{{ ansible_env.HOME }}/.ssh/known_hosts"
+    path: "{{ ansible_env.HOME }}/.ssh/known_hosts.d/thepudding-{{ svc03_traefik_guest_host.split('.')[1] }}"
     create: true
     mode: "0600"
     marker: "# {mark} svc03 clean-slate Traefik guest key for {{ svc03_traefik_guest_host }}"

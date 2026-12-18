@@ -21,7 +21,7 @@ galaxy_info:
   description: >-
     Host-level role: configures the Proxmox host as the L3 gateway + firewall for
     served SDN VLANs (whose zone is Layer-2 only). Owns the per-VLAN host
-    sub-interface (vmbr0.<vlan_id> -> 10.0.<vlan_id>.1/24), net.ipv4.ip_forward=1,
+    sub-interface (vmbr0.<vlan_id> -> 10.<N>.<vlan_id>.1/24), net.ipv4.ip_forward=1,
     and the scoped pve-firewall ALLOW/DENY rules that preserve the isolation
     model. Idempotent in both directions — configures active served VLANs and
     tears down decommissioned ones. The host L3 gateway is deliberately outside
@@ -39,6 +39,9 @@ galaxy_info:
     - firewall
     - gateway
 
-# No role dependencies. The ansible.posix collection (for `sysctl`) is pinned in
-# ansible/requirements.yml, not declared here.
-dependencies: []
+# The only role dependency: the platform index is set, or stop (fail closed). The ansible.posix
+# collection (for `sysctl`) is pinned in ansible/requirements.yml, not declared here.
+dependencies:
+  - role: platform_address_required
+    vars:
+      platform_address_required_by: sdn_gateway

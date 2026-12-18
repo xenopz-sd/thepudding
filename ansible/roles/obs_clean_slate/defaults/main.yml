@@ -34,7 +34,7 @@ obs_proxmox_host_inventory: ansible/inventory/proxmox-hosts.yml
 #   * obs_traefik_guest_host — the Traefik (SVC-09) guest the fragment lives on
 #     (the file-provider owner, delegate target). Default is the SVC-09 VLAN-20
 #     IP (10.0.20.12 per ADR-0015), matching observability_stack's default.
-obs_traefik_guest_host: "10.0.20.12"
+obs_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 obs_traefik_guest_user: "root"
 obs_traefik_guest_python: "/usr/bin/python3"
 # SSH private key used to reach the Traefik_Guest when the removal delegates from

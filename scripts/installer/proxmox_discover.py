@@ -19,6 +19,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -26,24 +27,33 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra" / "platform-foundation" / "scripts"))
+
 __all__ = ["DiscoverError", "Ssh", "choose_node", "choose_datastore", "choose_template_storage", "choose_template", "newest_default",
-           "admin_source_cidr", "choose_ssh_key", "merge_env_text", "discover", "DEFAULT_PACKAGE"]
+           "admin_source_cidr", "choose_ssh_key", "merge_env_text", "discover", "DEFAULT_PACKAGE", "choose_platform_index",
+           "resolver_conflict", "PREREQUISITE_CHECK", "missing_prerequisites", "prerequisite_command", "INSTALLABLE", "install_command",
+           "refused_repositories", "install_prerequisites_on"]
 DEFAULT_PACKAGE = "debian-12-standard"
 ENV_MODE = 0o600
 Runner = Callable[[Sequence[str], Mapping[str, str] | None], tuple[int, str]]
 
 
 class DiscoverError(Exception):
-    """The wizard cannot continue. ``command`` is what the user can run instead, when there is one."""
+    """The wizard cannot continue. ``command`` is what the user can run instead, when there is one; ``code`` the error code of the
+    wizard's JSON failure document (``discover_failed`` unless a step names its own); ``context`` string details (no secret)."""
 
-    def __init__(self, message: str, command: str = ""):
+    def __init__(self, message: str, command: str = "", code: str = "discover_failed", context: Mapping[str, str] | None = None):
         super().__init__(message)
-        self.command = command
+        self.command, self.code, self.context = command, code, dict(context or {})
 
 
 def subprocess_runner(argv: Sequence[str], env: Mapping[str, str] | None = None) -> tuple[int, str]:
-    proc = subprocess.run(list(argv), capture_output=True, text=True, check=False, env=None if env is None else dict(env),  # noqa: S603
-                          stdin=subprocess.DEVNULL, timeout=900)
+    """Run ``argv`` (stdin closed) and return ``(exit status, stdout)``. A run over 900 s is ``(124, ...)``, never an exception."""
+    try:
+        proc = subprocess.run(list(argv), capture_output=True, text=True, check=False, env=None if env is None else dict(env),  # noqa: S603
+                              stdin=subprocess.DEVNULL, timeout=900)
+    except subprocess.TimeoutExpired as exc:
+        return 124, f"timed out after {exc.timeout:.0f} s"
     return proc.returncode, proc.stdout
 
 
@@ -153,6 +163,218 @@ def admin_source_cidr(route: list[Mapping[str, Any]]) -> str:
     return str(ipaddress.ip_network(f"{route[0]['prefsrc']}/32"))
 
 
+def _route_net(route: Mapping[str, Any]) -> ipaddress.IPv4Network | None:
+    dst = str(route.get("dst") or "")
+    if not dst or dst == "default":
+        return None
+    try:
+        net = ipaddress.ip_network(dst if "/" in dst else f"{dst}/32", strict=False)
+    except ValueError:
+        return None
+    return net if isinstance(net, ipaddress.IPv4Network) else None
+
+
+def _route_text(route: Mapping[str, Any]) -> str:
+    via = f"via {route['gateway']}" if route.get("gateway") else f"dev {route.get('dev', '?')}"
+    return f"route {route.get('dst')} {via}"
+
+
+def choose_platform_index(routes: list[Mapping[str, Any]], host: str) -> tuple[int, str]:
+    """The lowest platform index whose block ``10.<N>.0.0/16`` is free on this workstation, and why (platform-address-plan R13).
+
+    An index is taken (owner decision) when a route of the main table lies inside its block (any prefix length, ``/24``s and the
+    ``/16`` itself), whatever its gateway, or covers addresses inside it from a wider prefix (the default route excepted) through a
+    gateway other than ``host``. The reason names the route that took the lower indexes, or that the chosen block is unrouted."""
+    import cluster_env  # noqa: F401 (the range is the parser's)
+    from netfoundation import derivation  # noqa: E402
+
+    nets = [(r, n) for r in routes if isinstance(r, Mapping) for n in [_route_net(r)] if n is not None]
+    first_reason = ""
+    for index in range(derivation.MAX_PLATFORM_INDEX + 1):
+        block = ipaddress.ip_network(derivation.platform_block(index))
+        taker = next((r for r, n in nets if n.subnet_of(block) or (n.prefixlen < 16 and block.subnet_of(n) and r.get("gateway") != host)), None)
+        if taker is None:
+            return index, first_reason or f"{block}: no route of this workstation in it"
+        first_reason = first_reason or f"{block}: {_route_text(taker)}"
+    raise DiscoverError("This workstation has no free platform index: every 10.<N>.0.0/16 is routed. Pass --platform-index.")
+
+
+def _nameservers_resolver(path: Path) -> list[str]:
+    return [line.split()[1] for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+            if line.strip().startswith("nameserver") and len(line.split()) > 1]
+
+
+def _resolved_entries(path: Path) -> tuple[list[str], list[str]]:
+    """The ``DNS=`` addresses and ``Domains=`` of a systemd-resolved file (read-only, ``[Resolve]`` section)."""
+    dns, domains, section = [], [], ""
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.split("#", 1)[0].strip() if raw.lstrip().startswith(("#", ";")) else raw.strip()
+        if line.startswith("["):
+            section = line
+        elif section == "[Resolve]" and "=" in line:
+            key, value = (p.strip() for p in line.split("=", 1))
+            if key == "DNS":
+                dns += [v.split("#", 1)[0].rsplit(":", 1)[0] if v.count(":") == 1 else v.split("#", 1)[0] for v in value.split()]
+            elif key == "Domains":
+                domains += [d.lstrip("~") for d in value.split()]
+    return dns, domains
+
+
+def _overlaps(domain: str, routed: str) -> bool:
+    """Whether a routing domain covers ``domain`` or part of it: the same domain, a parent of it, or a subdomain of it."""
+    return domain == routed or domain.endswith("." + routed) or routed.endswith("." + domain)
+
+
+def _forwarded(domain: str, root: Path) -> list[str]:
+    """The servers the local forwarder (workstation-networking, ``127.0.0.153``) sends ``domain`` (or part of it) to:
+    ``server=/<d>/<ip>`` lines of ``/etc/thepudding/dnsmasq.d/thepudding-*.conf``."""
+    out = []
+    for path in sorted((root / "etc" / "thepudding" / "dnsmasq.d").glob("thepudding-*.conf")):
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.strip().split("/")
+            if line.startswith("server=/") and len(parts) == 3 and _overlaps(domain, parts[1]):
+                out.append(parts[2])
+    return out
+
+
+def resolver_conflict(domain: str, expected: str, root: Path = Path("/")) -> str | None:
+    """Why ``domain`` cannot be this platform's, or ``None`` (platform-address-plan R11): the workstation already resolves it through an
+    address other than ``expected`` (``/etc/resolver/<domain>``, or a systemd-resolved file whose ``Domains=`` routes it, a parent of it
+    or a subdomain of it to another server). A platform's DNS drop-in is recognised by the domain it routes (workstation_dns.py), so a
+    domain another platform already routes is refused. A drop-in that names the local forwarder (``127.0.0.153``) is read through the
+    forwarder's files: the address that counts is the one the forwarder sends the domain to (workstation-networking). Read-only."""
+    resolver = root / "etc" / "resolver" / domain
+    candidates: list[tuple[Path, list[str]]] = []
+    if resolver.is_file():
+        candidates.append((resolver, _nameservers_resolver(resolver)))
+    resolved = [root / "etc" / "systemd" / "resolved.conf", *sorted((root / "etc" / "systemd" / "resolved.conf.d").glob("*.conf"))]
+    for path in resolved:
+        if path.is_file():
+            dns, domains = _resolved_entries(path)
+            if any(_overlaps(domain, routed) for routed in domains):
+                candidates.append((path, dns))
+    for path, addresses in candidates:
+        addresses = [x for a in addresses for x in (_forwarded(domain, root) if a == "127.0.0.153" else [a])]
+        other = [a for a in addresses if a != expected]
+        if other:
+            return (f"This workstation already resolves {domain} through {', '.join(other)} ({path.relative_to(root)}); this platform's "
+                    f"resolver is {expected}. Two platforms reachable from one workstation need different PLATFORM_DOMAINs.")
+    return None
+
+
+#: The host prerequisites (owner decision 2026-12-13): ``sudo`` (the gateway role calls it on the host) and iputils ``arping`` (the
+#: duplicate check of ``status``; Debian's other ``arping`` package has another command line). One read-only command over root SSH.
+PREREQUISITE_CHECK = ("command -v sudo >/dev/null 2>&1 && echo sudo=ok; "
+                      "if arping -V 2>&1 | grep -q iputils; then echo arping=iputils; "
+                      "elif command -v arping >/dev/null 2>&1; then echo arping=other; fi")
+
+
+def missing_prerequisites(out: str) -> list[str]:
+    """The Debian packages the host lacks, from the output of :data:`PREREQUISITE_CHECK`."""
+    lines = {line.strip() for line in out.splitlines()}
+    return [pkg for pkg, ok in (("sudo", "sudo=ok"), ("iputils-arping", "arping=iputils")) if ok not in lines]
+
+
+def prerequisite_command(host: str, missing: Sequence[str]) -> str:
+    """The one command that installs what is missing (``iputils-arping`` replaces Debian's other ``arping`` package)."""
+    return f"ssh root@{host} 'apt-get install -y {' '.join(missing)}'"
+
+
+# --- the install (spec host-prerequisites-auto-install; owner decisions 2026-12-13 and 2026-12-14) ------------------------------
+
+#: The only packages the wizard ever installs. Any other name is refused before SSH.
+INSTALLABLE = ("sudo", "iputils-arping")
+#: Bounded on the host (coreutils ``timeout``, exit 124) and on the dpkg lock; the SSH runner's own 900 s limit is caught too.
+_APT = "DEBIAN_FRONTEND=noninteractive timeout 600 apt-get -o DPkg::Lock::Timeout=120"
+#: Read-only: whether Debian's other ``arping`` package is installed (``iputils-arping`` replaces it).
+ARPING_STATUS = "dpkg-query -W -f='${Status}' arping 2>/dev/null"
+REFRESH_COMMAND = f"{_APT} update 2>&1"
+#: A failed install whose output matches is a stale index (R2): the index does not know the package, or names a file the mirror no
+#: longer has (a 404 on the fetch). Only these lead to the one refresh and retry.
+STALE_INDEX = re.compile(r"Unable to locate package|has no installation candidate|\b404\s+Not Found|Unable to fetch some archives")
+
+
+def install_command(names: Sequence[str]) -> str:
+    """The non-interactive, minimal install of ``names`` (a subset of :data:`INSTALLABLE`): no upgrade, no recommends."""
+    names = list(names)
+    if not names or any(n not in INSTALLABLE for n in names):
+        raise ValueError(f"not an installable prerequisite: {names}")
+    return f"{_APT} install -y --no-install-recommends {' '.join(shlex.quote(n) for n in names)} 2>&1"
+
+
+def refused_repositories(out: str) -> list[str]:
+    """The repository URLs a refresh's output shows refused with 401 (R2a): the ``Failed to fetch <url> ... 401`` lines, else each
+    ``Err:<n> <url> ...`` line followed by a ``401`` line."""
+    fetched = [m.group(1) for m in re.finditer(r"Failed to fetch (\S+)\s+401\b", out)]
+    if fetched:
+        return list(dict.fromkeys(fetched))
+    lines = out.splitlines()
+    errs = [re.match(r"Err:\d+\s+(\S+)", line) for i, line in enumerate(lines[:-1]) if re.search(r"^\s*401\b", lines[i + 1])]
+    return list(dict.fromkeys(m.group(1) for m in errs if m))
+
+
+def _tail(out: str, n: int) -> str:
+    return "\n".join((out or "").strip().splitlines()[-n:])
+
+
+def _refresh_warnings(rc: int, out: str) -> list[dict[str, Any]]:
+    refused = refused_repositories(out)
+    if refused:
+        return [{"code": "package_repository_unauthorized",
+                 "message": (f"The package index refresh was refused (401) by {', '.join(refused)}: most likely the Proxmox enterprise "
+                             "repository without a subscription. The wizard does not change the host's repositories; the install used "
+                             "the others."),
+                 "context": {"repositories": " ".join(refused)}}]
+    if rc != 0:
+        return [{"code": "package_index_refresh_failed",
+                 "message": f"The package index refresh exited {rc}; the install was retried anyway.",
+                 "context": {"exit_status": str(rc), "output": _tail(out, 5)}}]
+    return []
+
+
+def install_prerequisites_on(ssh: "Ssh", host: str, missing: Sequence[str], out, report: dict[str, Any]) -> None:
+    """Install ``missing`` over root SSH (R1 to R5): one install, one refresh and retry on a stale index, the check again.
+
+    Fills ``report`` (the ``host_prerequisites`` object) as it goes, so a stop still carries the refresh and its warnings. Raises :class:`DiscoverError` ``host_prerequisites_install_failed`` (with the exit
+    status, the install's last 10 lines and today's command) when the install fails or the check still finds a package missing."""
+    command = install_command(missing)  # raises before SSH for a name outside the allow-list
+    report.update({"missing": list(missing), "action": "not_installed"})
+    replaces = "iputils-arping" in missing and ssh.runner(ssh.base() + [ARPING_STATUS], None)[1].strip() == "install ok installed"
+    print(f"Installing {', '.join(missing)} on {host}" + (" (replaces Debian's arping)" if replaces else "") + " ...", file=out, flush=True)
+    by_hand = prerequisite_command(host, missing)
+
+    def failed(message: str, rc: int, output: str) -> DiscoverError:
+        return DiscoverError(message, command=by_hand, code="host_prerequisites_install_failed",
+                             context={"exit_status": str(rc), "output": _tail(output, 10)})
+
+    rc, output = ssh.runner(ssh.base() + [command], None)
+    if rc != 0 and STALE_INDEX.search(output or ""):
+        refresh_rc, refresh_out = ssh.runner(ssh.base() + [REFRESH_COMMAND], None)
+        report["refreshed"] = True
+        report["warnings"] = _refresh_warnings(refresh_rc, refresh_out or "")
+        for warning in report["warnings"]:
+            print(f"warning: {warning['message']}", file=out)
+        rc, output = ssh.runner(ssh.base() + [command], None)
+    if rc != 0:
+        raise failed(f"Installing {', '.join(missing)} on {host} failed (exit {rc}). Nothing was written.", rc, output or "")
+    rc, check = ssh.runner(ssh.base() + [PREREQUISITE_CHECK], None)
+    still = missing_prerequisites(check if rc == 0 else "")
+    if still:
+        raise failed(f"After the install, {host} still lacks {' and '.join(still)}. Nothing was written.", rc, check or "")
+    for name in missing:
+        print(f"Installed {name} on {host}.", file=out)
+    if replaces:
+        print("Replaced Debian's arping with iputils-arping (the platform needs iputils' command line).", file=out)
+    report.update({"installed": list(missing), "replaced": ["arping"] if replaces else [], "action": "installed"})
+
+
+def _existing_index(text: str) -> str | None:
+    for line in text.splitlines():
+        if "=" in line and not line.lstrip().startswith("#") and line.split("=", 1)[0].strip() == "PLATFORM_INDEX":
+            return line.split("=", 1)[1].strip().strip('"').strip("'") or None
+    return None
+
+
 def choose_ssh_key(explicit: str | None, ssh_dir: Path) -> str:
     if explicit:
         if not Path(explicit).expanduser().is_file():
@@ -197,8 +419,22 @@ def _write(path: Path, text: str) -> None:
 
 def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = None, environment: str = "dev", mode: str = "local",
              download: bool = True, ssh_options: Sequence[str] = (), runner: Runner = subprocess_runner,
-             ask_password: Callable[[str], str] | None = None, ssh_dir: Path | None = None, out=None) -> dict[str, str]:
-    """Discover, write ``env_file`` (0600) and return the values written. Raises :class:`DiscoverError`."""
+             ask_password: Callable[[str], str] | None = None, ssh_dir: Path | None = None, out=None,
+             platform_index: int | None = None, resolver_root: Path = Path("/"), report: dict | None = None,
+             install_prerequisites: bool = True, persistence: Callable[[Mapping[str, str]], dict] | None = None) -> dict[str, str]:
+    """Discover, write ``env_file`` (0600) and return the values written. Raises :class:`DiscoverError`.
+
+    The platform index (platform-address-plan R13): ``platform_index`` wins, then a ``PLATFORM_INDEX`` already in ``env_file``, then the
+    lowest index this workstation's routes leave free. It is always written, so a re-run keeps it; ``report`` gets ``platform_index``
+    and ``platform_index_reason``. A ``domain`` this workstation resolves through another address is refused (R11).
+
+    The host prerequisites (host-prerequisites-auto-install): missing ones are installed in the root-access step
+    (:func:`install_prerequisites_on`) unless ``install_prerequisites`` is false, which stops with ``host_prerequisites_missing`` and
+    the command as before; ``report["host_prerequisites"]`` says what was found and done.
+
+    The workstation (workstation-networking R22): ``persistence`` (default ``workstation_network.persistence``, read-only) says whether
+    this workstation keeps the platform route over a reboot; when it does not, ``report["warnings"]`` gets
+    ``workstation_route_not_persistent`` and a ``warning:`` line is printed."""
     import getpass
 
     import cluster_env
@@ -206,12 +442,40 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
     out = out or sys.stdout
     ask_password = ask_password or getpass.getpass
     cluster_env.resolve_platform_domain({"PLATFORM_DOMAIN": domain})  # fail early on a bad domain
+    if platform_index is not None:
+        index = cluster_env.resolve_platform_index({"PLATFORM_INDEX": str(platform_index)})
+        index_reason = "--platform-index"
+    else:
+        kept = _existing_index(env_file.read_text(encoding="utf-8")) if env_file.exists() else None
+        if kept is not None:
+            index, index_reason = cluster_env.resolve_platform_index({"PLATFORM_INDEX": kept}), f"kept from {env_file}"
+        else:
+            rc, table = runner(["ip", "-j", "route", "show"], None)
+            index, index_reason = choose_platform_index(json.loads(table or "[]") if rc == 0 else [], host)
+    from netfoundation import derivation
+
+    conflict = resolver_conflict(domain, derivation.host_ip(20, 15, index), resolver_root)
+    if conflict:
+        raise DiscoverError(conflict)
     key = choose_ssh_key(ssh_key, ssh_dir or Path.home() / ".ssh")
     ssh = Ssh(host, key, ssh_options, runner)
     if not ssh.works():
         print(f"The host does not accept the key {key} yet. It is installed once with the root password (not stored).", file=out)
         if not ssh.copy_id(ask_password(f"root password of {host}: ")) or not ssh.works():
             raise DiscoverError("The SSH key could not be installed.", command=f"ssh-copy-id -i {key} root@{host}")
+    # Still the root-access step: the host's prerequisites, before anything is read or written.
+    rc, prerequisites = runner(ssh.base() + [PREREQUISITE_CHECK], None)
+    missing = missing_prerequisites(prerequisites if rc == 0 else "")
+    hp: dict[str, Any] = {"checked": list(INSTALLABLE), "missing": missing, "installed": [], "replaced": [], "refreshed": False,
+                          "warnings": [], "action": "none" if not missing else "not_installed"}
+    if report is not None:
+        report["host_prerequisites"] = hp  # before any stop, so a failure document has it
+    if missing and not install_prerequisites:
+        raise DiscoverError(f"The Proxmox host lacks {' and '.join(missing)}, which the platform needs on the host (sudo for the "
+                            "gateway, iputils-arping for the duplicate check of status). Install it once as root, then run the wizard again.",
+                            command=prerequisite_command(host, missing), code="host_prerequisites_missing")
+    if missing:
+        install_prerequisites_on(ssh, host, missing, out, hp)
     node = choose_node(ssh.json("pvesh get /cluster/status --output-format json"), host)
     storage = ssh.json(f"pvesh get /nodes/{node}/storage --output-format json")
     datastore, template_storage = choose_datastore(storage), choose_template_storage(storage)
@@ -231,12 +495,25 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
     values = {"PROXMOX_ENDPOINT": f"https://{host}:8006", "PROXMOX_HOST_LAN_IP": host, "PROXMOX_NODE_NAME": node,
               "PROXMOX_DATASTORE_ID": datastore, "PROXMOX_TEMPLATE_STORAGE": template_storage, "PROXMOX_LXC_TEMPLATE": template,
               "PROXMOX_SSH_PUBLIC_KEY_FILE": key, "ADMIN_SOURCE_CIDR": cidr, "PLATFORM_DOMAIN": domain,
-              "PLATFORM_ENVIRONMENT": environment, "REGISTRATION_MODE": mode}
+              "PLATFORM_ENVIRONMENT": environment, "REGISTRATION_MODE": mode, "PLATFORM_INDEX": str(index)}
     cluster_env.resolve_platform_environment(values)
     cluster_env.resolve_registration_mode(values)
     existing = env_file.read_text(encoding="utf-8") if env_file.exists() else ""
     _write(env_file, merge_env_text(existing, values))
     for k, v in values.items():
         print(f"  {k}={v}", file=out)
+    print(f"Platform index {index} ({index_reason}).", file=out)
     print(f"Wrote {env_file} (mode 0600). No API token yet: the first `apply --install-missing` creates it.", file=out)
+    if persistence is None:
+        import workstation_network
+
+        persistence = workstation_network.persistence
+    kept = persistence(values)
+    if not kept["persistent"]:
+        print(f"warning: {kept['warning']['message']}", file=out)
+    if report is not None:
+        report.update({"platform_index": index, "platform_index_reason": index_reason,
+                       "workstation": {"route_persistent": kept["persistent"], "reason": kept["reason"]}})
+        if not kept["persistent"]:
+            report["warnings"] = [*report.get("warnings", []), kept["warning"]]
     return values

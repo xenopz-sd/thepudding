@@ -30,6 +30,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PRIMARY = _REPO_ROOT / "ansible" / "roles" / "openbao_init_unseal" / "tasks" / "primary_bootstrap.yml"
@@ -199,17 +200,19 @@ def test_orchestrator_threads_both_flags():
 def test_token_not_on_task84_argv():
     """Property 1 / Preservation (Validates: Req 2.5, 3.6).
 
-    The Bootstrap_Transit_Token is NEVER on the Task 8.4 argv (stays in environment).
+    The Bootstrap_Transit_Token is NEVER on the Task 8.4 argv: the child gets it in
+    its environment from stdin (token-not-on-argv), never from `environment:`.
     """
     t = _find_task84(_flat_tasks(_ORCH))
     assert t is not None
-    argv = _argv_text(t)
-    assert "OPENBAO_BOOTSTRAP_TRANSIT_TOKEN" not in argv, (
-        "the transit token must stay in environment:, never on argv."
+    argv = " ".join(str(a) for a in secret_stdin.inner_argv(t))
+    assert "OPENBAO_BOOTSTRAP_TRANSIT_TOKEN" not in argv and "transit_token" not in argv, (
+        "the transit token must never be on the child's argv."
     )
     env = (_module(t, "ansible.builtin.command", "command") or {}).get("environment") or t.get("environment") or {}
-    assert "OPENBAO_BOOTSTRAP_TRANSIT_TOKEN" in env, (
-        "the transit token must be bridged via the task environment."
+    assert "OPENBAO_BOOTSTRAP_TRANSIT_TOKEN" not in env, "never in `environment:` (the target's sh -c line)."
+    assert secret_stdin.reads_from_stdin(t, "OPENBAO_BOOTSTRAP_TRANSIT_TOKEN"), (
+        "the transit token must be bridged to the child on stdin."
     )
 
 

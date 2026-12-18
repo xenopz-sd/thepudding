@@ -8,10 +8,15 @@
 - name: "Handoff | Run the guest health gate as a child configurator play (svc10-health.yml, no_log)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r PDNS_API_KEY; export PDNS_API_KEY; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - "{{ svc10_generated_inventory }}"
       - ansible/playbooks/svc10-health.yml
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - "svc10_platform_domain={{ svc10_platform_domain }}"
       - -e
@@ -24,10 +29,11 @@
       - "svc10_health_retries={{ svc10_health_retries }}"
       - -e
       - "svc10_health_delay={{ svc10_health_delay }}"
+    stdin: |-
+      {{ (svc10_api_key | default(''))
+         | default(undef('secret_missing: PDNS_API_KEY is empty'), true) }}
   args:
     chdir: "{{ svc10_repo_root }}"
-  environment:
-    PDNS_API_KEY: "{{ svc10_api_key | default('') }}"
   register: svc10_health_run
   changed_when: false
   failed_when: false
@@ -48,9 +54,28 @@
   when: (svc10_health_run.rc | default(1)) != 0
 
 # --- Completion summary banner (FR-7: split-DNS setup for a developer machine) ------
+# The workstation lines come from scripts/installer/workstation_dns.py: apply --install-missing sets this
+# platform's DNS up through the local forwarder (workstation_network.py, its own thepudding-<N>.conf files,
+# never another platform's).
+- name: "Handoff | Compose the workstation DNS step (this platform's drop-in only)"
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/venv/devinfra/bin/python"
+      - scripts/installer/workstation_dns.py
+      - --domain
+      - "{{ svc10_platform_domain }}"
+      - --server
+      - "{{ svc10_bind_ip }}"
+      - --platform-index
+      - "{{ platform_index }}"
+      - --banner
+  args:
+    chdir: "{{ svc10_repo_root }}"
+  register: svc10_workstation_dns
+  changed_when: false
 - name: "Handoff | Print the Developer B completion summary banner"
-  ansible.builtin.debug:
-    msg:
+  vars:
+    svc10_banner_head:
       - "============================================================"
       - "Service SVC-10 (internal DNS, PowerDNS) Deployed Successfully!"
       - "============================================================"
@@ -61,17 +86,10 @@
       - "Resolver:        {{ svc10_bind_ip }}:53 (UDP/TCP; private networks only)"
       - "API key:         OpenBao secret/proj-shared-dns/pdns (field api_key; value never printed)"
       - ""
-      - "Point your workstation at it for the platform domain only (once, like the static route):"
-      - "  Linux (systemd-resolved): a drop-in that sends only this zone to SVC-10"
-      - "    sudo mkdir -p /etc/systemd/resolved.conf.d"
-      - "    echo '[Resolve]' | sudo tee /etc/systemd/resolved.conf.d/platform-dns.conf"
-      - "    echo 'DNS={{ svc10_bind_ip }}' | sudo tee -a /etc/systemd/resolved.conf.d/platform-dns.conf"
-      - "    echo 'Domains=~{{ svc10_platform_domain }}' | sudo tee -a /etc/systemd/resolved.conf.d/platform-dns.conf"
-      - "    sudo systemctl restart systemd-resolved"
-      - "  macOS:"
-      - "    sudo mkdir -p /etc/resolver"
-      - "    echo 'nameserver {{ svc10_bind_ip }}' | sudo tee /etc/resolver/{{ svc10_platform_domain }}"
+    svc10_banner_tail:
       - "  Check: dig +short svc10-20-01.{{ svc10_platform_domain }}   (expect {{ svc10_bind_ip }})"
       - ""
       - "Re-run this installer after installing or removing a service so its guest records follow."
       - "============================================================"
+  ansible.builtin.debug:
+    msg: "{{ svc10_banner_head + (svc10_workstation_dns.stdout | from_json) + svc10_banner_tail }}"

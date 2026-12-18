@@ -102,11 +102,11 @@ resource "terraform_data" "svc07_host_index_ledger_check" {
   lifecycle {
     precondition {
       condition     = contains(local.svc07_vlan20_indices, local.svc07_primary_host_index)
-      error_message = "SVC-07 primary host_index ${local.svc07_primary_host_index} (anchor, 10.0.20.10) is not present on VLAN ${local.svc07_vlan_id} in the Host_Index_Authority ledger (infra/platform-foundation/host-indices.yaml). The primary is a stateful prevent_destroy anchor and must keep index 0; reconcile the ledger rather than moving the guest."
+      error_message = "SVC-07 primary host_index ${local.svc07_primary_host_index} (anchor, 10.<platform_index>.20.10) is not present on VLAN ${local.svc07_vlan_id} in the Host_Index_Authority ledger (infra/platform-foundation/host-indices.yaml). The primary is a stateful prevent_destroy anchor and must keep index 0; reconcile the ledger rather than moving the guest."
     }
     precondition {
       condition     = contains(local.svc07_vlan20_indices, local.svc07_unsealer_host_index)
-      error_message = "SVC-07 unsealer host_index ${local.svc07_unsealer_host_index} (anchor, 10.0.20.11) is not present on VLAN ${local.svc07_vlan_id} in the Host_Index_Authority ledger (infra/platform-foundation/host-indices.yaml). The unsealer is a stateful prevent_destroy anchor and must keep index 1; reconcile the ledger rather than moving the guest."
+      error_message = "SVC-07 unsealer host_index ${local.svc07_unsealer_host_index} (anchor, 10.<platform_index>.20.11) is not present on VLAN ${local.svc07_vlan_id} in the Host_Index_Authority ledger (infra/platform-foundation/host-indices.yaml). The unsealer is a stateful prevent_destroy anchor and must keep index 1; reconcile the ledger rather than moving the guest."
     }
   }
 }
@@ -136,6 +136,8 @@ module "primary" {
   peer_host_indices = local.svc07_primary_peer_host_indices
 
   ssh_public_keys = var.operator_ssh_public_keys # forward-compat echo (C1); injection happens on the root's guest resource below
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }
 
 # The primary OpenBao container. Exactly one of the two LXCs this root owns
@@ -285,6 +287,8 @@ module "unsealer" {
   peer_host_indices = local.svc07_unsealer_peer_host_indices
 
   ssh_public_keys = var.operator_ssh_public_keys # forward-compat echo (C1); injection happens on the root's guest resource below
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }
 
 # The Transit unsealer OpenBao container. The second of the two LXCs this root

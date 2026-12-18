@@ -18,7 +18,7 @@ svc03_proxmox_host_inventory: ansible/inventory/proxmox-hosts.yml
 
 # The Traefik guest the S3 Route_Fragment lives on (cleanup target). Kept in sync
 # with garage_install/defaults.
-svc03_traefik_guest_host: "10.0.20.12"
+svc03_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 svc03_traefik_guest_user: "root"
 svc03_traefik_guest_python: "/usr/bin/python3"
 svc03_traefik_dynamic_config_dir: "/etc/traefik/dynamic"

@@ -57,5 +57,5 @@
   changed_when: false
 - name: "Refresh | Bind the workload guest address"
   ansible.builtin.set_fact:
-    consumer_workload_guest_ip: "10.0.{{ consumer_vlan_id }}.11"
+    consumer_workload_guest_ip: "{{ platform_net_prefix }}.{{ consumer_vlan_id }}.11"
   changed_when: false

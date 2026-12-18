@@ -37,7 +37,11 @@ stack — which is the `structure.md`-sanctioned host-level exception.
   direction) — but not the SDN-owned `p<vlan_id>` bridge itself — so a retired
   project retains no live gateway, opening, or egress.
 - Keeps the standing isolation DENY rules in force: served/project VLANs →
-  management VLAN (10) DENY, and cross-project VLAN→VLAN DENY.
+  management VLAN (10) DENY, and cross-project VLAN→VLAN DENY. The cross-project
+  rule's source and destination are the CIDRs that cover exactly the project
+  VLANs 100 to 254 (`sdn_gateway_project_vlan_cidrs`, computed by the role filter
+  `sdn_project_vlan_cidrs`; never VLAN 10 or 20). A rule with another coverage
+  (the fixed `10.0.64.0/18` of earlier releases) is updated in place.
 
 Idempotent in both directions: a second run against a converged host reports
 `changed=0`, and a re-run after a `status: active → decommissioned` flip

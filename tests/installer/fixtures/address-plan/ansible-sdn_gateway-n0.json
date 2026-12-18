@@ -1,0 +1,960 @@
+{
+ "sdn_gateway": {
+  "defaults": {
+   "sdn_gateway_active_vlan_ids": [],
+   "sdn_gateway_admin_source_cidr": "",
+   "sdn_gateway_allowed_ports": [
+    22,
+    80,
+    443
+   ],
+   "sdn_gateway_bridge": "vmbr0",
+   "sdn_gateway_decommissioned_vlan_ids": [],
+   "sdn_gateway_egress_interface": "vmbr0",
+   "sdn_gateway_enable_egress_nat": true,
+   "sdn_gateway_firewalled_guests": [],
+   "sdn_gateway_firewalled_guests_teardown": [],
+   "sdn_gateway_guest_egress_tcp_ports": [
+    53,
+    80,
+    443
+   ],
+   "sdn_gateway_guest_egress_udp_ports": [
+    53,
+    123
+   ],
+   "sdn_gateway_ip_forward_proc_path": "/proc/sys/net/ipv4/ip_forward",
+   "sdn_gateway_management_vlan_id": 10,
+   "sdn_gateway_no_nat_dest_supernet": "10.0.0.0/16",
+   "sdn_gateway_openbao_primary_ip": "10.0.20.10",
+   "sdn_gateway_openbao_unsealer_ip": "10.0.20.11",
+   "sdn_gateway_openbao_unsealer_node": "",
+   "sdn_gateway_openbao_unsealer_scoping_enabled": false,
+   "sdn_gateway_openbao_unsealer_scoping_teardown": false,
+   "sdn_gateway_openbao_unsealer_seal_port": 8200,
+   "sdn_gateway_openbao_unsealer_vmid": "",
+   "sdn_gateway_project_vlan_cidrs": [
+    "10.0.100.0/22",
+    "10.0.104.0/21",
+    "10.0.112.0/20",
+    "10.0.128.0/18",
+    "10.0.192.0/19",
+    "10.0.224.0/20",
+    "10.0.240.0/21",
+    "10.0.248.0/22",
+    "10.0.252.0/23",
+    "10.0.254.0/24"
+   ],
+   "sdn_gateway_project_vlan_first": 100,
+   "sdn_gateway_project_vlan_last": 254,
+   "sdn_gateway_pve_firewall_enable": false,
+   "sdn_gateway_require_active_optin": true,
+   "sdn_gateway_served_project_vlan_ids": [],
+   "sdn_gateway_shared_vlan_id": 20,
+   "sdn_gateway_skip_unrealized_project_vlans": false
+  },
+  "tasks": {
+   "configure.yml": [
+    {
+     "case": {
+      "sdn_gateway_vlan_id": 20
+     },
+     "tasks": [
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip -o -4 addr show dev p20"
+        }
+       },
+       "item": null,
+       "task": "0:Read current addresses on the SDN VNet bridge p{{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.assert": {
+         "fail_msg": "The SDN VNet bridge 'p20' does not exist on the host, so VLAN 20's gateway cannot be bound. Its SDN fabric must be created first \u2014 apply the SDN root that owns this VLAN (the platform-foundation root for VLAN 20, or the project's own network-slice root for a project VLAN 100+). Then re-run. (No gateway/NAT was bound for this VLAN.)",
+         "quiet": true,
+         "success_msg": "SDN VNet bridge 'p20' is present.",
+         "that": [
+          "sdn_gateway_bridge_addrs.rc == 0",
+          "'does not exist' not in (sdn_gateway_bridge_addrs.stderr | default(''))"
+         ]
+        }
+       },
+       "item": null,
+       "task": "1:Assert the SDN VNet bridge p{{ sdn_gateway_vlan_id }} exists before binding its gateway"
+      },
+      {
+       "args": {
+        "ansible.builtin.template": {
+         "dest": "/etc/network/interfaces.d/sdn-gw-20.cfg",
+         "group": "root",
+         "mode": "0644",
+         "owner": "root",
+         "src": "interfaces.d-vlan-gateway.j2"
+        }
+       },
+       "item": null,
+       "task": "2:Ensure persistent L3 gateway address stanza for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip addr add 10.0.20.1/24 dev p20"
+        }
+       },
+       "item": null,
+       "task": "3:Attach the guarded gateway address to the SDN VNet bridge for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -C POSTROUTING -s 10.0.20.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "4:Check the egress masquerade presence for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -A POSTROUTING -s 10.0.20.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "5:Apply the guarded egress masquerade for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "sudo pvesh get /cluster/firewall/rules --output-format json"
+        }
+       },
+       "item": null,
+       "task": "6:Read current cluster firewall rules for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_allow_comment": "sdn_gateway: ALLOW admin -> VLAN 20 (managed)"
+        }
+       },
+       "item": null,
+       "task": "7:Set the ALLOW-rule comment tag for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "create",
+          "/cluster/firewall/rules",
+          "--enable=1",
+          "--type=in",
+          "--action=ACCEPT",
+          "--proto=tcp",
+          "--source=192.168.0.0/24",
+          "--dest=10.0.20.0/24",
+          "--dport=22,80,443",
+          "--comment=sdn_gateway: ALLOW admin -> VLAN 20 (managed)"
+         ]
+        }
+       },
+       "item": null,
+       "task": "8:Ensure scoped ALLOW rule present (pvesh, check-then-change) for VLAN {{ sdn_gateway_vlan_id }}"
+      }
+     ]
+    },
+    {
+     "case": {
+      "sdn_gateway_vlan_id": 100
+     },
+     "tasks": [
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip -o -4 addr show dev p100"
+        }
+       },
+       "item": null,
+       "task": "0:Read current addresses on the SDN VNet bridge p{{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.assert": {
+         "fail_msg": "The SDN VNet bridge 'p100' does not exist on the host, so VLAN 100's gateway cannot be bound. Its SDN fabric must be created first \u2014 apply the SDN root that owns this VLAN (the platform-foundation root for VLAN 20, or the project's own network-slice root for a project VLAN 100+). Then re-run. (No gateway/NAT was bound for this VLAN.)",
+         "quiet": true,
+         "success_msg": "SDN VNet bridge 'p100' is present.",
+         "that": [
+          "sdn_gateway_bridge_addrs.rc == 0",
+          "'does not exist' not in (sdn_gateway_bridge_addrs.stderr | default(''))"
+         ]
+        }
+       },
+       "item": null,
+       "task": "1:Assert the SDN VNet bridge p{{ sdn_gateway_vlan_id }} exists before binding its gateway"
+      },
+      {
+       "args": {
+        "ansible.builtin.template": {
+         "dest": "/etc/network/interfaces.d/sdn-gw-100.cfg",
+         "group": "root",
+         "mode": "0644",
+         "owner": "root",
+         "src": "interfaces.d-vlan-gateway.j2"
+        }
+       },
+       "item": null,
+       "task": "2:Ensure persistent L3 gateway address stanza for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip addr add 10.0.100.1/24 dev p100"
+        }
+       },
+       "item": null,
+       "task": "3:Attach the guarded gateway address to the SDN VNet bridge for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -C POSTROUTING -s 10.0.100.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "4:Check the egress masquerade presence for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -A POSTROUTING -s 10.0.100.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "5:Apply the guarded egress masquerade for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "sudo pvesh get /cluster/firewall/rules --output-format json"
+        }
+       },
+       "item": null,
+       "task": "6:Read current cluster firewall rules for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_allow_comment": "sdn_gateway: ALLOW admin -> VLAN 100 (managed)"
+        }
+       },
+       "item": null,
+       "task": "7:Set the ALLOW-rule comment tag for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "create",
+          "/cluster/firewall/rules",
+          "--enable=1",
+          "--type=in",
+          "--action=ACCEPT",
+          "--proto=tcp",
+          "--source=192.168.0.0/24",
+          "--dest=10.0.100.0/24",
+          "--dport=22,80,443",
+          "--comment=sdn_gateway: ALLOW admin -> VLAN 100 (managed)"
+         ]
+        }
+       },
+       "item": null,
+       "task": "8:Ensure scoped ALLOW rule present (pvesh, check-then-change) for VLAN {{ sdn_gateway_vlan_id }}"
+      }
+     ]
+    },
+    {
+     "case": {
+      "sdn_gateway_vlan_id": 254
+     },
+     "tasks": [
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip -o -4 addr show dev p254"
+        }
+       },
+       "item": null,
+       "task": "0:Read current addresses on the SDN VNet bridge p{{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.assert": {
+         "fail_msg": "The SDN VNet bridge 'p254' does not exist on the host, so VLAN 254's gateway cannot be bound. Its SDN fabric must be created first \u2014 apply the SDN root that owns this VLAN (the platform-foundation root for VLAN 20, or the project's own network-slice root for a project VLAN 100+). Then re-run. (No gateway/NAT was bound for this VLAN.)",
+         "quiet": true,
+         "success_msg": "SDN VNet bridge 'p254' is present.",
+         "that": [
+          "sdn_gateway_bridge_addrs.rc == 0",
+          "'does not exist' not in (sdn_gateway_bridge_addrs.stderr | default(''))"
+         ]
+        }
+       },
+       "item": null,
+       "task": "1:Assert the SDN VNet bridge p{{ sdn_gateway_vlan_id }} exists before binding its gateway"
+      },
+      {
+       "args": {
+        "ansible.builtin.template": {
+         "dest": "/etc/network/interfaces.d/sdn-gw-254.cfg",
+         "group": "root",
+         "mode": "0644",
+         "owner": "root",
+         "src": "interfaces.d-vlan-gateway.j2"
+        }
+       },
+       "item": null,
+       "task": "2:Ensure persistent L3 gateway address stanza for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip addr add 10.0.254.1/24 dev p254"
+        }
+       },
+       "item": null,
+       "task": "3:Attach the guarded gateway address to the SDN VNet bridge for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -C POSTROUTING -s 10.0.254.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "4:Check the egress masquerade presence for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -A POSTROUTING -s 10.0.254.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "5:Apply the guarded egress masquerade for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "sudo pvesh get /cluster/firewall/rules --output-format json"
+        }
+       },
+       "item": null,
+       "task": "6:Read current cluster firewall rules for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_allow_comment": "sdn_gateway: ALLOW admin -> VLAN 254 (managed)"
+        }
+       },
+       "item": null,
+       "task": "7:Set the ALLOW-rule comment tag for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "create",
+          "/cluster/firewall/rules",
+          "--enable=1",
+          "--type=in",
+          "--action=ACCEPT",
+          "--proto=tcp",
+          "--source=192.168.0.0/24",
+          "--dest=10.0.254.0/24",
+          "--dport=22,80,443",
+          "--comment=sdn_gateway: ALLOW admin -> VLAN 254 (managed)"
+         ]
+        }
+       },
+       "item": null,
+       "task": "8:Ensure scoped ALLOW rule present (pvesh, check-then-change) for VLAN {{ sdn_gateway_vlan_id }}"
+      }
+     ]
+    }
+   ],
+   "isolation.yml": [
+    {
+     "case": {},
+     "tasks": [
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "sudo pvesh get /cluster/firewall/rules --output-format json"
+        }
+       },
+       "item": null,
+       "task": "0:Isolation | Read current cluster firewall rules"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_iso_comments": {
+          "unrendered": "{{ sdn_gateway_iso_rules_raw.stdout | from_json\n   | map(attribute='comment', default='') | list }}"
+         },
+         "sdn_gateway_iso_deny_mgmt_comment": "sdn_gateway: DENY any -> management VLAN 10 (managed)",
+         "sdn_gateway_iso_deny_xproj_comment": "sdn_gateway: DENY cross-project VLAN -> VLAN (managed)",
+         "sdn_gateway_iso_xproj_cidrs": "10.0.100.0/22,10.0.104.0/21,10.0.112.0/20,10.0.128.0/18,10.0.192.0/19,10.0.224.0/20,10.0.240.0/21,10.0.248.0/22,10.0.252.0/23,10.0.254.0/24"
+        }
+       },
+       "item": null,
+       "task": "1:Isolation | Compute the existing rule-comment set"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_iso_xproj_rule": {}
+        }
+       },
+       "item": null,
+       "task": "2:Isolation | Find the managed cross-project rule and whether its coverage differs"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_iso_xproj_drift": false
+        }
+       },
+       "item": null,
+       "task": "3:Isolation | Decide whether the cross-project rule must be updated (order inside the lists is not drift)"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "create",
+          "/cluster/firewall/rules",
+          "--enable=1",
+          "--type=in",
+          "--action=DROP",
+          "--dest=10.0.10.0/24",
+          "--comment=sdn_gateway: DENY any -> management VLAN 10 (managed)"
+         ]
+        }
+       },
+       "item": null,
+       "task": "4:Isolation - ensure DENY (pvesh) to management VLAN {{ sdn_gateway_management_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "create",
+          "/cluster/firewall/rules",
+          "--enable=1",
+          "--type=forward",
+          "--action=DROP",
+          "--source=10.0.100.0/22,10.0.104.0/21,10.0.112.0/20,10.0.128.0/18,10.0.192.0/19,10.0.224.0/20,10.0.240.0/21,10.0.248.0/22,10.0.252.0/23,10.0.254.0/24",
+          "--dest=10.0.100.0/22,10.0.104.0/21,10.0.112.0/20,10.0.128.0/18,10.0.192.0/19,10.0.224.0/20,10.0.240.0/21,10.0.248.0/22,10.0.252.0/23,10.0.254.0/24",
+          "--comment=sdn_gateway: DENY cross-project VLAN -> VLAN (managed)"
+         ]
+        }
+       },
+       "item": null,
+       "task": "5:Isolation | Ensure DENY cross-project VLAN -> VLAN (pvesh)"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "set",
+          {
+           "unrendered": "/cluster/firewall/rules/{{ sdn_gateway_iso_xproj_rule.pos }}"
+          },
+          "--source=10.0.100.0/22,10.0.104.0/21,10.0.112.0/20,10.0.128.0/18,10.0.192.0/19,10.0.224.0/20,10.0.240.0/21,10.0.248.0/22,10.0.252.0/23,10.0.254.0/24",
+          "--dest=10.0.100.0/22,10.0.104.0/21,10.0.112.0/20,10.0.128.0/18,10.0.192.0/19,10.0.224.0/20,10.0.240.0/21,10.0.248.0/22,10.0.252.0/23,10.0.254.0/24"
+         ]
+        }
+       },
+       "item": null,
+       "task": "6:Isolation | Update the cross-project rule's coverage to every project VLAN (pvesh)"
+      }
+     ]
+    }
+   ],
+   "openbao_unsealer_scoping.yml": [
+    {
+     "case": {},
+     "tasks": [
+      {
+       "args": {
+        "ansible.builtin.assert": {
+         "fail_msg": "sdn_gateway_openbao_unsealer_node / sdn_gateway_openbao_unsealer_vmid is unset. Refusing to write unsealer firewall rules without knowing which guest to scope (they must identify the unsealer LXC's Proxmox node + VMID). These come from the Terraform-generated inventory (the SVC-07 root's inventory_hosts output carries the real vmid + node_name) \u2014 pass them via --extra-vars or from the inventory host facts, never a hardcoded guess.",
+         "quiet": true,
+         "success_msg": "Unsealer guest identified (node + vmid set); scoping rules will target its guest firewall.",
+         "that": [
+          "sdn_gateway_openbao_unsealer_node is string",
+          "(sdn_gateway_openbao_unsealer_node | trim) | length > 0",
+          "sdn_gateway_openbao_unsealer_vmid is not none",
+          "(sdn_gateway_openbao_unsealer_vmid | string | trim) | length > 0"
+         ]
+        }
+       },
+       "item": null,
+       "task": "0:OpenBao unsealer scoping | Assert the unsealer node + vmid are set (fail closed)"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_ob_allow_comment": "sdn_gateway: ALLOW openbao primary -> unsealer 8200 (managed)",
+         "sdn_gateway_ob_deny_comment": "sdn_gateway: DENY non-primary -> unsealer 8200 (managed)",
+         "sdn_gateway_ob_rules_path": "/nodes//lxc//firewall/rules"
+        }
+       },
+       "item": null,
+       "task": "1:OpenBao unsealer scoping | Compute the unsealer guest firewall rules path + comment tags"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "sudo pvesh get /nodes//lxc//firewall/rules --output-format json"
+        }
+       },
+       "item": null,
+       "task": "2:OpenBao unsealer scoping | Read the unsealer guest's current firewall rules"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_ob_comments": {
+          "unrendered": "{{ sdn_gateway_ob_rules_raw.stdout | from_json\n   | map(attribute='comment', default='') | list }}"
+         }
+        }
+       },
+       "item": null,
+       "task": "3:OpenBao unsealer scoping | Compute the existing rule-comment set"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "create",
+          "/nodes//lxc//firewall/rules",
+          "--enable=1",
+          "--type=in",
+          "--action=DROP",
+          "--proto=tcp",
+          "--dest=10.0.20.11",
+          "--dport=8200",
+          "--comment=sdn_gateway: DENY non-primary -> unsealer 8200 (managed)"
+         ]
+        }
+       },
+       "item": null,
+       "task": "4:OpenBao unsealer scoping | Ensure DROP non-primary -> unsealer :8200 (guest scope, check-then-change)"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "create",
+          "/nodes//lxc//firewall/rules",
+          "--enable=1",
+          "--type=in",
+          "--action=ACCEPT",
+          "--proto=tcp",
+          "--source=10.0.20.10",
+          "--dest=10.0.20.11",
+          "--dport=8200",
+          "--comment=sdn_gateway: ALLOW openbao primary -> unsealer 8200 (managed)"
+         ]
+        }
+       },
+       "item": null,
+       "task": "5:OpenBao unsealer scoping | Ensure ALLOW primary -> unsealer :8200 (guest scope, check-then-change)"
+      }
+     ]
+    }
+   ],
+   "openbao_unsealer_scoping_teardown.yml": [
+    {
+     "case": {},
+     "tasks": [
+      {
+       "args": {
+        "ansible.builtin.assert": {
+         "fail_msg": "sdn_gateway_openbao_unsealer_node / sdn_gateway_openbao_unsealer_vmid is unset. Refusing to delete unsealer firewall rules without knowing which guest to target. These come from the Terraform-generated inventory.",
+         "quiet": true,
+         "success_msg": "Unsealer guest identified; teardown will target its guest firewall.",
+         "that": [
+          "sdn_gateway_openbao_unsealer_node is string",
+          "(sdn_gateway_openbao_unsealer_node | trim) | length > 0",
+          "sdn_gateway_openbao_unsealer_vmid is not none",
+          "(sdn_gateway_openbao_unsealer_vmid | string | trim) | length > 0"
+         ]
+        }
+       },
+       "item": null,
+       "task": "0:OpenBao unsealer scoping teardown | Assert the unsealer node + vmid are set (fail closed)"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_ob_td_rules_path": "/nodes//lxc//firewall/rules"
+        }
+       },
+       "item": null,
+       "task": "1:OpenBao unsealer scoping teardown | Compute the unsealer guest firewall rules path"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "sudo pvesh get /nodes//lxc//firewall/rules --output-format json"
+        }
+       },
+       "item": null,
+       "task": "2:OpenBao unsealer scoping teardown | Read the unsealer guest's current firewall rules"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_ob_td_positions": {
+          "unrendered": "{{\n  (sdn_gateway_ob_td_rules_raw.stdout | from_json)\n  | selectattr('comment', 'defined')\n  | selectattr('comment', 'in', [\n      'sdn_gateway: ALLOW openbao primary -> unsealer 8200 (managed)',\n      'sdn_gateway: DENY non-primary -> unsealer 8200 (managed)'\n    ])\n  | map(attribute='pos') | map('int') | list | sort(reverse=true)\n}}"
+         }
+        }
+       },
+       "item": null,
+       "task": "3:OpenBao unsealer scoping teardown | Compute managed-rule positions"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "delete",
+          {
+           "unrendered": "{{ sdn_gateway_ob_td_rules_path }}/{{ item }}"
+          }
+         ]
+        }
+       },
+       "item": null,
+       "task": "4:OpenBao unsealer scoping teardown | Remove the managed unsealer rules (guest scope, state absent)"
+      }
+     ]
+    }
+   ],
+   "teardown.yml": [
+    {
+     "case": {
+      "sdn_gateway_vlan_id": 20
+     },
+     "tasks": [
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip -o -4 addr show dev p20"
+        }
+       },
+       "item": null,
+       "task": "0:Read current addresses on the SDN VNet bridge p{{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip addr del 10.0.20.1/24 dev p20"
+        }
+       },
+       "item": null,
+       "task": "1:Remove the guarded gateway address from the SDN VNet bridge for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -C POSTROUTING -s 10.0.20.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "2:Check the egress masquerade presence for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -D POSTROUTING -s 10.0.20.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "3:Remove the egress masquerade for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.file": {
+         "path": "/etc/network/interfaces.d/sdn-gw-20.cfg",
+         "state": "absent"
+        }
+       },
+       "item": null,
+       "task": "4:Remove the persistent gateway address stanza for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "sudo pvesh get /cluster/firewall/rules --output-format json"
+        }
+       },
+       "item": null,
+       "task": "5:Read current cluster firewall rules to tear down VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_allow_comment": "sdn_gateway: ALLOW admin -> VLAN 20 (managed)",
+         "sdn_gateway_allow_positions": {
+          "unrendered": "{{\n  (sdn_gateway_fw_rules_raw.stdout | from_json)\n  | selectattr('comment', 'defined')\n  | selectattr('comment', 'equalto',\n      'sdn_gateway: ALLOW admin -> VLAN ' ~ sdn_gateway_vlan_id ~ ' (managed)')\n  | map(attribute='pos') | map('int') | list | sort(reverse=true)\n}}"
+         }
+        }
+       },
+       "item": null,
+       "task": "6:Compute the ALLOW-rule comment tag and position for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "delete",
+          {
+           "unrendered": "/cluster/firewall/rules/{{ item }}"
+          }
+         ]
+        }
+       },
+       "item": null,
+       "task": "7:Remove the scoped ALLOW rule (pvesh, state absent) for VLAN {{ sdn_gateway_vlan_id }}"
+      }
+     ]
+    },
+    {
+     "case": {
+      "sdn_gateway_vlan_id": 100
+     },
+     "tasks": [
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip -o -4 addr show dev p100"
+        }
+       },
+       "item": null,
+       "task": "0:Read current addresses on the SDN VNet bridge p{{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip addr del 10.0.100.1/24 dev p100"
+        }
+       },
+       "item": null,
+       "task": "1:Remove the guarded gateway address from the SDN VNet bridge for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -C POSTROUTING -s 10.0.100.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "2:Check the egress masquerade presence for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -D POSTROUTING -s 10.0.100.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "3:Remove the egress masquerade for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.file": {
+         "path": "/etc/network/interfaces.d/sdn-gw-100.cfg",
+         "state": "absent"
+        }
+       },
+       "item": null,
+       "task": "4:Remove the persistent gateway address stanza for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "sudo pvesh get /cluster/firewall/rules --output-format json"
+        }
+       },
+       "item": null,
+       "task": "5:Read current cluster firewall rules to tear down VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_allow_comment": "sdn_gateway: ALLOW admin -> VLAN 100 (managed)",
+         "sdn_gateway_allow_positions": {
+          "unrendered": "{{\n  (sdn_gateway_fw_rules_raw.stdout | from_json)\n  | selectattr('comment', 'defined')\n  | selectattr('comment', 'equalto',\n      'sdn_gateway: ALLOW admin -> VLAN ' ~ sdn_gateway_vlan_id ~ ' (managed)')\n  | map(attribute='pos') | map('int') | list | sort(reverse=true)\n}}"
+         }
+        }
+       },
+       "item": null,
+       "task": "6:Compute the ALLOW-rule comment tag and position for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "delete",
+          {
+           "unrendered": "/cluster/firewall/rules/{{ item }}"
+          }
+         ]
+        }
+       },
+       "item": null,
+       "task": "7:Remove the scoped ALLOW rule (pvesh, state absent) for VLAN {{ sdn_gateway_vlan_id }}"
+      }
+     ]
+    },
+    {
+     "case": {
+      "sdn_gateway_vlan_id": 254
+     },
+     "tasks": [
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip -o -4 addr show dev p254"
+        }
+       },
+       "item": null,
+       "task": "0:Read current addresses on the SDN VNet bridge p{{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "ip addr del 10.0.254.1/24 dev p254"
+        }
+       },
+       "item": null,
+       "task": "1:Remove the guarded gateway address from the SDN VNet bridge for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -C POSTROUTING -s 10.0.254.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "2:Check the egress masquerade presence for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "iptables -t nat -D POSTROUTING -s 10.0.254.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE"
+        }
+       },
+       "item": null,
+       "task": "3:Remove the egress masquerade for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.file": {
+         "path": "/etc/network/interfaces.d/sdn-gw-254.cfg",
+         "state": "absent"
+        }
+       },
+       "item": null,
+       "task": "4:Remove the persistent gateway address stanza for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "cmd": "sudo pvesh get /cluster/firewall/rules --output-format json"
+        }
+       },
+       "item": null,
+       "task": "5:Read current cluster firewall rules to tear down VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.set_fact": {
+         "sdn_gateway_allow_comment": "sdn_gateway: ALLOW admin -> VLAN 254 (managed)",
+         "sdn_gateway_allow_positions": {
+          "unrendered": "{{\n  (sdn_gateway_fw_rules_raw.stdout | from_json)\n  | selectattr('comment', 'defined')\n  | selectattr('comment', 'equalto',\n      'sdn_gateway: ALLOW admin -> VLAN ' ~ sdn_gateway_vlan_id ~ ' (managed)')\n  | map(attribute='pos') | map('int') | list | sort(reverse=true)\n}}"
+         }
+        }
+       },
+       "item": null,
+       "task": "6:Compute the ALLOW-rule comment tag and position for VLAN {{ sdn_gateway_vlan_id }}"
+      },
+      {
+       "args": {
+        "ansible.builtin.command": {
+         "argv": [
+          "sudo",
+          "pvesh",
+          "delete",
+          {
+           "unrendered": "/cluster/firewall/rules/{{ item }}"
+          }
+         ]
+        }
+       },
+       "item": null,
+       "task": "7:Remove the scoped ALLOW rule (pvesh, state absent) for VLAN {{ sdn_gateway_vlan_id }}"
+      }
+     ]
+    }
+   ]
+  },
+  "templates": {
+   "interfaces.d-vlan-gateway.j2": [
+    {
+     "case": {
+      "sdn_gateway_vlan_id": 20
+     },
+     "text": "# MANAGED BY ANSIBLE (sdn_gateway role) \u2014 DO NOT EDIT BY HAND.\n# L3 gateway address for served SDN VLAN 20.\n# The SDN VLAN zone is Layer-2 only; this host owns the advertised gateway\n# 10.0.20.1/24 on the SDN VNet bridge p20\n# so the host answers the guests at .1 (ADR-0004 + addendum).\nauto p20\niface p20 inet manual\n    post-up ip addr add 10.0.20.1/24 dev p20 || true\n    post-up iptables -t nat -C POSTROUTING -s 10.0.20.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s 10.0.20.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE\n    pre-down ip addr del 10.0.20.1/24 dev p20 || true\n    pre-down iptables -t nat -D POSTROUTING -s 10.0.20.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE || true\n"
+    },
+    {
+     "case": {
+      "sdn_gateway_vlan_id": 100
+     },
+     "text": "# MANAGED BY ANSIBLE (sdn_gateway role) \u2014 DO NOT EDIT BY HAND.\n# L3 gateway address for served SDN VLAN 100.\n# The SDN VLAN zone is Layer-2 only; this host owns the advertised gateway\n# 10.0.100.1/24 on the SDN VNet bridge p100\n# so the host answers the guests at .1 (ADR-0004 + addendum).\nauto p100\niface p100 inet manual\n    post-up ip addr add 10.0.100.1/24 dev p100 || true\n    post-up iptables -t nat -C POSTROUTING -s 10.0.100.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s 10.0.100.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE\n    pre-down ip addr del 10.0.100.1/24 dev p100 || true\n    pre-down iptables -t nat -D POSTROUTING -s 10.0.100.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE || true\n"
+    },
+    {
+     "case": {
+      "sdn_gateway_vlan_id": 254
+     },
+     "text": "# MANAGED BY ANSIBLE (sdn_gateway role) \u2014 DO NOT EDIT BY HAND.\n# L3 gateway address for served SDN VLAN 254.\n# The SDN VLAN zone is Layer-2 only; this host owns the advertised gateway\n# 10.0.254.1/24 on the SDN VNet bridge p254\n# so the host answers the guests at .1 (ADR-0004 + addendum).\nauto p254\niface p254 inet manual\n    post-up ip addr add 10.0.254.1/24 dev p254 || true\n    post-up iptables -t nat -C POSTROUTING -s 10.0.254.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s 10.0.254.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE\n    pre-down ip addr del 10.0.254.1/24 dev p254 || true\n    pre-down iptables -t nat -D POSTROUTING -s 10.0.254.0/24 ! -d 10.0.0.0/16 -o vmbr0 -j MASQUERADE || true\n"
+    }
+   ]
+  }
+ }
+}

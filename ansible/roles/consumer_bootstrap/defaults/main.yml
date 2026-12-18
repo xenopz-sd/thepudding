@@ -30,7 +30,12 @@ consumer_tls_optin_regex: >-
 # `delegate_to: "10.0.20.10"` literal — STEP 1/2/3 all name the same host; no new
 # credential is introduced (the composed roles set ansible_connection: ssh /
 # ansible_user: root themselves when this is non-empty).
-consumer_openbao_primary_host: "10.0.20.10"
+# Read from the CONTROLLER's facts explicitly (hostvars['localhost']), never from a bare fact: the
+# composed roles use this value in the connection vars of their delegated tasks, and Ansible
+# templates those in the delegated host's context, where the facts of the play host do not exist
+# (AC-12 run 1: at N = 1 STEP 2 failed with an undefined fact). The play runs on localhost; the
+# assert at the top of tasks/main.yml stops the run when the controller has no index.
+consumer_openbao_primary_host: "{{ hostvars['localhost'].platform_net_prefix }}.20.10"
 
 # The OpenBao KV path prefix the generated DB password is written under
 # (secret/proj-<slug>/<engine>). The svc01_bootstrap step (composed in Phase 2)

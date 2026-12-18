@@ -37,6 +37,14 @@
     path: "{{ item }}"
     state: absent
   loop: "{{ gic_remove }}"
+# The completion marker beside each removed inventory (install_marker): a torn-down service is not installed.
+- name: "Inventory cleanup | Remove the completion and start markers of the torn-down guests"
+  ansible.builtin.file:
+    path: "{{ item.0 | regex_replace('\\.generated\\.yml$', item.1) }}"
+    state: absent
+  loop: >-
+    {{ (gic_remove | select('search', '\.generated\.yml$') | list)
+       | product(['.installed.json', '.install-started.json']) | list }}
 - name: "Inventory cleanup | INFO — generated inventories"
   ansible.builtin.debug:
     msg: >-

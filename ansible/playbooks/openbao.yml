@@ -49,6 +49,12 @@
   vars:
     openbao_role: unsealer
   tasks:
+    # The platform index (-e platform_index=N from the orchestrator, or PLATFORM_INDEX in
+    # cluster_env_file) sets the address prefix 10.<N> (platform-address-plan R5).
+    - name: Resolve the platform index
+      ansible.builtin.import_role:
+        name: platform_address
+      tags: ["always"]
     - name: Install OpenBao unsealer (Docker/Compose stack, TLS, config)
       ansible.builtin.import_role:
         name: openbao_install
@@ -119,6 +125,12 @@
   vars:
     openbao_role: primary
   tasks:
+    # The platform index (-e platform_index=N from the orchestrator, or PLATFORM_INDEX in
+    # cluster_env_file) sets the address prefix 10.<N> (platform-address-plan R5).
+    - name: Resolve the platform index
+      ansible.builtin.import_role:
+        name: platform_address
+      tags: ["always"]
     - name: Install OpenBao primary (Docker/Compose stack, TLS, config.hcl)
       ansible.builtin.import_role:
         name: openbao_install

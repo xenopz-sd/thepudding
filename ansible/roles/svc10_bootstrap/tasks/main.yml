@@ -16,18 +16,20 @@
 - name: "Bootstrap | Read the PowerDNS API key from OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ svc10_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ svc10_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           svc10_openbao_primary_container_name, svc10_openbao_bao_bin, 'kv', 'get', '-format=json']
          + (['-tls-skip-verify'] if (svc10_openbao_tls_skip_verify | bool) else [])
-         + [svc10_api_key_secret_path] }}
+         + [svc10_api_key_secret_path]) }}
+    stdin: |-
+      {{ (svc10_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ svc10_openbao_cli_host }}"
   vars:
     # The orchestrator play is `connection: local`; the delegated call must use SSH.
     ansible_connection: ssh
     ansible_user: "{{ svc10_openbao_cli_user }}"
     ansible_python_interpreter: "{{ svc10_openbao_cli_python }}"
-  environment:
-    BAO_TOKEN: "{{ svc10_openbao_admin_token }}"
   register: svc10_secret_probe
   changed_when: false
   failed_when: false
@@ -72,22 +74,22 @@
 - name: "Bootstrap | Store the generated API key in OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ svc10_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
-          '-e', 'PDNS_API_KEY',
-          svc10_openbao_primary_container_name, 'sh', '-c',
-          svc10_openbao_bao_bin ~ ' kv put'
-          ~ (' -tls-skip-verify' if (svc10_openbao_tls_skip_verify | bool) else '')
-          ~ ' ' ~ svc10_api_key_secret_path
-          ~ ' api_key="$PDNS_API_KEY"'] }}
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_ADDR=' ~ svc10_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+          svc10_openbao_primary_container_name, svc10_openbao_bao_bin, 'kv', 'put']
+         + (['-tls-skip-verify'] if (svc10_openbao_tls_skip_verify | bool) else [])
+         + [svc10_api_key_secret_path, '-']) }}
+    # The token, then the record as JSON (`kv put <path> -`): no value is expanded onto a `bao` argv in the container.
+    stdin: |-
+      {{ (svc10_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+      {{ {'api_key': svc10_api_key} | to_json }}
   delegate_to: "{{ svc10_openbao_cli_host }}"
   vars:
     # The orchestrator play is `connection: local`; the delegated call must use SSH.
     ansible_connection: ssh
     ansible_user: "{{ svc10_openbao_cli_user }}"
     ansible_python_interpreter: "{{ svc10_openbao_cli_python }}"
-  environment:
-    BAO_TOKEN: "{{ svc10_openbao_admin_token }}"
-    PDNS_API_KEY: "{{ svc10_api_key }}"
   when: svc10_secret_missing | bool
   changed_when: true
   no_log: true
@@ -126,18 +128,24 @@
 - name: "Bootstrap | PowerDNS install (pdns.yml child run, no_log)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r PDNS_API_KEY; export PDNS_API_KEY; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - "{{ svc10_generated_inventory }}"
       - ansible/playbooks/pdns.yml
       - -e
+      - "platform_index={{ platform_index }}"
+      - -e
       - "pdns_platform_domain={{ svc10_platform_domain }}"
       - -e
       - "pdns_admin_source_cidr={{ svc10_admin_source_cidr | default('') }}"
+    stdin: |-
+      {{ (svc10_api_key)
+         | default(undef('secret_missing: PDNS_API_KEY is empty'), true) }}
   args:
     chdir: "{{ svc10_repo_root }}"
-  environment:
-    PDNS_API_KEY: "{{ svc10_api_key }}"
   register: svc10_pdns_run
   changed_when: "(svc10_pdns_run.stdout | default('')) is search('changed=[1-9]')"
   failed_when: false

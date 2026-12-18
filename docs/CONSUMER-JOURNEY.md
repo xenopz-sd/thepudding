@@ -8,7 +8,7 @@
 | **Review trigger** | A change to the apply flow, the handoff, the ready guest or a consumed service. |
 
 This is **distinct from the per-service install runbooks**. Those (for example
-[`infra/projects/dronefleet/INSTALL-RUNBOOK.md`](../infra/projects/dronefleet/INSTALL-RUNBOOK.md)) stand up one service from nothing and test it.
+[the consumer database install runbook](../infra/projects/dronefleet/INSTALL-RUNBOOK.md)) stand up one service from nothing and test it.
 This runbook is the consumer's story across all the services a project consumes at once:
 **declare, validate, register, plan, apply, read the handoff, deploy the app.**
 
@@ -248,7 +248,7 @@ The codes and what to do about each are in the [AI guide](AI-MANIFEST-AUTHORING.
 <!-- cwd: . -->
 ```bash
 ~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
-  --check infra/projects/dronefleet/consumer-manifest.yml
+  --check infra/projects/acmefleet/consumer-manifest.yml
 ```
 
 ---
@@ -458,7 +458,7 @@ shared-services-VLAN service (`integration-boundaries.md` §6).
 
 This is the walkthrough for the consumer path. It follows [`documentation-testing.md`](../.kiro/steering/documentation-testing.md): (a) stand up the live dependencies from nothing, (b) run the apply, then (c) test what you built, with the
 test inputs taken from the instance just created. The per-service walkthroughs stay in each service's install runbook. Today's flow, with its live tests, is Parts 1 to 5 of the
-[`dronefleet` install runbook](../infra/projects/dronefleet/INSTALL-RUNBOOK.md) and is `requires-infra`.
+[consumer database install runbook](../infra/projects/dronefleet/INSTALL-RUNBOOK.md) and is `requires-infra`.
 
 > **Throwaway cluster only.** Everything below creates real infrastructure. Run it on a throwaway Proxmox cluster that is listed in `scripts/installer/throwaway-clusters.yml` and armed by a human for the run
 > (the Agent Live-Test Authorization rules in [`testing-strategy.md`](../.kiro/steering/testing-strategy.md)). Never on a shared, acceptance or production cluster.
@@ -475,7 +475,7 @@ split-DNS and self-signed trust recipe on the machine that runs the checks ([bro
 <!-- cwd: . -->
 ```bash
 ~/venv/devinfra/bin/python scripts/installer/consumer_manifest.py \
-  --check infra/projects/dronefleet/consumer-manifest.yml
+  --check infra/projects/acmefleet/consumer-manifest.yml
 ```
 
 <!-- doctest: display-only -->
@@ -556,9 +556,9 @@ dedicated guest is provisioned:
 <!-- cwd: . -->
 ```bash
 ~/venv/devinfra/bin/ansible-playbook \
-  -i ansible/inventory/dronefleet-consumer.generated.yml \
+  -i ansible/inventory/acmefleet-consumer.generated.yml \
   ansible/playbooks/hello-workload-deploy.yml \
-  -e project_slug=dronefleet -e hello_workload_target=postgres
+  -e project_slug=acmefleet -e hello_workload_target=postgres
 ```
 
 **3. Bring-your-own host.** Run the workload on a host you manage yourself
@@ -725,11 +725,13 @@ resolution and self-signed trust, for the browser.
 1. **Resolve the platform domain through SVC-10** (once per machine). SVC-10's
    zone sends `*.<platform-domain>` to Traefik, so the issuer
    (`auth.<platform-domain>`) and every project app host under the platform domain
-   resolve with no per-host entry. On Linux this is one systemd-resolved drop-in
-   (`/etc/systemd/resolved.conf.d/platform-dns.conf` with `DNS=10.0.20.25` and
-   `Domains=~<platform-domain>`); on macOS one `/etc/resolver/<platform-domain>`
-   file. The SVC-10 installer prints both with your zone filled in; the commands,
-   checks and the undo step are in the
+   resolve with no per-host entry. On Linux, `apply --install-missing` does it through
+   the local forwarder on `127.0.0.153`: this platform's own
+   `/etc/thepudding/dnsmasq.d/thepudding-<N>.conf` (`server=/<platform-domain>/10.<N>.20.25`) and
+   `/etc/systemd/resolved.conf.d/thepudding-<N>.conf` (`DNS=127.0.0.153`,
+   `Domains=~<platform-domain>`), never another platform's file (the first time on a
+   workstation it needs the one-time setup); on macOS one
+   `/etc/resolver/<platform-domain>` file. The commands, checks and the undo step are in the
    [SVC-10 runbook, A.5](../infra/projects/svc-10-internal-dns/INSTALL-RUNBOOK.md#a5--point-your-workstation-at-it-split-dns-once).
 
    The app host is the one the project declared via the consumer manifest

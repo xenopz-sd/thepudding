@@ -54,8 +54,8 @@
 # round-trip is the production path).
 
 # Bind the OpenBao admin token (read from the role ENV) to a single no_log fact.
-# The bao-CLI calls below pass it to `docker exec` as `-e BAO_TOKEN=<value>`, so it
-# is on that argv on the guest for each call (WS-C62); no_log hides it from Ansible output.
+# The bao-CLI calls below pass it to `docker exec` by name (`-e BAO_TOKEN`) with the
+# value on stdin, so it is on no command line; no_log hides it from Ansible output.
 - name: "ZITADEL | Bind the OpenBao admin token from the environment (no_log)"
   ansible.builtin.set_fact:
     zitadel_bao_token: "{{ lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true) }}"
@@ -66,10 +66,14 @@
 - name: "ZITADEL | Read any existing masterkey from OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zitadel_openbao_cli_bao_addr, '-e', 'BAO_TOKEN=' ~ zitadel_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zitadel_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           zitadel_openbao_primary_container_name, zitadel_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (zitadel_openbao_tls_skip_verify | bool) else [])
-         + ['-field=masterkey', zitadel_openbao_secret_path] }}
+         + ['-field=masterkey', zitadel_openbao_secret_path]) }}
+    stdin: |-
+      {{ (zitadel_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ zitadel_openbao_cli_host }}"
   # Pin the delegate's connection vars: the OpenBao guest is addressed by IP and
   # is NOT a defined inventory host in this play, so without an explicit
@@ -106,11 +110,17 @@
 - name: "ZITADEL | Persist the masterkey to OpenBao when newly generated (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-i', '-e', 'BAO_ADDR=' ~ zitadel_openbao_cli_bao_addr,
-          '-e', 'BAO_TOKEN=' ~ zitadel_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_ADDR=' ~ zitadel_openbao_cli_bao_addr,
+          '-e', 'BAO_TOKEN',
           zitadel_openbao_primary_container_name, zitadel_openbao_bao_bin, 'kv', 'put']
          + (['-tls-skip-verify'] if (zitadel_openbao_tls_skip_verify | bool) else [])
-         + [zitadel_openbao_secret_path, 'masterkey=' ~ zitadel_masterkey] }}
+         + [zitadel_openbao_secret_path, '-']) }}
+    # The token, then the record as JSON (`kv put <path> -`): the masterkey is not on the argv.
+    stdin: |-
+      {{ (zitadel_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+      {{ {'masterkey': zitadel_masterkey} | to_json }}
   delegate_to: "{{ zitadel_openbao_cli_host }}"
   vars:
     ansible_user: "{{ zitadel_openbao_cli_user | default('root') }}"
@@ -129,10 +139,14 @@
 - name: "ZITADEL | Read the backing-DB password from OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zitadel_openbao_cli_bao_addr, '-e', 'BAO_TOKEN=' ~ zitadel_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zitadel_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           zitadel_openbao_primary_container_name, zitadel_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (zitadel_openbao_tls_skip_verify | bool) else [])
-         + ['-field=app_password', zitadel_openbao_kv_mount ~ '/proj-' ~ zitadel_db_slug ~ '/postgres'] }}
+         + ['-field=app_password', zitadel_openbao_kv_mount ~ '/proj-' ~ zitadel_db_slug ~ '/postgres']) }}
+    stdin: |-
+      {{ (zitadel_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ zitadel_openbao_cli_host }}"
   vars:
     ansible_user: "{{ zitadel_openbao_cli_user | default('root') }}"
@@ -447,10 +461,14 @@
 - name: "ZITADEL | Read any existing provision_token from OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zitadel_openbao_cli_bao_addr, '-e', 'BAO_TOKEN=' ~ zitadel_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zitadel_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           zitadel_openbao_primary_container_name, zitadel_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (zitadel_openbao_tls_skip_verify | bool) else [])
-         + ['-field=' ~ zitadel_provision_token_field, zitadel_openbao_secret_path] }}
+         + ['-field=' ~ zitadel_provision_token_field, zitadel_openbao_secret_path]) }}
+    stdin: |-
+      {{ (zitadel_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ zitadel_openbao_cli_host }}"
   vars:
     ansible_user: "{{ zitadel_openbao_cli_user | default('root') }}"
@@ -519,18 +537,20 @@
 # "OpenBao wired AND no token already stored AND a PAT was obtained" so a re-run
 # can never overwrite/rotate an existing provision_token (Req 3.1 idempotency).
 - name: "ZITADEL | Persist the obtained provision_token to OpenBao (stdin, no_log)"
-  ansible.builtin.shell:
-    cmd: >-
-      printf '%s' "$ZITADEL_PROVISION_TOKEN_VALUE" | docker exec -i
-      -e BAO_ADDR={{ zitadel_openbao_cli_bao_addr | quote }}
-      -e BAO_TOKEN={{ zitadel_bao_token | quote }}
-      {{ zitadel_openbao_primary_container_name | quote }}
-      {{ zitadel_openbao_bao_bin | quote }} kv patch
-      {{ '-tls-skip-verify' if (zitadel_openbao_tls_skip_verify | bool) else '' }}
-      {{ zitadel_openbao_secret_path | quote }}
-      {{ zitadel_provision_token_field }}=-
-  environment:
-    ZITADEL_PROVISION_TOKEN_VALUE: "{{ zitadel_provision_token }}"
+  # The token on the first stdin line (read by the `sh -c` prefix), then the value for `<field>=-`. No newline is
+  # added after the value, so the stored field is exactly the token (as the earlier `printf '%s'` wrote it).
+  ansible.builtin.command:
+    argv: >-
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_ADDR=' ~ zitadel_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+          zitadel_openbao_primary_container_name, zitadel_openbao_bao_bin, 'kv', 'patch']
+         + (['-tls-skip-verify'] if (zitadel_openbao_tls_skip_verify | bool) else [])
+         + [zitadel_openbao_secret_path, zitadel_provision_token_field ~ '=-']) }}
+    stdin: |-
+      {{ (zitadel_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+      {{ zitadel_provision_token }}
+    stdin_add_newline: false
   delegate_to: "{{ zitadel_openbao_cli_host }}"
   vars:
     ansible_user: "{{ zitadel_openbao_cli_user | default('root') }}"

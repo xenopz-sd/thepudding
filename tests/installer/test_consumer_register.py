@@ -91,7 +91,7 @@ class FakeGitLab:
         return 404, {"message": f"unexpected {method} {path}"}
 
 
-def manifest(slug: str = "newproj", example: str = "full-dronefleet") -> bytes:
+def manifest(slug: str = "newproj", example: str = "full-acmefleet") -> bytes:
     data = yaml.safe_load((EXAMPLES / f"{example}.yml").read_text(encoding="utf-8"))
     return (EXAMPLES / f"{example}.yml").read_text(encoding="utf-8").replace(data["slug"], slug).encode()
 
@@ -225,6 +225,13 @@ def test_reserved_and_decommissioned_and_already_registered():
     with pytest.raises(creg.RegistrationError) as info:
         do_register(fake, slug="oldone")
     assert info.value.context.get("reason") == "decommissioned"
+    # The fake's copy of the committed registry with dronefleet active again (the committed rows are all decommissioned since
+    # 2026-12-13); its ledger rows are in the fake's copy of the committed ledger.
+    text = fake.branches["main"][gate.REGISTRY].decode()
+    start = text.index("- slug: dronefleet")
+    row_end = text.index("- slug:", start + 1)
+    row = text[start:row_end].replace("status: decommissioned", "status: active")
+    fake.branches["main"][gate.REGISTRY] = (text[:start] + row + text[row_end:]).encode()
     out = do_register(fake, slug="dronefleet")
     assert out["already_registered"] is True and out["vlan_id"] == 100 and fake.mrs == []
 

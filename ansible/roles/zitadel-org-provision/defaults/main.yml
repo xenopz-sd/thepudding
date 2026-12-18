@@ -119,7 +119,7 @@ zop_openbao_oidc_secret_path: "{{ zop_openbao_kv_mount }}/proj-{{ zop_project_sl
 # source answers from an inventory that holds only localhost.
 zop_openbao_provision_secret_path: "{{ zop_openbao_kv_mount }}/proj-shared-zitadel/zitadel"
 zop_openbao_provision_token_field: "provision_token"
-zop_openbao_cli_host: "10.0.20.10"
+zop_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 zop_openbao_cli_bao_addr: "https://127.0.0.1:8200"
 zop_openbao_cli_user: "root"
 zop_openbao_cli_python: "/usr/bin/python3"

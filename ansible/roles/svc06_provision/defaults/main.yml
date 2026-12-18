@@ -63,7 +63,7 @@ svc06_db_host_index: 4
 # the DB's 5432 to — the ZITADEL guest's own subnet. On the shared VLAN the whole
 # 10.0.20.0/24 is the scope; the firewall rule stays off by default (ADR-0008
 # posture, same as SVC-01).
-svc06_db_app_subnet_cidr: "10.0.20.0/24"
+svc06_db_app_subnet_cidr: "{{ platform_net_prefix }}.20.0/24"
 
 # ZITADEL is a cross-guest client of this backing DB (its start-from-init opens an
 # admin connection to the `postgres` maintenance DB). Turn ON the two default-OFF
@@ -84,7 +84,7 @@ svc06_db_client_nontls_subnet: true
 # the SAME value svc06_bootstrap forwards as `zitadel_openbao_addr` (the READ
 # gate), so both ends resolve to one OpenBao source. Override to "" ONLY for a
 # deliberate dev/offline run. (Spec: fix-svc06-zitadel-db-app-password-mismatch.)
-svc06_openbao_addr: "10.0.20.10"
+svc06_openbao_addr: "{{ platform_net_prefix }}.20.10"
 
 # --- ZITADEL guest Terraform root + env (Phase-2 apply) ----------------------
 # The ZITADEL LXC's own Terraform root. The backing DB (above) is a SEPARATE
@@ -102,9 +102,14 @@ svc06_zitadel_host_index: 5
 svc06_tf_env:
   TF_VAR_proxmox_endpoint: >-
     {{ svc06_proxmox_endpoint_base | default(svc06_proxmox_endpoint) | default('') }}
-  TF_VAR_proxmox_api_token: "{{ svc06_proxmox_api_token | default('') }}"
+  # The platform index N of 10.<N>.<vlan>.<host> (platform-address-plan R4), set by the platform_address role.
+  TF_VAR_platform_index: "{{ platform_index }}"
   TF_VAR_proxmox_insecure: "{{ (not (svc06_proxmox_validate_certs | bool)) | lower }}"
   TF_VAR_operator_ssh_public_keys: "{{ svc06_operator_ssh_public_keys_json | default('[]') }}"
+# The Proxmox API token for the same terraform runs. It reaches terraform on stdin (read into
+# TF_VAR_proxmox_api_token by the `sh -c` prefix of each terraform task), never in its environment:
+# Ansible puts an `environment:` value on the target's `sh -c` command line.
+svc06_tf_proxmox_api_token: "{{ svc06_proxmox_api_token | default('') }}"
 
 # ZITADEL guest VMID (REQUIRED via -e svc06_zitadel_vmid). Distinct from the
 # backing DB's svc06_db_vmid (1102). The orchestrator default is 1103.

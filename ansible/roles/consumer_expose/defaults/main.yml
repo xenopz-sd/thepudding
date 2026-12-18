@@ -4,8 +4,8 @@
 consumer_expose_route_name: "{{ project_slug }}-workload"
 consumer_expose_entrypoint: websecure
 # The Traefik guest (SSH, as traefik_route does) and the ingress the probe goes to.
-consumer_expose_traefik_guest_host: "10.0.20.12"
-consumer_expose_ingress_host: "10.0.20.12"
+consumer_expose_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
+consumer_expose_ingress_host: "{{ platform_net_prefix }}.20.12"
 # One probe, no retry loop (AP-EXP-04): the app is normally not deployed yet.
 consumer_expose_probe_timeout: 10
 # The dev ingress presents a self-signed certificate (SVC-09). A platform CA makes this true.

@@ -58,7 +58,7 @@ garage_s3_host: "s3.{{ garage_platform_domain }}"
 # Website hosts are <bucket>.web.<platform_domain> (WS-C51).
 garage_web_root_domain: "web.{{ garage_platform_domain }}"
 garage_traefik_route_enabled: true
-garage_traefik_guest_host: "10.0.20.12"
+garage_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 garage_traefik_guest_user: "root"
 garage_traefik_guest_python: "/usr/bin/python3"
 garage_traefik_dynamic_config_dir: "/etc/traefik/dynamic"
@@ -73,4 +73,4 @@ garage_ready_delay: 4
 # not forwarded). false removes the firewall (explicit opt-out).
 garage_admin_firewall_enabled: true
 garage_admin_allowed_sources:
-  - "10.0.20.18"
+  - "{{ platform_net_prefix }}.20.18"

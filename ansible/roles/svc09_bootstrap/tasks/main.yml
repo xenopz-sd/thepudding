@@ -48,10 +48,15 @@
 - name: "Bootstrap | Traefik install (traefik.yml child run against the generated inventory)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - "{{ svc09_generated_inventory }}"
       - ansible/playbooks/traefik.yml
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - "traefik_tls_self_signed={{ traefik_tls_self_signed | default(false) }}"
       - -e
@@ -62,9 +67,10 @@
       - "traefik_letsencrypt_email={{ traefik_letsencrypt_email | default('') }}"
       - -e
       - "traefik_dashboard_forward_auth_address={{ traefik_dashboard_forward_auth_address | default('') }}"
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (svc09_internal_ca_token | default('')) | default('', true) }}
   args:
     chdir: "{{ svc09_repo_root }}"
-  environment:
-    OPENBAO_ADMIN_TOKEN: "{{ svc09_internal_ca_token | default('') }}"
   register: svc09_traefik_run
   changed_when: "(svc09_traefik_run.stdout | default('')) is search('changed=[1-9]')"

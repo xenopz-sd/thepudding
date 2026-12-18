@@ -10,4 +10,7 @@ galaxy_info:
     into OpenBao (SVC-07).
   license: Apache-2.0
   min_ansible_version: "2.15"
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: zitadel-org-provision

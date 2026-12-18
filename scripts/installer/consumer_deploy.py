@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import ipaddress
 import json
 import shlex
 import subprocess
@@ -30,8 +31,13 @@ from typing import Any, Callable, Mapping, Sequence
 import yaml
 from jsonschema import Draft202012Validator
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra" / "platform-foundation" / "scripts"))
+from netfoundation import derivation  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import platform_ssh  # noqa: E402
+
 __all__ = ["DeployError", "select_service", "published_ports", "derived_env", "overlay", "secret_names", "filter_output", "context_files",
-           "build_archive", "remote_script", "wait_healthy", "run_deploy", "validate_result", "OVERLAY_NAME"]
+           "build_archive", "remote_script", "wait_healthy", "run_deploy", "validate_result", "platform_block_of", "OVERLAY_NAME"]
 
 HERE = Path(__file__).resolve().parent
 SCHEMA = json.loads((HERE / "consumer-deploy-result.schema.json").read_text(encoding="utf-8"))
@@ -170,6 +176,15 @@ def overlay(handoff: Mapping[str, Any], service_name: str, service: Mapping[str,
     return {"services": {service_name: out}}
 
 
+
+def platform_block_of(env: Mapping[str, str]) -> str:
+    """The platform's address block ``10.<N>.0.0/16`` (platform-address-plan R12). The index comes from the cluster env file only:
+    ``PLATFORM_INDEX``, absent = 0 (an env file written before the key existed: legacy), never from a code default."""
+    import cluster_env  # noqa: PLC0415
+
+    return derivation.platform_block(cluster_env.resolve_platform_index(dict(env)))
+
+
 def secret_names(handoff: Mapping[str, Any]) -> set[str]:
     refs = ((handoff.get("services") or {}).get("secrets") or {}).get("app_secret_refs") or []
     return {str(r["env"]) for r in refs if r.get("env")}
@@ -194,7 +209,8 @@ def context_files(context: Path, *, no_git: bool, run: Run = _run, exclude: Sequ
         names = [p.relative_to(context).as_posix() for p in sorted(context.rglob("*")) if p.is_file() and ".git" not in p.relative_to(context).parts]
     else:
         raise DeployError("context_not_git", "The context is not a git work tree.",
-                          description="Run deploy from a git repository (ignored files stay here), or pass --no-git to copy the whole directory.",
+                          description=("Run deploy from a git repository (ignored files stay here), or run it again with --no-git to copy "
+                                       "the whole directory (a release unpacked from an archive has no .git)."),
                           context={"path": str(context)})
     return sorted(n for n in names if n not in exclude)
 
@@ -322,6 +338,7 @@ def run_deploy(manifest_arg: str, cluster_env_arg: str, compose_arg: str, fmt: s
     try:
         env = cluster_env.load_env_file(str(cluster_env_path))
         domain = cluster_env.resolve_platform_domain(env)
+        block = platform_block_of(env)  # the workstation route's block, for the unreachable-ingress remedy
         del env
     except (cluster_env.EnvFileNotFoundError, cluster_env.ValidationError):
         return stop(DeployError("cluster_env_invalid", "The cluster env file cannot be read or is not valid."))
@@ -356,7 +373,8 @@ def run_deploy(manifest_arg: str, cluster_env_arg: str, compose_arg: str, fmt: s
         return stop(DeployError("ssh_user_unknown", "The handoff gives no SSH user for the workload guest.",
                                 description="Ask the user which account to use and pass --ssh-user."))
     target = f"{user}@{workload['access']['ssh']['host']}"
-    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *[o for opt in ssh_options for o in ("-o", opt)], target]
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *platform_ssh.known_hosts_options(target),
+           *[o for opt in ssh_options for o in ("-o", opt)], target]
 
     # --- the app's Compose file and context ---
     compose_path = Path(compose_arg).expanduser().resolve()
@@ -422,7 +440,7 @@ def run_deploy(manifest_arg: str, cluster_env_arg: str, compose_arg: str, fmt: s
             health = wait_healthy(handoff, ca_file, health_timeout, run=run, sleep=sleep, clock=clock)
             if health == "unreachable":
                 return stop(DeployError("ingress_unreachable", "The platform ingress did not answer from this workstation.", 2,
-                                        description="The workstation must reach 10.0.0.0/16 through the Proxmox host (no VPN or other route over "
+                                        description=f"The workstation must reach {block} through the Proxmox host (no VPN or other route over "
                                                     "that range). Run apply once: it reports workstation_route_missing with the route command."),
                             deploy_cmd, service=name, files=files_doc, health=health, app_url=expose.get("url"))
             if health == "unhealthy":

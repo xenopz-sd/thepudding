@@ -17,7 +17,24 @@ This document resolves the three networking decisions that [`PF-platform-foundat
 
 ## 3. IP addressing (CIDR) scheme — fully automated, no per-project decision
 
-**Subnet formula:** every VLAN gets a `/24` whose **third octet equals the VLAN ID**: `10.0.<vlan_id>.0/24`. This is deterministic and reversible by inspection — anyone looking at an IP already knows its VLAN ID without a lookup table.
+**Subnet formula:** every VLAN gets a `/24` whose **third octet equals the VLAN ID**: `10.<N>.<vlan_id>.0/24`, gateway `10.<N>.<vlan_id>.1`, host `10.<N>.<vlan_id>.<10 + host_index>`. This is deterministic and reversible by inspection — anyone looking at an IP already knows its VLAN ID without a lookup table. `N` is the platform index (§3.1); the examples in this document use the default `N = 0`.
+
+### 3.1 The platform index `N`
+
+- **What it is.** The second octet of every address of one platform: the platform owns the block `10.<N>.0.0/16`. It is set once as
+  `PLATFORM_INDEX` in the cluster env file, an integer from 0 to 255; absent means 0, the plan of every earlier release. VLAN ids,
+  hostnames and VMIDs do not depend on it.
+- **Why.** Two platforms reachable from one workstation (two Proxmox hosts on one LAN, for example) need two blocks, so the workstation
+  has one route per platform (`10.0.0.0/16 via <host A>`, `10.1.0.0/16 via <host B>`). They also need **different `PLATFORM_DOMAIN`s**:
+  each platform's DNS (`10.<N>.20.25`) answers for its own domain only.
+- **Who chooses it.** `cluster_env_wizard.py --discover` writes it: `--platform-index N`, else the index already in the file, else the
+  lowest index whose block the workstation does not route yet (a route inside the block, whatever its gateway, or a wider route through
+  another host takes it). A re-run keeps it.
+- **It does not change.** The installed platform is the authority: `plan` and `apply` compare the shared-services subnet `p20` with the
+  env file and stop with `platform_index_mismatch` when they differ. Changing the index is a reinstall.
+- **Same index twice.** `status` reports `platform.address_plan`: an `arping` on `p20` from and to `10.<N>.20.1`; a reply from a MAC that is
+  not the host's own is `found`, with the warning `address_plan_collision` (most likely another platform with the same index on a shared
+  VLAN 20).
 
 | VLAN | Subnet | Gateway |
 |---|---|---|
@@ -84,7 +101,7 @@ The coordination mechanism is the committed per-VLAN host-index allocation ledge
 
 Two separate conventions serve two separate purposes — this was previously conflated in PF §4 and is now split out explicitly:
 
-- **Proxmox `tags` attribute** (human-friendly, for UI/Ansible group_vars filtering) — unchanged from PF §4: `proj-<slug>-<service>` (e.g. `proj-dronefleet-postgres`).
+- **Proxmox `tags` attribute** (human-friendly, for UI/Ansible group_vars filtering) — unchanged from PF §4: `proj-<slug>-<service>` (e.g. `proj-acmefleet-postgres`).
 - **Hostname / DNS record** (machine-facing, VLAN-correlated) — **new convention introduced here**: `<svc-code>-<vlan_id>-<instance>`, where:
   - `<svc-code>` is the catalog service's own ID in lowercase, e.g. `svc01` (SQL database), `svc14` (container registry), `svc09` (reverse proxy). Using the catalog's stable service-slot number — rather than a product name — means the hostname survives a future default-technology swap (exactly the kind of change just made for SVC-14 Harbor→Zot) without ever needing to be renamed.
   - `<vlan_id>` is the numeric VLAN ID from §2 (e.g. `20` for a shared service, `140` for a specific project's dedicated VLAN).
@@ -102,6 +119,13 @@ Proxmox offers two materially different ways to realize a VLAN on the hypervisor
 **Option A — VLAN-aware Linux bridge (traditional):** a single bridge (typically `vmbr0`) on each Proxmox node is marked `bridge-vlan-aware yes` in `/etc/network/interfaces`, and every VM/LXC's virtual NIC is simply tagged with a `vlan_id` attribute at the guest level. The physical uplink carries all VLANs as 802.1Q-tagged frames; the bridge is a dumb tagged switch with no separate control plane, per the [Proxmox VLAN configuration guide](https://www.virtualizationhowto.com/2023/12/proxmox-vlan-configuration-management-ip-bridge-and-virtual-machines/) and [Proxmox community forum discussion](https://forum.proxmox.com/threads/confused-about-linux-bridge-vlan-aware-and-default-vlan.145080/). This is simple and has existed forever, but **creating a new VLAN means hand-editing `/etc/network/interfaces` on every cluster node and reloading networking** — there is no Terraform resource that creates the VLAN itself, only one that tags a guest NIC with an ID that must already be permitted on the bridge/trunk.
 
 **Option B — Proxmox SDN, VLAN zone type (chosen for this platform):** Proxmox's Software-Defined Networking layer introduces **zones** (Simple, VLAN, QinQ, VXLAN, EVPN) and **VNets**/**subnets** within a zone as first-class, API-managed objects — per the [official Proxmox VE SDN documentation](https://pve.proxmox.com/pve-docs/chapter-pvesdn.html) and the [zone-type comparison at datazone.de](https://datazone.de/en/aktuelles/proxmox-sdn-software-defined-networking/). A **VLAN zone** specifically "uses an existing local Linux or OVS bridge to connect to the node's physical interface" and uses VLAN tagging defined at the VNet level to isolate segments — i.e., the same 802.1Q mechanism as Option A underneath, but exposed as a declarative, cluster-wide-consistent object instead of a per-node config file, per the [bpg/proxmox provider's VLAN-zone data source docs](https://registry.terraform.io/providers/bpg/proxmox/latest/docs/data-sources/virtual_environment_sdn_zone_vlan). The `bpg/proxmox` Terraform provider models this directly with `proxmox_sdn_zone_vlan`, `proxmox_sdn_vnet`, `proxmox_sdn_subnet`, and a `proxmox_sdn_applier` resource that triggers Proxmox to apply pending SDN changes cluster-wide, per the [provider's SDN subnet resource docs](https://registry.terraform.io/providers/bpg/proxmox/latest/docs/resources/sdn_subnet).
+
+**Physical-trunk precondition.** The SDN VLAN zone sits on `vmbr0`, so its VLANs leave the host 802.1Q-tagged. When the switch between
+two platform hosts passes those tags, the platforms' VLAN 20 (and equal project VLANs) are **one layer-2 segment**: different platform
+indexes keep the addresses apart, but layer-2 traffic between the two platforms does not pass either host's firewall. Supported set-ups:
+no tagged trunk between the hosts (each host's `vmbr0` on an access port, or a switch that does not forward the platform VLAN ids), or
+different VLAN numbers per platform (not implemented; Option B of the `platform-address-plan` spec). The duplicate check in `status`
+detects only the same-index case.
 
 **Decision: use Proxmox SDN with a VLAN zone.** Given this platform's explicit workflow — a brand-new VLAN is created on every project onboarding, not just once at cluster setup — SDN turns that recurring operation into an ordinary, idempotent `terraform apply` (create a `proxmox_sdn_vnet` + `proxmox_sdn_subnet` pair, then a `proxmox_sdn_applier`), with zero manual per-node file editing and no risk of one cluster node's `/etc/network/interfaces` drifting from another's. Option A remains technically simpler for a network that is defined once and never changes, but that isn't this platform's actual usage pattern.
 

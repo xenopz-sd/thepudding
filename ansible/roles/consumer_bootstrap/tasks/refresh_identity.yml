@@ -11,21 +11,24 @@
 # auth/token/create/refresh-*). An OpenBao bootstrapped before those grants existed denies them; apply then records
 # `refresh_unavailable` and goes on, and refresh-credential reports `credential_refresh_unavailable` with an operator
 # remedy.
-# Every value-bearing task is no_log; tokens travel by NAME (`-e BAO_TOKEN`, value in `environment:`) or on stdin.
+# Every value-bearing task is no_log; tokens travel by NAME (`-e BAO_TOKEN`) with the value on stdin.
 - name: "Refresh identity | Write the refresh policy refresh-<slug> (update on the secret-id endpoint only)"
   ansible.builtin.command:
+    # The admin token is the first stdin line (read by the `sh -c` prefix), the policy HCL follows.
     argv: >-
-      {{ ['docker', 'exec', '-i', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN', consumer_bridge_container,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN', consumer_bridge_container,
           'bao', 'policy', 'write']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
-         + ['refresh-' ~ project_slug, '-'] }}
+         + ['refresh-' ~ project_slug, '-']) }}
     stdin: |
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
       # MANAGED BY ANSIBLE (consumer_bootstrap refresh_identity). The only thing this token can do.
       path "auth/approle/role/{{ project_slug }}-workload/secret-id" {
         capabilities = ["update"]
       }
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_bridge_connection }}"
@@ -38,13 +41,15 @@
 - name: "Refresh identity | Write the token role refresh-<slug> (orphan, periodic, this policy only)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_bridge_container, 'bao', 'write']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
          + ['auth/token/roles/refresh-' ~ project_slug, 'allowed_policies=refresh-' ~ project_slug, 'orphan=true',
-            'renewable=true', 'token_period=' ~ consumer_refresh_token_period] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+            'renewable=true', 'token_period=' ~ consumer_refresh_token_period]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_bridge_connection }}"
@@ -68,12 +73,14 @@
 - name: "Refresh identity | Check the existing refresh token is still valid (lookup-self with that token, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_bridge_container, 'bao', 'token',
           'lookup']
-         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else []) }}
-  environment:
-    BAO_TOKEN: "{{ consumer_refresh_token_existing.content | b64decode | trim }}"
+         + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])) }}
+    stdin: |-
+      {{ (consumer_refresh_token_existing.content | b64decode | trim)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_bridge_connection }}"
@@ -87,13 +94,15 @@
 - name: "Refresh identity | Create the periodic orphan refresh token when there is no valid one (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_bridge_container, 'bao', 'token',
           'create']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
-         + ['-role=refresh-' ~ project_slug, '-policy=refresh-' ~ project_slug, '-field=token'] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+         + ['-role=refresh-' ~ project_slug, '-policy=refresh-' ~ project_slug, '-field=token']) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_bridge_connection }}"

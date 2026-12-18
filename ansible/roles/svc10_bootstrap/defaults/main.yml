@@ -5,7 +5,7 @@
 # OpenBao; this file only names WHERE (D6).
 
 # The OpenBao primary guest the delegated `bao` CLI calls run on (SVC-07).
-svc10_openbao_cli_host: "10.0.20.10"
+svc10_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 svc10_openbao_cli_user: "root"
 svc10_openbao_cli_python: "/usr/bin/python3"
 svc10_openbao_cli_bao_addr: "https://127.0.0.1:8200"

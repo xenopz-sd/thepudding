@@ -939,7 +939,7 @@ but still existed on the host (state-vs-reality drift). This procedure therefore
 after every step**. Do NOT skip a verification — a green check is the only thing that
 proves the step actually took effect.
 
-Run the destructive steps on the **Proxmox host** (`shrimp`); the Terraform steps on
+Run the destructive steps on the **Proxmox host** (the throwaway cluster's node); the Terraform steps on
 the **control node** (`smoke`, in the SVC-07 root). Substitute your VMIDs
 (1070 primary, 1071 unsealer) and node name.
 
@@ -1287,7 +1287,7 @@ never `latest`) and verifies the Compose plugin via
 >   CIDR form. This is the network allowed to reach VLAN 20. If your workstation's IP
 >   is `192.168.1.42`, your network is almost certainly `192.168.1.0/24`, so you pass
 >   `--extra-vars "sdn_gateway_admin_source_cidr=192.168.1.0/24"`.
-> - **`ansible_host`** — the **real LAN IP of the Proxmox host** (`shrimp`) Ansible
+> - **`ansible_host`** — the **real LAN IP of the Proxmox host** (the throwaway cluster's node) Ansible
 >   SSHes into. The committed inventory (`ansible/inventory/proxmox-hosts.yml`) ships
 >   the placeholder `<proxmox-lan-ip>` on purpose (no real IPs are committed), and
 >   Ansible cannot connect to that literal — it fails at once with `hostname contains
@@ -1971,11 +1971,11 @@ token is referenced by env-var **name** only (`OPENBAO_ADMIN_TOKEN`, exported ab
 ~/venv/devinfra/bin/ansible-playbook \
   -i ansible/inventory/svc-07-secrets-manager.generated.yml \
   ansible/playbooks/openbao.yml --tags onboard \
-  --extra-vars "project_slug=dronefleet"
+  --extra-vars "project_slug=acmefleet"
 ```
 
 > The slug must be a project recorded in `infra/platform-foundation/projects.yaml`
-> (`dronefleet` is registered in the default registry). The role validates this
+> (`acmefleet` is registered in the default registry). The role validates this
 > READ-ONLY, reading the registry on the CONTROL NODE (`delegate_to: localhost`) —
 > the file is a repo artifact and does not exist on the guest. (Before that fix the
 > onboard step failed `File not found: .../projects.yaml` on the primary LXC; if you

@@ -74,9 +74,9 @@
       route_backend_url='{{ route_backend_url | default('') }}',
       traefik_guest_host='{{ traefik_guest_host | default('') }}'. Refusing to
       render a broken or partial Route_Fragment. Remedy: supply the backend's
-      VLAN-20 url (route_backend_url, e.g. http://10.0.20.19:3000), the Host()
+      VLAN-20 url (route_backend_url, e.g. http://{{ platform_net_prefix }}.20.19:3000), the Host()
       rule (route_host_rule), the fragment id (route_name), and the Traefik_Guest
-      delegate target (traefik_guest_host, e.g. 10.0.20.12 per ADR-0015) — OR set
+      delegate target (traefik_guest_host, e.g. {{ platform_net_prefix }}.20.12 per ADR-0015) — OR set
       -e traefik_route_enabled=false to use the dev/offline mock-edge path.
     success_msg: >-
       traefik_route real route resolved: {{ route_name }} ->

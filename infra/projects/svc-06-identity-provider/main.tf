@@ -79,6 +79,8 @@ module "zitadel" {
   instance          = "01"                            # singleton -> svc06-20-01
 
   ssh_public_keys = var.operator_ssh_public_keys # forward-compat echo; injection happens on the guest resource below
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }
 
 # The ZITADEL application container. The ONE LXC this root owns. Unprivileged,

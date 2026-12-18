@@ -27,7 +27,8 @@ zitadel_container_name: "{{ zitadel_stack_name }}-zitadel-1"
 # the local health check and the metrics scrape target.
 zitadel_vlan_id: 20
 zitadel_host_index: 5
-zitadel_bind_ip: "10.0.{{ zitadel_vlan_id }}.{{ 10 + (zitadel_host_index | int) }}"
+zitadel_bind_ip: >-
+  {{ platform_net_prefix }}.{{ zitadel_vlan_id }}.{{ 10 + (zitadel_host_index | int) }}
 
 # --- External endpoint (MUST match the Traefik-fronted public endpoint) ---
 # ZITADEL requires its configured external domain/port/TLS to match the actual
@@ -52,7 +53,8 @@ zitadel_grpc_port: 8081
 # scores): shared-zitadel -> db `shared_zitadel`, role `shared_zitadel_app`.
 zitadel_db_slug: "shared-zitadel"
 zitadel_db_host_index: 4
-zitadel_db_host: "10.0.{{ zitadel_vlan_id }}.{{ 10 + (zitadel_db_host_index | int) }}"
+zitadel_db_host: >-
+  {{ platform_net_prefix }}.{{ zitadel_vlan_id }}.{{ 10 + (zitadel_db_host_index | int) }}
 zitadel_db_port: 5432
 zitadel_db_name: "{{ zitadel_db_slug | regex_replace('-', '_') }}"
 zitadel_db_user: "{{ zitadel_db_slug | regex_replace('-', '_') }}_app"
@@ -78,13 +80,13 @@ zitadel_traefik_network: "edge"
 zitadel_traefik_route_enabled: true
 # The Traefik_Guest (SVC-09) delegate target per ADR-0015 (host_index 2 ->
 # 10.0.20.12). Fed to the traefik_route call's `traefik_guest_host`.
-zitadel_traefik_guest_host: "10.0.20.12"
+zitadel_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 
 # --- OpenBao (SVC-07) secret storage ---
 # The masterkey + DB password are read from / written to OpenBao under this path
 # via the `bao` CLI docker-exec pattern. The admin token comes from the role
-# ENVIRONMENT (OPENBAO_ADMIN_TOKEN) and is passed to `docker exec` as
-# `-e BAO_TOKEN=<value>`, i.e. on that argv on the guest (WS-C62).
+# ENVIRONMENT (OPENBAO_ADMIN_TOKEN) and is passed to `docker exec` by name
+# (`-e BAO_TOKEN`) with the value on stdin, never on an argv.
 zitadel_openbao_addr: ""   # when empty, the OpenBao read/write is skipped (dev offline)
 zitadel_openbao_primary_container_name: "openbao-openbao-1"
 zitadel_openbao_bao_bin: "bao"
@@ -130,7 +132,7 @@ zitadel_provision_token_field: "provision_token"
 # Defaulted to the OpenBao primary's VLAN-20 IP (10.0.20.10) so `delegate_to`
 # resolves to a connectable address even when the child play's inventory holds
 # only the ZITADEL guest (ansible connects to the delegate by this name/address).
-zitadel_openbao_cli_host: "10.0.20.10"
+zitadel_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 # BAO_ADDR as seen FROM INSIDE the OpenBao container's network namespace — the
 # container-local loopback, NOT the external VLAN address in zitadel_openbao_addr
 # (that is used only to gate the bao tasks and to select the delegate guest).

@@ -12,20 +12,23 @@
 # Rules:
 # * The source is never changed and never rotated. The destination is written only when it is absent
 #   or a copied field differs (AP-IDEM-02), so a re-run changes nothing.
-# * The admin token reaches `docker exec` by NAME (`-e BAO_TOKEN`) with the value in `environment:`, never
-#   on an argv (HT-95, AT-SEC03). The values to write go through stdin as JSON (`kv put <path> -`), never
-#   on an argv. Every task that holds a value has `no_log: true`.
+# * The admin token reaches `docker exec` by NAME (`-e BAO_TOKEN`); the value is the first stdin line, read by
+#   a `sh -c 'read -r BAO_TOKEN; export BAO_TOKEN; exec ...'` prefix, never on an argv or in `environment:`
+#   (HT-95, AT-SEC03, token-not-on-argv). The values to write follow on stdin as JSON (`kv put <path> -`).
+#   Every task that holds a value has `no_log: true`.
 # * The record paths are held in variables that do not end in `_secret_path` (B-8): the runtime-wiring guard
 #   reserves that shape for the project-isolated `proj-` tree.
 - name: "Bridge | Read the source record {{ consumer_bridge_src_record }} (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_bridge_container, 'bao', 'kv', 'get']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
-         + ['-format=json', consumer_bridge_src_record] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+         + ['-format=json', consumer_bridge_src_record]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_bridge_connection }}"
@@ -56,12 +59,14 @@
 - name: "Bridge | Read the destination record (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_bridge_container, 'bao', 'kv', 'get']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
-         + ['-format=json', consumer_bridge_dst_record] }}
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+         + ['-format=json', consumer_bridge_dst_record]) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_bridge_connection }}"
@@ -89,13 +94,15 @@
 - name: "Bridge | Write {{ consumer_bridge_dst_record }} (stdin, no_log, only when absent or different)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-i', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_ADDR=https://127.0.0.1:8200', '-e', 'BAO_TOKEN',
           consumer_bridge_container, 'bao', 'kv', 'put']
          + (['-tls-skip-verify'] if (consumer_openbao_tls_self_signed | bool) else [])
-         + [consumer_bridge_dst_record, '-'] }}
-    stdin: "{{ consumer_bridge_payload | to_json }}"
-  environment:
-    BAO_TOKEN: "{{ consumer_openbao_admin_token }}"
+         + [consumer_bridge_dst_record, '-']) }}
+    stdin: |-
+      {{ (consumer_openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+      {{ consumer_bridge_payload | to_json }}
   delegate_to: "{{ consumer_openbao_primary_host }}"
   vars:
     ansible_connection: "{{ consumer_bridge_connection }}"

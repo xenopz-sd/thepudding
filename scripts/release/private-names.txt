@@ -1,0 +1,8 @@
+# Names that must never appear in the public export (file names or content, case-insensitive).
+# This file is private: it is listed in private-paths.txt (scripts/release/).
+dronefleet
+mlvideo
+edge-sensors
+e2e-notes
+e2e-ledger
+shrimp

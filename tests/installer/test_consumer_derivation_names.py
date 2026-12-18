@@ -49,7 +49,9 @@ def test_every_derivation_refuses_a_bad_slug(func, bad):
 
 
 def test_existing_public_signatures_are_unchanged():  # MT-10: additive-only rule
-    assert str(inspect.signature(cd.consumer_db_host_ip)) == "(vlan_id: 'int', host_index: 'int') -> 'str'"
+    # One deliberate exception (platform-address-plan AC-11): the host IP takes the platform index, with no default, so no caller
+    # can get the N = 0 address of another platform. It has no caller outside the tests.
+    assert str(inspect.signature(cd.consumer_db_host_ip)) == "(vlan_id: 'int', host_index: 'int', platform_index: 'int') -> 'str'"
     assert str(inspect.signature(cd.consumer_db_state_name)) == "(slug: 'str') -> 'str'"
     assert str(inspect.signature(cd.network_slice_state_name)) == "(slug: 'str') -> 'str'"
     assert cd.consumer_db_state_name("p") == "p-db" and cd.network_slice_state_name("p") == "p-infra"

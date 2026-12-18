@@ -1,0 +1,12 @@
+---
+# meta/main.yml — platform_address
+galaxy_info:
+  role_name: platform_address
+  namespace: devinfra
+  author: Developer Services Platform
+  description: >-
+    Sets platform_index and platform_net_prefix ("10.<N>") from PLATFORM_INDEX in
+    the cluster env file (platform-address-plan R4, R5); an explicit -e still wins.
+  license: MIT
+  min_ansible_version: "2.14"
+dependencies: []

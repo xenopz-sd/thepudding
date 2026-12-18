@@ -6,4 +6,7 @@ galaxy_info:
   description: SVC-01 installer Phase 2 — provisioning (per-slug state, terraform apply, inventory, known_hosts).
   license: MIT
   min_ansible_version: "2.14"
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: svc01_provision

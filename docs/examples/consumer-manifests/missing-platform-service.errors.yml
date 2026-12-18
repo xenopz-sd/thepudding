@@ -53,4 +53,4 @@ expected:
           context:
             service: SVC-03
             required_by: object_storage
-            check: generated inventory ansible/inventory/svc-03-object-storage.generated.yml is absent
+            check: completion marker ansible/inventory/svc-03-object-storage.installed.json is absent - the install did not finish

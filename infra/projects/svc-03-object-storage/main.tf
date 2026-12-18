@@ -61,6 +61,8 @@ module "node1" {
   peer_host_indices = local.node1_peer_host_indices
 
   ssh_public_keys = var.operator_ssh_public_keys # forward-compat echo; injection happens on the container resource below
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }
 
 # ===========================================================================
@@ -79,6 +81,8 @@ module "node2" {
   peer_host_indices = local.node2_peer_host_indices
 
   ssh_public_keys = var.operator_ssh_public_keys # forward-compat echo; injection happens on the container resource below
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }
 
 # ===========================================================================
@@ -97,6 +101,8 @@ module "node3" {
   peer_host_indices = local.node3_peer_host_indices
 
   ssh_public_keys = var.operator_ssh_public_keys # forward-compat echo; injection happens on the container resource below
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }
 
 # Ledger/root drift guard (a `module` block cannot carry a lifecycle

@@ -74,18 +74,26 @@
 - name: "Bootstrap | Mailpit install (mailcatcher.yml child run against the generated inventory, no_log)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r MAILCATCHER_UI_PASSWORD; export MAILCATCHER_UI_PASSWORD;
+        exec "$0" "$@"
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - "{{ mailcatcher_generated_inventory }}"
       - ansible/playbooks/mailcatcher.yml
       - -e
+      - "platform_index={{ platform_index }}"
+      - -e
       - "mailcatcher_platform_domain={{ mailcatcher_platform_domain | default('platform.example.test') }}"
       - -e
       - "mailcatcher_ui_auth_disabled={{ mailcatcher_ui_auth_disabled | default(false) }}"
+    stdin: |-
+      {# stdin-may-be-empty: empty when native auth is off (mailcatcher_native_auth: false) -#}
+      {{ (mailcatcher_ui_password | default('')) | default('', true) }}
   args:
     chdir: "{{ mailcatcher_repo_root }}"
-  environment:
-    MAILCATCHER_UI_PASSWORD: "{{ mailcatcher_ui_password | default('') }}"
   register: mailcatcher_run
   changed_when: "(mailcatcher_run.stdout | default('')) is search('changed=[1-9]')"
   no_log: true

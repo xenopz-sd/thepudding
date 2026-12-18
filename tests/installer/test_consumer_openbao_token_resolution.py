@@ -19,6 +19,7 @@ import yaml
 pytest.importorskip("ansible")
 from ansible.parsing.dataloader import DataLoader  # noqa: E402
 from ansible.template import Templar, trust_as_template  # noqa: E402
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO = Path(__file__).resolve().parents[2]
 _ROLES = _REPO / "ansible/roles"
@@ -97,7 +98,9 @@ def test_the_consumer_passes_the_token_to_both_composed_roles():
 
 def test_the_zitadel_child_run_gets_the_token_in_its_environment():
     t = next(t for t in _tasks(_BOOT) if "Compose zitadel-org-provision" in str(t.get("name")))
-    assert t["environment"]["OPENBAO_ADMIN_TOKEN"] == "{{ consumer_openbao_admin_token }}"
+    # The child's environment gets it from stdin (token-not-on-argv), not from this task's `environment:`.
+    assert secret_stdin.stdin_value(t, "OPENBAO_ADMIN_TOKEN") == "{{ consumer_openbao_admin_token }}"
+    assert "OPENBAO_ADMIN_TOKEN" not in (t.get("environment") or {})
     assert t["no_log"] is True
 
 
@@ -117,5 +120,6 @@ def test_BUG_the_clean_slate_resolves_the_token_before_the_user_manager_teardown
 
 def test_the_user_manager_teardown_child_gets_the_resolved_token():
     t = next(t for t in _tasks(_CS) if "Compose the user-manager identity teardown" in (t.get("name") or ""))
-    assert t["environment"]["OPENBAO_ADMIN_TOKEN"] == "{{ consumer_openbao_admin_token }}"
+    assert secret_stdin.stdin_value(t, "OPENBAO_ADMIN_TOKEN") == "{{ consumer_openbao_admin_token }}"
+    assert "OPENBAO_ADMIN_TOKEN" not in (t.get("environment") or {})
     assert t["no_log"] is True

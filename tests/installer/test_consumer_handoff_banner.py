@@ -27,15 +27,15 @@ def test_banner_is_a_pure_function_of_the_artefact(path):  # HT-108
 
 
 def test_the_banner_names_the_app_readable_database_path():  # HT-108
-    lines = ch.render_banner(doc("full-dronefleet"))
+    lines = ch.render_banner(doc("full-acmefleet"))
     text = "\n".join(lines)
-    assert "secret/data/dronefleet/db" in text
+    assert "secret/data/acmefleet/db" in text
     assert "secret/proj-" not in text
     assert "never shown" in text
 
 
 def test_the_banner_never_names_an_operator_path_as_readable():  # HT-108
-    d = doc("full-dronefleet")
+    d = doc("full-acmefleet")
     refs = d["services"]["database"]["operator_refs"]
     assert refs and all(r["app_readable"] is False for r in refs)
     text = "\n".join(ch.render_banner(d))
@@ -44,7 +44,7 @@ def test_the_banner_never_names_an_operator_path_as_readable():  # HT-108
 
 
 def test_a_state_that_is_not_present_is_shown_as_it_is():  # HT-108
-    d = doc("full-dronefleet")
+    d = doc("full-acmefleet")
     d["services"]["database"]["secret_refs"][0]["state"] = "not_verified"
     assert "not_verified" in "\n".join(ch.render_banner(d))
     d["services"]["database"]["secret_refs"][0]["state"] = "absent"
@@ -72,7 +72,7 @@ def test_the_org_id_line_follows_the_artefact():  # HT-108 (test_consumer_handof
 
 
 def test_failed_and_not_attempted_sections_are_listed():  # HT-108
-    d = doc("full-dronefleet")
+    d = doc("full-acmefleet")
     d["services"]["workload"] = {"status": "failed", "error": {
         "code": "provision_failed", "message": "m", "retryable": True, "remedy": {"kind": "none", "command": None, "description": "d"}, "context": {}}}
     d["services"]["expose"] = {"status": "failed", "error": {

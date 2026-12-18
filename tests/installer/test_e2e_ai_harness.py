@@ -78,7 +78,7 @@ def test_secret_scan_finds_known_values_and_ignores_placeholders():  # S4
     found = h.secret_scan(artefacts, secrets)
     assert {f["artefact"] for f in found} == {"apply.json", "facts"}
     assert all("SENTINEL" not in f["secret"] for f in found)
-    assert h.secret_scan({"handoff": (REPO / "docs/examples/consumer-manifests/full-dronefleet.handoff.yml").read_text()}, secrets) == []
+    assert h.secret_scan({"handoff": (REPO / "docs/examples/consumer-manifests/full-acmefleet.handoff.yml").read_text()}, secrets) == []
 
 
 CLEAN = [

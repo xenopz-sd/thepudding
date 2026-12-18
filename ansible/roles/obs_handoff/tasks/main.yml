@@ -82,10 +82,18 @@
       - "============================================================"
       - "Service:            SVC-17/18 (Prometheus + Alertmanager, Grafana, Loki)"
       - "Status:             healthy"
-      - "Prometheus:         http://10.0.20.18:{{ obs_prometheus_port }} (VLAN-20, internal)"
-      - "Alertmanager:       http://10.0.20.18:{{ obs_alertmanager_port }} (VLAN-20, internal)"
-      - "Grafana:            http://10.0.20.19:{{ obs_grafana_port }} (VLAN-20, internal)"
-      - "Loki:               http://10.0.20.20:{{ obs_loki_port }} (VLAN-20, internal)"
+      - >-
+        Prometheus:         http://{{ platform_net_prefix }}.20.18:{{ obs_prometheus_port }}
+        (VLAN-20, internal)
+      - >-
+        Alertmanager:       http://{{ platform_net_prefix }}.20.18:{{ obs_alertmanager_port }}
+        (VLAN-20, internal)
+      - >-
+        Grafana:            http://{{ platform_net_prefix }}.20.19:{{ obs_grafana_port }}
+        (VLAN-20, internal)
+      - >-
+        Loki:               http://{{ platform_net_prefix }}.20.20:{{ obs_loki_port }}
+        (VLAN-20, internal)
       - "Grafana (public):   https://grafana.{{ obs_banner_domain }} (via Traefik)"
       - "TLS:                {{ obs_banner_tls }}"
       - "Scrape targets up:  {{ obs_banner_scrape_count }} built services ({{ obs_banner_scrape_list }})"

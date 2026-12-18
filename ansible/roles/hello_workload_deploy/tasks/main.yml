@@ -70,7 +70,7 @@
 - name: "Hello-workload | Validate the consumer manifest (consumer_manifest.py --check, effective manifest)"
   ansible.builtin.command:
     argv:
-      - "{{ lookup('ansible.builtin.env', 'HOME') }}/venv/devinfra/bin/python"
+      - "{{ hello_workload_python }}"
       - "{{ playbook_dir | dirname | dirname }}/scripts/installer/consumer_manifest.py"
       - --check
       - "{{ hello_workload_manifest_path }}"

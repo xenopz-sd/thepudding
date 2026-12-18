@@ -37,7 +37,7 @@
 # root (the _TEMPLATE top level); the DB is the `db/` subroot; the workload is
 # THIS `workload/` subroot with its own `<slug>-workload` state (versions.tf).
 #
-# WHY `dronefleet` AS THE SCAFFOLD SLUG: the repo scaffolds per-project roots by
+# WHY `acmefleet` AS THE SCAFFOLD SLUG: the repo scaffolds per-project roots by
 # COPYING a representative example (the `_TEMPLATE` convention). Copy this
 # `workload/` directory to `infra/projects/<your-slug>/workload/` and change
 # `var.project_slug`'s default (or pass `-var project_slug=<slug>`); everything
@@ -90,7 +90,7 @@ locals {
   # Peer_Set_View: every OTHER host_index already allocated on this project VLAN
   # (every row's host_index except THIS workload guest's own). Threaded into the
   # module's peer_host_indices so the plan-time Guard 4 collision precondition is
-  # fed (ADR-0015). On dronefleet VLAN 100 this is the DB guest's index 0, so the
+  # fed (ADR-0015). On acmefleet VLAN 100 this is the DB guest's index 0, so the
   # workload guest at index 1 (10.0.100.11) vs the DB at index 0 (10.0.100.10)
   # is cross-checked at plan time. Mirrors the db/ root's derivation; here we
   # exclude the `role_code: workload` row (this guest) rather than the svc01 row.
@@ -162,6 +162,8 @@ module "workload" {
   peer_host_indices = local.peer_host_indices
 
   ssh_public_keys = var.operator_ssh_public_keys # forward-compat echo; injected on the guest below
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }
 
 # ---------------------------------------------------------------------------

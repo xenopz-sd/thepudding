@@ -38,6 +38,8 @@ terraform fmt -check -recursive infra/
 - All of them are offline: no cluster, no network beyond package installs.
 - On a feature branch, two branch-context meta-tests of `infra/tests` fail locally (`test_git_diff_scope_guard`,
   `test_no_pre_existing_test_fails`); the merge-request pipeline deselects them. Every other failure is real.
+- The public release carries the offline tests that do not depend on the maintainer's fixtures (the primary repository has the rest). Releases are
+  built by an allowlist export (`scripts/release/`, primary repository only).
 - Pass a timeout to long commands, and run one test file at a time when you investigate (`pytest <file> -x`).
 - After editing a section of `docs/AI-MANIFEST-AUTHORING.md` marked `<!-- skill:... -->`, or `examples/notes-app/`, regenerate the
   skill's references: `~/venv/devinfra/bin/python scripts/docs/skill_refs.py`. The tests fail until you do.

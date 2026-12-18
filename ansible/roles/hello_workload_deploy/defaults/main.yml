@@ -172,10 +172,12 @@ hello_workload_platform_domain: "platform.example.test"
 # End-to-end route check (owned by this deploy step; onboarding no longer
 # probes): GET https://<ingress><expose.health_path> with Host = the published
 # FQDN, sent from the control node to the Traefik ingress (ADR-0015 host_index 2).
-hello_workload_traefik_ingress_host: "10.0.20.12"
+hello_workload_traefik_ingress_host: "{{ platform_net_prefix }}.20.12"
 hello_workload_route_check_retries: 12
 hello_workload_route_check_delay: 5
 # OFF by default: the probe connects by IP, so the certificate name never matches;
 # the route's certificate chain is verified in the live acceptance instead. The
 # probe sends no credential.
 hello_workload_route_validate_certs: false
+# The Python that runs the repository's helpers (consumer_manifest.py); the operator's venv by default.
+hello_workload_python: "{{ lookup('ansible.builtin.env', 'HOME') }}/venv/devinfra/bin/python"

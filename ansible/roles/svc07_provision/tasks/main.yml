@@ -160,10 +160,18 @@
 - name: "Provisioning | terraform init (local backend)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - init
       - -input=false
       - -reconfigure
+    stdin: |-
+      {{ (svc07_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ svc07_tf_root }}"
   environment: "{{ svc07_tf_env }}"
@@ -175,6 +183,11 @@
 - name: "Provisioning | terraform init (GitLab HTTP backend)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - init
       - -input=false
@@ -183,10 +196,14 @@
       - "-backend-config=lock_address={{ svc07_env_gitlab_state_address }}/lock"
       - "-backend-config=unlock_address={{ svc07_env_gitlab_state_address }}/lock"
       - -backend-config=username=gitlab-ci-token
-      - "-backend-config=password={{ svc07_env_ci_job_token }}"
+      - -backend-config=/dev/stdin
       - -backend-config=lock_method=POST
       - -backend-config=unlock_method=DELETE
       - -backend-config=retry_wait_min=5
+    stdin: |-
+      {{ (svc07_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
+      password = {{ svc07_env_ci_job_token | to_json }}
   args:
     chdir: "{{ svc07_tf_root }}"
   environment: "{{ svc07_tf_env }}"
@@ -231,6 +248,11 @@
 - name: "Provisioning | terraform apply (non-interactive, auto-approve)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - apply
       - -input=false
@@ -240,6 +262,9 @@
       - "-var=openbao_unsealer_vmid={{ svc07_openbao_unsealer_vmid }}"
       - "-var=openbao_template_file_id={{ svc07_openbao_template_file_id }}"
       - "-var=openbao_datastore_id={{ svc07_openbao_datastore_id }}"
+    stdin: |-
+      {{ (svc07_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ svc07_tf_root }}"
   environment: "{{ svc07_tf_env }}"
@@ -305,7 +330,7 @@
     name: svc07-20-01
     groups:
       - openbao
-    ansible_host: "10.0.20.10"
+    ansible_host: "{{ platform_net_prefix }}.20.10"
     ansible_user: root
     ansible_connection: ssh
   changed_when: false
@@ -315,7 +340,7 @@
     name: svc07-unsealer-20-01
     groups:
       - openbao-unsealer
-    ansible_host: "10.0.20.11"
+    ansible_host: "{{ platform_net_prefix }}.20.11"
     ansible_user: root
   changed_when: false
 

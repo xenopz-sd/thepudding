@@ -24,7 +24,7 @@ postgres_image: "{{ postgres_image_pgvector if (postgres_enable_pgvector | bool)
 postgres_exporter_image: "quay.io/prometheuscommunity/postgres-exporter:v0.15.0"
 
 # --- Project identity (supplied by the installer / consuming root) ---
-postgres_project_slug: ""                              # e.g. dronefleet, shared-zitadel
+postgres_project_slug: ""                              # e.g. acmefleet, shared-zitadel
 postgres_vlan_id: 0                                    # the project's VLAN (host IP .1X)
 postgres_host_index: 0
 
@@ -45,7 +45,8 @@ postgres_exporter_port: 9187
 # port is bound ONLY to this private VLAN IP (docker-compose-app documented
 # exception) — NEVER 0.0.0.0, NEVER Traefik. Set by the installer from the
 # computed guest IP; defaulted here for a single-host render.
-postgres_bind_ip: "10.0.{{ postgres_vlan_id }}.{{ 10 + (postgres_host_index | int) }}"
+postgres_bind_ip: >-
+  {{ platform_net_prefix }}.{{ postgres_vlan_id }}.{{ 10 + (postgres_host_index | int) }}
 
 # --- Cross-guest-client opt-ins (default OFF — see SVC-06 design §3.3) ---------
 # The strict default serves same-DB, TLS-only clients. A cross-guest client that

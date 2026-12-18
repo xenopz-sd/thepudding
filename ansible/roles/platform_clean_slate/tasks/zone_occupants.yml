@@ -38,7 +38,18 @@
   no_log: true
 - name: "Clean-Slate | ZONE — List the foundation root's tracked resources (read-only)"
   ansible.builtin.command:
-    argv: [terraform, state, list]
+    argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
+      - terraform
+      - state
+      - list
+    stdin: |-
+      {{ (platform_clean_slate_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ platform_repo_root }}/{{ platform_clean_slate_foundation_root }}"
   environment: "{{ platform_clean_slate_tf_env }}"

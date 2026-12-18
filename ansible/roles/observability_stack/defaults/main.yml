@@ -152,8 +152,9 @@ observability_grafana_provisioning_container_dir: "/etc/grafana/provisioning"
 # endpoints. Defaults match the Host_Index_Authority allocation (prometheus
 # 10.0.20.18, loki 10.0.20.20); the installer MAY override from the generated
 # inventory / Terraform outputs (prometheus_internal_ip / loki_internal_ip).
-observability_prometheus_url: "http://10.0.20.18:{{ observability_prometheus_port }}"
-observability_loki_url: "http://10.0.20.20:{{ observability_loki_port }}"
+observability_prometheus_url: >-
+  http://{{ platform_net_prefix }}.20.18:{{ observability_prometheus_port }}
+observability_loki_url: "http://{{ platform_net_prefix }}.20.20:{{ observability_loki_port }}"
 
 # =============================================================================
 # GRAFANA AUTH — Break_Glass_Admin + Mock A OIDC (task 4.3)
@@ -198,7 +199,7 @@ observability_grafana_secret_env_path: "{{ observability_grafana_config_dir }}/g
 # =============================================================================
 observability_openbao_addr: ""
 # The OpenBao PRIMARY container + guest the `bao` CLI runs against (delegate).
-observability_openbao_cli_host: "10.0.20.10"
+observability_openbao_cli_host: "{{ platform_net_prefix }}.20.10"
 observability_openbao_cli_user: "root"
 observability_openbao_cli_python: "/usr/bin/python3"
 # docker-compose-app names the container <stack>-<svc>-1 ("openbao-openbao-1"),
@@ -426,7 +427,7 @@ obs_tls_self_signed_sans:
   - "DNS:{{ observability_grafana_host }}"
   - "DNS:svc17-grafana-20-01"
   - "DNS:localhost"
-  - "IP:10.0.20.19"
+  - "IP:{{ platform_net_prefix }}.20.19"
   - "IP:127.0.0.1"
 obs_tls_self_signed_valid_days: 825
 
@@ -441,7 +442,7 @@ obs_tls_self_signed_valid_days: 825
 # the two roles agree on the path with no SVC-09 edit.
 #   * obs_traefik_guest_host — the Traefik (SVC-09) guest the cert is installed
 #     onto (the file-provider owner). Default is the SVC-09 VLAN-20 IP.
-obs_traefik_guest_host: "10.0.20.12"
+obs_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 obs_traefik_guest_user: "root"
 obs_traefik_guest_python: "/usr/bin/python3"
 # SVC-09's tls dir + cert/key file paths on the Traefik guest (must match

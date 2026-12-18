@@ -121,7 +121,8 @@ def _resolve_self_references(raw: dict) -> dict:
     render to themselves.
     """
     env = Environment(undefined=StrictUndefined, autoescape=False)
-    resolved = dict(raw)
+    # What platform_address sets at index 0: the defaults have no fallback for the prefix (fail closed, AC-11).
+    resolved = {"platform_index": 0, "platform_net_prefix": "10.0", **raw}
 
     def _render_scalars(d: dict) -> tuple[dict, bool]:
         changed = False

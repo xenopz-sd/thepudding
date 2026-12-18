@@ -812,6 +812,7 @@ def test_preserve_primary_play_role_order_and_role_var():
     # BOTH forms via `_play2_imported_role_names`.
     role_names = _play2_imported_role_names(play2)
     assert role_names == [
+        "platform_address",  # platform-address-plan R5: the index resolver first
         "openbao_install",
         "openbao_init_unseal",
         "openbao_project_onboard",

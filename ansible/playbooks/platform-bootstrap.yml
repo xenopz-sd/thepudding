@@ -139,6 +139,12 @@
     clean_slate_scope: all         # all | fabric-only
 
   tasks:
+    # PLATFORM_INDEX in the cluster env file sets platform_index and the address
+    # prefix 10.<N> (platform-address-plan R5); an explicit -e still wins. Before
+    # any role that builds an address or runs Terraform.
+    - name: Resolve PLATFORM_INDEX from the cluster env file
+      ansible.builtin.import_role:
+        name: platform_address
     # ------------------------------------------------------------------ #
     # TOP-LEVEL BRANCH: clean-slate reset vs. the normal bring-up path.   #
     # Mirrors svc-07-bootstrap.yml's top-level branch exactly — a single  #

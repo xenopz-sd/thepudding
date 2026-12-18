@@ -35,15 +35,15 @@ output "hostname" {
 }
 
 output "ipv4_address" {
-  description = "Computed static IPv4 `cidrhost(\"10.0.<vlan_id>.0/24\", 10 + host_index)` (NET-00 §3, Requirement 2.1/2.3). Bare address (no CIDR suffix) for the Ansible inventory."
+  description = "Computed static IPv4 `cidrhost(\"10.<platform_index>.<vlan_id>.0/24\", 10 + host_index)` (NET-00 §3, Requirement 2.1/2.3). Bare address (no CIDR suffix) for the Ansible inventory."
   value       = local.ipv4_address
 }
 
 output "ip_config" {
   description = <<-EOT
     Cloud-init `initialization.ip_config.ipv4` structure a consuming guest
-    resource injects: `{ ipv4 = { address = "10.0.<vlan_id>.<host>/24",
-    gateway = "10.0.<vlan_id>.1" } }` (Requirement 2.5, NET-00 §3). The address
+    resource injects: `{ ipv4 = { address = "10.<platform_index>.<vlan_id>.<host>/24",
+    gateway = "10.<platform_index>.<vlan_id>.1" } }` (Requirement 2.5, NET-00 §3). The address
     is Terraform-computed, never operator-supplied (Requirement 2.4); the
     Proxmox SDN built-in IPAM/DHCP is deliberately left disabled.
   EOT
@@ -51,12 +51,12 @@ output "ip_config" {
 }
 
 output "gateway" {
-  description = "Subnet gateway `10.0.<vlan_id>.1` (NET-00 §3), for a consuming guest's cloud-init and route config."
+  description = "Subnet gateway `10.<platform_index>.<vlan_id>.1` (NET-00 §3), for a consuming guest's cloud-init and route config."
   value       = local.gateway
 }
 
 output "subnet_cidr" {
-  description = "The host's `/24` subnet `10.0.<vlan_id>.0/24` (NET-00 §3)."
+  description = "The host's `/24` subnet `10.<platform_index>.<vlan_id>.0/24` (NET-00 §3)."
   value       = local.subnet_cidr
 }
 

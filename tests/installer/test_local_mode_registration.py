@@ -65,7 +65,7 @@ def apply(root, manifest, cluster, runner=None):
     runner = runner or FakeRunner(facts=facts_doc())
     code = ca.run_apply(manifest, "cluster.dev.env", "json", 2, out=out, runner=runner, state_dir=root / ".apply-state", repo_root=root,
                         probe=lambda *_a, **_k: {}, proxmox=cluster, today=TODAY, route_probe=lambda _env, _vlan: (True, "ok"),
-                        sudo_ok=lambda: False, interactive=False, installer=no_install)
+                        installer=no_install)
     return code, result_of(out.getvalue()), runner
 
 
@@ -190,3 +190,36 @@ def test_gitlab_mode_never_reads_the_cluster_or_writes(repo):  # LM-MODE-02
     cluster = FakeCluster()
     code, doc, _ = apply(repo, manifest, cluster, FakeRunner(rc=2, facts=facts_doc(stopped="preflight", hint="slug_not_registered")))
     assert code == 7 and cluster.reads == 0 and snapshot(repo) == before and doc["registration"] is None
+
+
+# --- The export's empty registry and an unreadable one (fix-release-empty-registry; AC-11 defect) ---
+def _export_form(root):
+    """The registry as the public release ships it: the header comments, then ``projects: []``."""
+    lines = (root / cl.REGISTRY).read_text(encoding="utf-8").splitlines(keepends=True)
+    header = "".join(line for line in lines[:next(i for i, line in enumerate(lines) if line.startswith("projects:"))])
+    return header + "projects: []\n"
+
+
+def test_the_first_project_registers_against_the_exported_empty_registry(repo):
+    (repo / cl.REGISTRY).write_text(_export_form(repo), encoding="utf-8")
+    manifest = put_manifest(repo, "database-only")
+    slug = manifest.split("/")[2]
+    code, doc, _ = apply(repo, manifest, FakeCluster())
+    text = (repo / cl.REGISTRY).read_text(encoding="utf-8")
+    rows = yaml.safe_load(text)["projects"]
+    assert code == 0 and [(r["slug"], r["vlan_id"], r["status"]) for r in rows] == [(slug, 100, "active")]
+    assert text.startswith(_export_form(repo).rsplit("projects:", 1)[0]), "the header comments are kept"
+    code, doc, _ = apply(repo, manifest, FakeCluster())
+    assert code == 0 and doc["registration"]["registered_locally"] is False, "the second apply reads the file it wrote"
+
+
+@pytest.mark.parametrize("text", ["projects: [\n  - slug: x\n", "- not a mapping\n", "projects: 5\n"])
+def test_an_unreadable_registry_is_registry_unreadable_and_changes_nothing(repo, text):
+    (repo / cl.REGISTRY).write_text(text, encoding="utf-8")
+    manifest = put_manifest(repo, "database-only")
+    before = snapshot(repo)
+    code, doc, runner = apply(repo, manifest, FakeCluster())
+    err = doc["errors"][0]
+    assert code == 2 and err["code"] == "registry_unreadable" and err["retryable"] is False
+    assert err["remedy"]["kind"] == "operator" and cl.REGISTRY in err["remedy"]["description"] and err["context"]["path"] == cl.REGISTRY
+    assert snapshot(repo) == before and runner.calls == []

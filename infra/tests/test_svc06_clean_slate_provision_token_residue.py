@@ -53,6 +53,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+import re  # noqa: E402
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "installer"))
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CLEAN_SLATE_TASKS = (
@@ -113,8 +117,11 @@ def _task_cmd_text(task: dict) -> str:
     for mod in ("ansible.builtin.command", "ansible.builtin.shell", "command", "shell"):
         spec = task.get(mod)
         if isinstance(spec, dict):
-            if isinstance(spec.get("argv"), list):
-                return " ".join(str(a) for a in spec["argv"])
+            argv = secret_stdin.inner_argv(task)  # the command behind the secret-on-stdin prefix
+            if isinstance(argv, list):
+                return " ".join(str(a) for a in argv)
+            if isinstance(argv, str):  # a Jinja argv: flatten the quoted list items
+                return " ".join(re.sub(r"[',\[\]]", " ", argv).split())
             if isinstance(spec.get("cmd"), str):
                 return spec["cmd"]
         elif isinstance(spec, str):
@@ -176,14 +183,15 @@ def test_provision_token_clear_task_present_field_scoped():
     assert "-tls-skip-verify" in cmd and "svc06_openbao_tls_skip_verify" in cmd, (
         "clear must splice -tls-skip-verify gated on svc06_openbao_tls_skip_verify."
     )
-    # BAO_TOKEN is supplied to the container via `docker exec -e BAO_TOKEN=...`
-    # sourced from the OPENBAO_ADMIN_TOKEN env lookup — the SAME house form as
-    # zitadel-server's provision_token WRITE (the whole task is no_log, so the
-    # resolved value never prints). It must derive from OPENBAO_ADMIN_TOKEN and
-    # the token name/value must not appear on a bare `bao` positional argv.
-    assert "BAO_TOKEN=" in cmd and "OPENBAO_ADMIN_TOKEN" in cmd, (
-        "clear must pass BAO_TOKEN via `docker exec -e BAO_TOKEN=...` sourced from "
-        "OPENBAO_ADMIN_TOKEN (mirroring zitadel-server)."
+    # BAO_TOKEN is supplied to the container by name (`docker exec -e BAO_TOKEN`),
+    # its value read from stdin and sourced from the OPENBAO_ADMIN_TOKEN env lookup —
+    # the SAME house form as zitadel-server's provision_token WRITE (token-not-on-argv).
+    # The value is never on an argv.
+    assert "BAO_TOKEN=" not in cmd and "-e BAO_TOKEN" in cmd, (
+        "clear must pass -e BAO_TOKEN by name, never BAO_TOKEN=<value> on the argv."
+    )
+    assert secret_stdin.reads_from_stdin(clear, "BAO_TOKEN", "OPENBAO_ADMIN_TOKEN"), (
+        "clear must read BAO_TOKEN from stdin, sourced from OPENBAO_ADMIN_TOKEN (mirroring zitadel-server)."
     )
     # reachability-gated
     assert "svc06_openbao_reachable" in str(clear.get("when", "")), (
@@ -210,7 +218,9 @@ def test_defaults_define_new_openbao_vars():
     assert data["svc06_openbao_secret_path"] == _SECRET_PATH
     assert data["svc06_openbao_provision_token_field"] == _TOKEN_FIELD
     assert data["svc06_openbao_primary_container_name"] == "openbao-openbao-1"
-    assert str(data["svc06_openbao_cli_host"]) == "10.0.20.10"
+    # platform-address-plan R10: 10.<N>.20.10 from the platform prefix; the rendered N = 0 value 10.0.20.10 is pinned by
+    # the services render golden (tests/installer/test_address_plan_services.py).
+    assert str(data["svc06_openbao_cli_host"]) == "{{ platform_net_prefix }}.20.10"
 
 
 # --------------------------------------------------------------------------- #

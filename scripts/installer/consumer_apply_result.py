@@ -21,7 +21,8 @@ EXIT_OUTCOMES = {
 }
 #: Exit codes after which no handoff is written or changed by this run (AP-EXIT-03).
 NO_HANDOFF = frozenset({1, 2, 3, 6, 7, 10})
-HINT_EXIT = {"slug_not_registered": 7, "ledger_rows_missing": 7, "missing_platform_service": 4, "platform_service_unreachable": 8}
+HINT_EXIT = {"slug_not_registered": 7, "ledger_rows_missing": 7, "missing_platform_service": 4, "platform_service_unreachable": 8,
+             "workstation_dns_missing": 2}
 #: ansible-playbook's exit status when a host was unreachable.
 ANSIBLE_UNREACHABLE = 4
 _VALIDATOR = Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
@@ -77,10 +78,17 @@ def build_result(*, slug: str | None, environment: str | None, exit_code: int, v
                  facts: Mapping[str, Any] | None, handoff_path: str | None, handoff_written: bool,
                  handoff_result: Mapping[str, Any] | None, errors: list[dict[str, Any]], closure: Mapping[str, Any] | None = None,
                  action: str = "apply", registration: Mapping[str, Any] | None = None,
-                 registration_mode: str | None = None, installs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """The JSON result (AP-RES-02). ``result`` is the handoff's run summary verbatim, only when this run wrote the file."""
-    mutated = bool(facts and facts.get("mutated")) and exit_code in (0, 5, 9)
-    return {
+                 registration_mode: str | None = None, installs: list[dict[str, Any]] | None = None,
+                 workstation_steps: list[dict[str, Any]] | None = None,
+                 adoption: Mapping[str, Any] | None = None, workstation: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The JSON result (AP-RES-02). ``result`` is the handoff's run summary verbatim, only when this run wrote the file.
+
+    ``mutated`` is true when the playbook recorded a change (exit 0, 5, 9), and also, whatever the exit code, when the launcher ran an
+    install (succeeded or not: a failed install can have created guests) or wrote a local registration before the run stopped."""
+    local_change = (bool(installs) or bool(registration and registration.get("paths"))
+                    or bool(adoption and adoption.get("adopted")))  # an adopted service got its completion marker
+    mutated = (bool(facts and facts.get("mutated")) and exit_code in (0, 5, 9)) or local_change
+    out = {
         "result_schema_version": 1,
         "action": action,
         "slug": slug,
@@ -98,6 +106,13 @@ def build_result(*, slug: str | None, environment: str | None, exit_code: int, v
         "registration_mode": registration_mode,
         "installs": list(installs) if installs is not None else None,
     }
+    if workstation_steps:  # a step the workstation still needs (sudo, once), as in the installer's log
+        out["workstation_steps"] = list(workstation_steps)
+    if workstation:  # what this run did on the workstation: the route's path, the SSH pin (workstation-networking R18)
+        out["workstation"] = dict(workstation)
+    if adoption:  # services of an earlier release: adopted after their health checks, or not (never reinstalled)
+        out["adoption"] = dict(adoption)
+    return out
 
 
 def register_command(manifest_rel: str, cluster_env: str, launcher: str = LAUNCHER) -> str:

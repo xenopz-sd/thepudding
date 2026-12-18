@@ -12,12 +12,15 @@ Binds the requirements to the committed Ansible:
 
 from __future__ import annotations
 
+import address_plan_ansible_snapshot as _aps  # platform-address-plan: render a default as a play does
+
 import re
 from pathlib import Path
 
 import jinja2
 import yaml
 from _orchestrator_prestep import phase_tasks  # noqa: E402  (SVC-10 D5 pre-step)
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PB = _ROOT / "ansible" / "playbooks"
@@ -65,7 +68,7 @@ def test_play_constants_agree_with_ledger_and_computed_vmids():
     idx = sorted(e["host_index"] for e in ledger[20] if e.get("svc_code") == "svc03")
     assert idx == [12, 13, 14]
     assert v["svc03_vmids"] == [20 * 1000 + i for i in idx], "ADR-0022"
-    assert v["svc03_guest_ips"] == [f"10.0.20.{10 + i}" for i in idx], "NET-00 §3"
+    assert _aps.render_value(v["svc03_guest_ips"]) == [f"10.0.20.{10 + i}" for i in idx], "NET-00 §3"
 
 
 def test_platform_catalog_row_matches_the_play():
@@ -291,7 +294,10 @@ def test_teardown_empties_before_deleting_and_verifies_an_empty_baseline():
     purge = next(t for t in _role_tasks("garage_bucket_provision", "teardown.yml") if "s3_smoke.py purge" in t["name"])
     assert purge["delegate_to"] == "localhost" and purge["no_log"] is True
     assert purge["become"] is False, "the play is become: true; the control-node step must not sudo (found live)"
-    assert set(purge["environment"]) == {"S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"}
+    # The key id is an identifier and stays in `environment:`; the secret key reaches the helper's environment from
+    # stdin, never from `environment:` (Ansible puts that on the `sh -c` line, token-not-on-argv).
+    assert set(purge["environment"]) == {"S3_ACCESS_KEY_ID"}
+    assert secret_stdin.reads_from_stdin(purge, "S3_SECRET_ACCESS_KEY")
     assert "metadata" in str(next(t for t in _role_tasks("garage_bucket_provision", "teardown.yml")
                                   if "Delete the OpenBao entry" in t["name"])["ansible.builtin.command"])
 
@@ -324,7 +330,7 @@ def test_rotation_order_never_leaves_the_project_without_a_working_stored_key():
     block = next(t for t in tasks if t["name"] == "Rotate | Rotation steps")
     assert block["when"] == "garage_bp_rot_due | bool"
     store = next(t for t in tasks if t["name"].startswith("Rotate | Store the next key"))
-    assert "kv patch" in str(store["ansible.builtin.command"]), "patch keeps the other fields and the history"
+    assert "'kv', 'patch'" in str(store["ansible.builtin.command"]["argv"]), "patch keeps the other fields and the history"
     prove = next(t for t in tasks if t["name"].startswith("Rotate | Prove"))
     assert prove["become"] is False and prove["delegate_to"] == "localhost"
 

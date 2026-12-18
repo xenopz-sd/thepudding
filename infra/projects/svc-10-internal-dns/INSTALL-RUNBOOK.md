@@ -180,34 +180,53 @@ The installer banner prints these commands with your zone filled in, so you can 
 `lab.example.test`), not its public parent domain. Your workstation also needs the VLAN-20 route from the platform
 runbook (check with `ip route get 10.0.20.25`).
 
-**Linux with systemd-resolved** (Ubuntu, Fedora, Debian with `systemd-resolved`). One global drop-in, persistent
-across reboots and reconnects, and independent of NetworkManager:
-
+**Linux with systemd-resolved** (Ubuntu, Fedora, Debian with `systemd-resolved`). Each platform's domain goes through one
+local forwarder (a dnsmasq of its own, `thepudding-dns.service`, listening only on `127.0.0.153`), so two platforms on one workstation each reach their own server
+(workstation-networking). `apply --install-missing` sets it up after SVC-10 (`workstation.dns` in its result); by hand:
 <!-- doctest: display-only -->
 ```bash
-sudo mkdir -p /etc/systemd/resolved.conf.d
-echo '[Resolve]' | sudo tee /etc/systemd/resolved.conf.d/platform-dns.conf
-echo 'DNS=10.0.20.25' | sudo tee -a /etc/systemd/resolved.conf.d/platform-dns.conf
-echo 'Domains=~<platform-domain>' | sudo tee -a /etc/systemd/resolved.conf.d/platform-dns.conf
-sudo systemctl restart systemd-resolved
-
-# Check
-resolvectl status | head -6                  # Global: DNS Servers 10.0.20.25, DNS Domain ~<platform-domain>
-resolvectl query svc10-20-01.<platform-domain>   # 10.0.20.25
-resolvectl query debian.org                  # public names still resolve
+sudo python3 scripts/installer/workstation_setup.py install       # once per workstation: the helper and the forwarder
+~/venv/devinfra/bin/python scripts/installer/workstation_network.py apply --cluster-env <cluster-env-file>
 ```
-
-Example for `PLATFORM_DOMAIN=lab.example.test`: the file holds `DNS=10.0.20.25` and `Domains=~lab.example.test`.
-
-How it routes (systemd-resolved, checked against the v255 source and on a workstation):
-
-- The leading `~` makes the domain **routing-only**: names under `<platform-domain>` go to `10.0.20.25` only, and
-  the domain is not appended to short names (`ping grafana` stays `grafana`).
-- Every other name goes to your normal DNS server (from DHCP or NetworkManager) **and** to SVC-10; the first good
-  answer wins. So public names keep resolving when SVC-10 is down. The cost: public lookups also reach SVC-10's
-  recursor.
-- To undo: `sudo rm /etc/systemd/resolved.conf.d/platform-dns.conf && sudo systemctl restart systemd-resolved`.
-
+The one-time setup installs the dnsmasq binary if it is missing (`dnsmasq-base` on Debian/Ubuntu: no service of its own;
+`dnsmasq` on Fedora, whose unit stays disabled), writes the unit `/etc/systemd/system/thepudding-dns.service`
+(`--conf-file=/dev/null --listen-address=127.0.0.153 --bind-interfaces --no-resolv --conf-dir=/etc/thepudding/dnsmasq.d`:
+no upstream, no `/etc/dnsmasq.conf`, only the platforms' domains), enables and starts it, and installs the root-owned
+workstation helper with one sudoers rule for it alone. The distribution's `dnsmasq.service` is never enabled or started: it
+binds every address on port 53 and collides with systemd-resolved's stub. Then each platform gets two files of its
+own, written by the helper, both named `thepudding-<N>.conf` (index 0 included) and both starting with
+`# thepudding DNS <platform-domain> (10.<N>.0.0/16)`:
+<!-- doctest: display-only -->
+```bash
+# /etc/thepudding/dnsmasq.d/thepudding-<N>.conf
+server=/<platform-domain>/10.<N>.20.25
+# /etc/systemd/resolved.conf.d/thepudding-<N>.conf (written only after 127.0.0.153 answers for the platform)
+[Resolve]
+DNS=127.0.0.153
+Domains=~<platform-domain>
+```
+<!-- doctest: display-only -->
+```bash
+# Check
+resolvectl status | head -6                       # Global: DNS Servers 127.0.0.153, DNS Domain ~<platform-domain>
+dig +short @127.0.0.153 svc10-20-01.<platform-domain>   # 10.<N>.20.25
+resolvectl query svc10-20-01.<platform-domain>    # 10.<N>.20.25
+resolvectl query debian.org                       # public names still resolve
+```
+How it routes:
+- The leading `~` makes the domain **routing-only**: names under `<platform-domain>` go to `127.0.0.153`, and the domain
+  is not appended to short names. Every platform's drop-in names the same address, so resolved's global server list holds
+  one entry and the forwarder sends each domain to its own server.
+- Names outside every routing domain go to your normal DNS server and to `127.0.0.153`; the forwarder answers them with
+  REFUSED at once (no upstream), and the first good answer wins.
+- **Another tool's global drop-in** (one that sets `DNS=` to another address, for example a platform set up by an earlier
+  release) shares that global list, and resolved may send this platform's domain there and accept its NXDOMAIN. Apply reports
+  such a file as `workstation_dns_conflict` and leaves it; move that platform to the forwarder too.
+- **An earlier release's own file** (`platform-dns.conf` for index 0, `platform-dns-<N>.conf`), counted as this platform's
+  only when it routes this platform's domain, is reported as `workstation_dns_legacy_file` with its removal command.
+- To undo one platform: `~/venv/devinfra/bin/python scripts/installer/workstation_network.py undo --cluster-env <file>`
+  (the platform's clean-slate runs it). Other platforms' files stay. To remove the forwarder and the helper once every
+  platform is undone: `sudo python3 scripts/installer/workstation_setup.py remove`.
 > **Do not use `resolvectl dns <iface> 10.0.20.25`.** It *replaces* the interface's DNS servers, so every lookup
 > goes to SVC-10 (no DNS at all when it is down), and it is lost on reconnect. If you already ran it, restore the
 > interface with `sudo resolvectl revert <iface>` and, under NetworkManager, `sudo nmcli device reapply <iface>`.

@@ -52,7 +52,7 @@ def test_write_is_atomic_when_the_rename_fails(target, monkeypatch):  # HT-103
 
     monkeypatch.setattr(ch.os, "replace", boom)
     with pytest.raises(ch.HandoffWriteError) as info:
-        ch.write_atomic(target, doc("full-dronefleet"))
+        ch.write_atomic(target, doc("full-acmefleet"))
     assert info.value.reason == "io"
     assert target.read_bytes() == before
     assert sorted(p.name for p in target.parent.iterdir()) == ["consumer-handoff.yml"]
@@ -112,7 +112,7 @@ def test_a_reader_never_sees_a_partial_file(target, monkeypatch):  # HT-103
         return real(src, dst)
 
     monkeypatch.setattr(ch.os, "replace", spy)
-    ch.write_atomic(target, doc("full-dronefleet"))
+    ch.write_atomic(target, doc("full-acmefleet"))
     assert seen[0]["services"] == {}
     assert yaml.safe_load(seen[1])["services"]  # the temp file was complete before the rename
     assert yaml.safe_load(target.read_text(encoding="utf-8"))["services"]
@@ -132,14 +132,14 @@ def test_two_builds_differ_only_in_time_fields(name, target):  # HT-104
 
 
 def test_lists_are_sorted_by_their_stated_key():  # HT-104
-    d = doc("full-dronefleet")
+    d = doc("full-acmefleet")
     names = [a["name"] for a in d["services"]["sso"]["applications"]]
     assert names == sorted(names)
     assert list(d) == ["schema_version", "generated_at", "slug", "vlan_id", "environment", "platform_domain", "manifest", "result", "services", "platform"]
 
 
 def test_file_is_replaced_as_a_whole(target):  # HT-105
-    ch.write_atomic(target, doc("full-dronefleet"))
+    ch.write_atomic(target, doc("full-acmefleet"))
     assert "workload:" in target.read_text(encoding="utf-8")
     ch.write_atomic(target, doc("database-only"))
     text = target.read_text(encoding="utf-8")
@@ -202,7 +202,7 @@ def test_shared_objects_are_not_turned_into_aliases():  # HT-107
 
 def test_one_info_line_and_no_content(target, caplog):  # HT-135
     with caplog.at_level(logging.INFO, logger="consumer_handoff"):
-        ch.write_atomic(target, doc("full-dronefleet"))
+        ch.write_atomic(target, doc("full-acmefleet"))
     records = [r for r in caplog.records if r.name == "consumer_handoff"]
     assert len(records) == 1 and records[0].levelno == logging.INFO
     message = records[0].getMessage()

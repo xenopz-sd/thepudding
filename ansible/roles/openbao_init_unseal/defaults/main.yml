@@ -25,13 +25,13 @@
 # =============================================================================
 
 # --- Primary OpenBao instance (svc07-20-01) ---
-openbao_primary_ip: "10.0.20.10"
+openbao_primary_ip: "{{ platform_net_prefix }}.20.10"
 openbao_api_port: 8200
 openbao_primary_addr: "https://{{ openbao_primary_ip }}:{{ openbao_api_port }}"
 openbao_primary_node_id: "svc07-20-01"
 
 # --- Transit unsealer instance (svc07-unsealer-20-01) ---
-openbao_unsealer_ip: "10.0.20.11"
+openbao_unsealer_ip: "{{ platform_net_prefix }}.20.11"
 openbao_unsealer_addr: "https://{{ openbao_unsealer_ip }}:{{ openbao_api_port }}"
 openbao_unsealer_node_id: "svc07-unsealer-20-01"
 

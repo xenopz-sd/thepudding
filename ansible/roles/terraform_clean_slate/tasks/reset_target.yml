@@ -101,7 +101,26 @@
          if (clean_slate_target.terraform_root | regex_search('^/'))
          else (playbook_dir | dirname | dirname ~ '/' ~ clean_slate_target.terraform_root) }}
 
+# A root this clone never initialised (no `.terraform/`) and that has no local state file holds nothing this clone
+# created: its service stopped before its first apply (AC-12 run 6: SVC-06 stopped inside its backing-DB child, so
+# its own root was never initialised). `terraform state rm` there fails with "Backend initialization required"; skip
+# it, with the reason, instead of failing the teardown.
+- name: "Clean-slate | Does this clone hold Terraform state for the root (.terraform/ or a state file, read-only)?"
+  ansible.builtin.stat:
+    path: "{{ clean_slate_tf_root_abs }}/{{ item }}"
+  loop: [".terraform", "terraform.tfstate"]
+  delegate_to: localhost
+  become: false
+  register: clean_slate_tf_root_presence
+- name: "Clean-slate | INFO — the root was never initialised on this clone: no state to remove"
+  ansible.builtin.debug:
+    msg: >-
+      INFO: {{ clean_slate_target.terraform_root }} has no .terraform/ and no terraform.tfstate on this clone (its
+      service stopped before its first apply), so there is no state entry for {{ clean_slate_target.resource_address }};
+      terraform state rm is skipped.
+  when: not (clean_slate_tf_root_presence.results | selectattr('stat.exists') | list)
 - name: "Clean-slate | terraform state rm {{ clean_slate_target.resource_address }} (control node)"
+  when: clean_slate_tf_root_presence.results | selectattr('stat.exists') | list | length > 0
   ansible.builtin.command:
     cmd: "terraform state rm {{ clean_slate_target.resource_address }}"
     chdir: "{{ clean_slate_tf_root_abs }}"

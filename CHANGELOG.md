@@ -6,6 +6,374 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [0.22.0] — 2026-12-17
+Two platforms can now share one LAN and one workstation: the platform index `PLATFORM_INDEX` (N) puts each platform in its own
+`10.<N>.0.0/16`, and apply sets up the workstation's route, SSH pin and DNS per platform without asking for a password. No secret
+reaches a command line any more (stdin only, fail-closed when empty), every guest carries the platform tag `thepudding-n<N>`, and a
+teardown after a deploy or after an install that stopped halfway leaves nothing behind. Verified live by AC-12 run 7 (a test export
+of the release head on a throwaway host at N = 1 next to a v0.21.0 platform at N = 0): wizard, apply, deploy, checks, both
+teardowns, and 0 processes with a token on their argv throughout.
+### Known issues
+- 17 CI tests still skip (busybox `httpd`, a Docker daemon, the `docker compose` CLI; WS-C87).
+- Two platforms on one workstation need different `PLATFORM_DOMAIN`s.
+### Security
+- **No secret on a command line or in a task's `environment:` (!279, release blocker).** Ansible runs a module as
+  `sh -c 'NAME=<value> python3 …'` on the target, so `environment:` put a value in the process list, and `docker exec -e BAO_TOKEN=<value>`
+  did too. Every token, password and key now reaches its command on stdin through a `sh -c '[ -t 0 ] && exec </dev/null; IFS= read -r NAME;
+  export NAME; exec "$0" "$@"'` prefix; `docker exec` gets the name only. Secret data (passwords, keys, client secrets) goes to OpenBao as JSON
+  on stdin (`write <path> -`, `kv put <path> -`), never as `k=v` arguments; Terraform gets the Proxmox API token and the GitLab backend
+  password (`-backend-config=/dev/stdin`) the same way. Guards: `test_no_secret_on_a_command_line.py` renders every task;
+  `test_no_token_value_on_argv.py` also scans templates and scripts.
+- **An empty secret stops the task (fail-closed, !279).** A stdin secret that renders empty stops its task with `secret_missing: <NAME> is
+  empty` before the command runs, also under `failed_when: false`. The few legitimate empty values are marked with their reason
+  (`stdin-may-be-empty`): the admin token handed to a child run, the mailcatcher password with native auth off, an optional override.
+- **Cross-project isolation now covers every project VLAN.** The standing forward DROP between project VLANs matched a fixed `10.0.64.0/18`, which is
+  VLANs 64 to 127, while project VLANs are allocated up to 254. A project on VLAN 128 or above was not isolated from the other projects by the host
+  firewall. The rule now covers exactly VLANs 100 to 254 (and never the management VLAN 10 or the shared-services VLAN 20). On an existing platform the
+  next apply of any project updates the rule in place; `plan` and `status` show it first as `platform.isolation` `update` with the warning
+  `isolation_rule_update`. The rule is enforced only when the cluster firewall is enabled. Found while writing the `platform-address-plan` spec.
+### Added
+- **Every guest carries the platform tag `thepudding-n<N>`.** The `proxmox-compute` module adds it next to `proj-<slug>-<service>`. On a
+  platform installed by an earlier release, the next Terraform apply of a service adds the tag in place (no guest is replaced).
+- **`rerun_after` in `installs` (!282).** The one re-run of an installed service that another install asks for (SVC-07, SVC-09 and
+  SVC-17/18 after SVC-08) is labelled `rerun_after: SVC-08`, so it no longer looks like a second install.
+- **`export_public.py --test-export` (!281).** An export of any commit for a throwaway host; the report's `source.basis` records it.
+- **`PLATFORM_INDEX` in the cluster env file (groundwork, not usable yet).** The platform index N is the second octet of every platform address,
+  `10.<N>.<vlan_id>.<host>`, so that two platforms on one LAN can each own a `/16` (`platform-address-plan`). This release adds the key (0 to 255, absent
+  = 0) and the Python side of the address formula; nothing changes for an existing platform. Terraform and Ansible follow in the next steps; until they
+  do, `apply` and `plan` refuse any index other than 0 with `cluster_env_invalid`.
+- **Terraform takes the platform index.** Every Terraform root and the `proxmox-compute` module declare `platform_index` (0 to 255, default 0) and build
+  every subnet, gateway and guest address as `10.<platform_index>.<vlan_id>.…`; the roles that run Terraform pass `TF_VAR_platform_index` (0 until the
+  Ansible step sets it). With 0 every plan is unchanged (an offline golden of 22 plans pins it). Ansible follows next; `apply` and `plan` still refuse
+  an index other than 0.
+- **Ansible takes the platform index; the host gateway uses it.** A new shared role `platform_address` reads `PLATFORM_INDEX` from the cluster env
+  file (an explicit `-e platform_index=` wins) and sets `platform_index` and the prefix `platform_net_prefix` (`10.<N>`). Every bootstrap playbook
+  that runs Terraform or the gateway imports it first, and the orchestrators pass `platform_index` to their child playbooks (`sdn-gateway.yml`,
+  `svc-01-bootstrap.yml`, the per-service clean-slate runs). `sdn_gateway` builds the gateway address, the masquerade and its no-NAT exclusion, the
+  admin rules, the management-VLAN drop, the cross-project isolation set, the OpenBao unsealer scoping, the teardown and the persistent interface
+  stanza from the prefix. With 0 every rendered command and file is unchanged (a render golden pins it). The service roles follow next; `apply` and
+  `plan` still refuse an index other than 0.
+- **The services follow the platform index.** OpenBao, Traefik (including its TLS IP SAN and internal ACME, DNS and PowerDNS
+  API addresses), ZITADEL, PostgreSQL (bind address and `pg_hba`), MariaDB, PowerDNS (bind address and API allow-list), the internal resolver
+  `10.<N>.20.25`, observability (URLs, Promtail push, Grafana SAN), the mail catcher, Garage, the PKI CA, the consumer roles and the workstation
+  route and SSH pattern (`10.<N>.0.0/16`, `Host 10.<N>.*`) all take their addresses from the prefix. Every configurator playbook imports
+  `platform_address` and its orchestrator passes the index. With 0 every rendered
+  role and playbook is unchanged (a render golden of 57 roles and 10 playbooks pins it). Two platforms on one workstation still need different
+  `PLATFORM_DOMAIN`s. `apply` and `plan` still refuse an index other than 0: they accept 0 to 255 together with the check that an installed
+  platform's index matches the env file (next step).
+- **`PLATFORM_INDEX` is usable.** `plan` and `apply` read the installed platform's shared-services subnet (`GET
+  /cluster/sdn/vnets/p20/subnets`) and stop with `platform_index_mismatch` (exit 2, not retryable) when it is not `10.<N>.20.0/24` for the
+  cluster env file's index: an installed platform keeps its index, changing it is a reinstall. When the subnet cannot be read although
+  the API token is set (and the host is not bare), `apply` stops with `platform_index_unverified` (exit 8, retryable) and changes nothing;
+  `plan` and `status` report it as a warning. With that check in place, `apply` and `plan`
+  accept `PLATFORM_INDEX` from 0 to 255. `cluster_env_wizard.py --discover` writes `PLATFORM_INDEX`: `--platform-index N`, else the index
+  already in the file, else the lowest index whose `10.<N>.0.0/16` this workstation does not route yet; `--json` prints the choice and
+  its reason. It refuses a `PLATFORM_DOMAIN` the workstation already resolves through another address. A platform with an index other than 0
+  gets its own SSH block and route files on the workstation, and the commands printed in handoff banners carry `-e platform_index=N`; with
+  index 0 both are unchanged.
+- **`status` checks for a second platform with the same index.** `platform.address_plan` (`index`, `block`, `duplicate_gateway`, `macs`)
+  sends three ARP requests on the host's `p20` from and to the platform gateway `10.<N>.20.1` over root SSH (read-only, not `-D`) and
+  ignores the host's own interfaces: another MAC answering is `found`, with the warning `address_plan_collision`; no `arping`, no `p20` or
+  a failed SSH is `unknown`. The exit code does not change.
+- **Documentation of the platform index.** NET-00 states the formula `10.<N>.<vlan_id>.0/24`, what the index means and that two platforms
+  on one workstation need two indexes and two domains, and the physical-trunk precondition: when the switch between two platform hosts
+  passes the VLAN tags, their VLAN 20 is one layer-2 segment. The README quick start says the same; `docs/TESTING.md` has the live
+  acceptance walkthrough (two platforms on one LAN).
+- **Opt-in revocation of the installer's host access at teardown.** The platform's clean-slate leaves the installer's API token working on
+  the host (another clone may use it) and now says so; `-e platform_clean_slate_revoke_host_access=true` removes the token on the host
+  (`pveum user token remove`) and `PROXMOX_API_TOKEN` from the cluster env file. The token's secret is never printed.
+- **Adoption preview in `plan`.** Before an upgraded platform's first apply, `plan` shows per service the decision apply will make (`adopt`,
+  `reinstall` or `unadoptable`) from the same read-only health checks, and writes nothing (`adoption_preview`; text: `ADOPTION` lines). A
+  needed service apply would stop on is also the warning `platform_service_unadoptable`. In local mode, a service apply adopts is no
+  longer listed among the installs. See the upgrade notes: preview, back up the guests, then apply.
+- **The workstation's route and SSH pin per platform** (`scripts/installer/workstation_network.py`, spec workstation-networking).
+  `apply --install-missing` writes the `Host 10.<N>.*` SSH identity pin itself on every run (no sudo; a manual block with that pattern is
+  replaced in place and reported; one backup of `~/.ssh/config`), and adds the route `10.<N>.0.0/16` through the least-privileged path:
+  NetworkManager (the active profile and `nmcli device reapply`, no sudo, persistent), else the root-owned workstation helper, else one
+  announced stop. The result's `workstation` object reports the path. `workstation_network.py apply|status|undo` does the same for an
+  operator; `undo` removes only this platform's route and block.
+- **The root-owned workstation helper and the one-time setup.** `sudo python3 scripts/installer/workstation_setup.py install` (the one
+  announced stop per workstation) installs `/usr/local/libexec/thepudding/workstation-helper` and one sudoers rule for that path alone.
+  The helper validates every argument (index 0 to 255, a next hop on a directly connected network outside the platform's block) and
+  builds the route itself. Trade-off: any process of that user can then add or remove the platform routes without a password, and
+  nothing else. `workstation_setup.py remove` undoes it.
+- **The setup wizard warns when the platform route will not survive a reboot** (`workstation_route_not_persistent`: NetworkManager does
+  not manage the interface toward the host, so the route comes from the helper).
+- **Workstation DNS per platform through a local forwarder** (workstation-networking phase 2). The one-time setup also runs a dnsmasq
+  of its own: the binary (`dnsmasq-base` on Debian/Ubuntu) and the unit `thepudding-dns.service`, listening only on `127.0.0.153` with
+  `--conf-file=/dev/null --no-resolv --conf-dir=/etc/thepudding/dnsmasq.d`; the distribution's `dnsmasq.service` is never enabled or
+  started (it binds port 53 on every address, next to systemd-resolved). After SVC-10, apply has the helper write this platform's
+  `/etc/thepudding/dnsmasq.d/thepudding-<N>.conf`
+  (`server=/<domain>/10.<N>.20.25`) and, only once `127.0.0.153` answers for the platform, `/etc/systemd/resolved.conf.d/thepudding-<N>.conf`
+  (`DNS=127.0.0.153`, `Domains=~<domain>`). Two platforms on one workstation each reach their own server. `workstation.dns` reports it;
+  `workstation_dns_conflict` names a foreign global DNS drop-in, `workstation_dns_legacy_file` an earlier release's own one. The helper
+  validates the domain and accepts only `10.<N>.20.25` as the server; it writes only the two `thepudding-<N>.conf` files.
+- **The platform's clean-slate undoes its workstation part** (workstation-networking phase 3): its last step runs
+  `workstation_network.py undo` for its platform on the control node (the route by the path it was added with, the SSH pin, the
+  DNS files; never another platform's) and reports what it removed and left. A failure there is a warning, not a failed teardown.
+### Changed
+- **Releases are exported from `origin/main` or a tag only (!281).** An `--out` export refuses (exit 3, `refused_source`) unless the commit
+  equals `origin/main` and `origin/main` equals the remote's `main` (read-only `git ls-remote`), or `--ref` names a tag. The release job
+  exports `--ref "$CI_COMMIT_TAG"`. `--check` is not restricted.
+- **CI runs every Ansible test (!280).** The tests find `ansible-playbook` through `THEPUDDING_ANSIBLE_PLAYBOOK`, next to the running Python,
+  or `PATH`, and never skip for a missing binary where `THEPUDDING_REQUIRE_ANSIBLE=1`; pytest names every skip with its reason (`-rfs`).
+  `pytest:installer` went from 95 skipped tests to 17 (busybox `httpd`, a Docker daemon, the `docker compose` CLI).
+- **`sudo` and `iputils-arping` are prerequisites of the Proxmox host.** The host gateway runs `sudo` on the host and `status` runs
+  iputils `arping` there; a host installed from the Proxmox ISO has neither. The README quick start and the skill name both, and
+  `cluster_env_wizard.py --discover` checks them over SSH right after root access: if one is missing it stops before writing anything and
+  prints one command (`ssh root@<host> 'apt-get install -y sudo iputils-arping'`, only what is missing).
+- **The setup wizard installs the host prerequisites itself.** When `sudo` or `iputils-arping` is missing, `cluster_env_wizard.py
+  --discover` installs exactly the missing ones over its root SSH (non-interactive, `--no-install-recommends`, no upgrade, a bounded
+  dpkg lock wait and run time), checks again and reports it: `host_prerequisites` in the `--json` result (`missing`, `installed`,
+  `replaced`, `refreshed`, `warnings`, `action`). `iputils-arping` replaces Debian's `arping` package where it is installed; the
+  wizard says so first. The package lists are refreshed once only when the install shows a stale index ("Unable to locate package",
+  no installation candidate, or a 404 on a fetch). The wizard never changes the host's repositories: a 401 from the Proxmox enterprise
+  repository is the warning `package_repository_unauthorized`. `--no-install-prerequisites` keeps the previous stop and its command.
+  With `--json`, a failure now also prints one JSON document (`error`: `code`, `message`, `command`, `context`): codes
+  `host_prerequisites_missing`, `host_prerequisites_install_failed`, `discover_failed`. The wizard's SSH runner no longer raises on
+  its 900 s timeout (exit 124).
+- **The five registry rows of the old throwaway platform are decommissioned** (`decommissioned_date: "2026-12-13"`) in
+  `infra/platform-foundation/projects.yaml`. Their VLANs leave the served set; the N = 0 Terraform golden changes only in the registry
+  content hash.
+- **Apply never asks for a password.** The workstation route no longer goes through the `platform_devmachine` role with
+  `become` (and `--ask-become-pass` in a terminal); `workstation_route_missing` now gives the one-time workstation setup as its command
+  and `context.workstation_steps: "route: <path>"`, and `workstation.route.manual` names the route as one manual command.
+  `--no-prompt` and `PUDDING_NONINTERACTIVE=1` are still accepted and change nothing.
+- **`platform_devmachine` has no APPLY mode any more** (owner decision 2026-12-14): `-e devmachine_apply=true` no longer adds a route,
+  writes an ifupdown file or the SSH block; the role only prints them. `workstation_network.py` writes the route and the pin.
+- **`workstation_dns_missing` gives the one-time setup (or `--install-missing`) as its command**, and the SVC-10 banner names the
+  forwarder's files and `workstation_network.py apply`. The global drop-in `platform-dns[-<N>].conf` is no longer printed or written
+  (MR !264's `workstation_dns.py` command is gone): two platforms' global servers share one list, so the wrong one could answer.
+  `cluster_env_wizard.py --discover` reads the forwarder's files when it checks whether another platform routes the domain.
+### Fixed
+- **The project teardown removes the project's whole KV tree `secret/proj-<slug>/` (release blocker).** The notes example's deploy
+  writes `secret/proj-<slug>/first-user` (`--generate-password`), which the teardown did not remove, so its residue gate failed
+  closed after a deploy (AC-12 run 6). Every record under the tree is now removed, all versions (`kv metadata delete`), with an
+  exact tree match (`proj-notes/` never reaches `proj-notes2/`); `secret/proj-shared-*` is never touched, and a slug `shared` or
+  `shared-*` is refused (`project_kv_tree_refused`). The notes example's README lists everything `deploy.py` writes and what the
+  teardown removes or keeps, and why.
+- **The platform teardown removes a half-installed service, and its empty-platform check counts every guest of the platform
+  (release blocker).** A service whose install started but never finished (a start marker, no generated inventory) was not
+  discovered, so its own clean-slate never ran: in AC-12 run 6 SVC-06 stopped inside its backing-DB child and the backing SVC-01 guest
+  stayed on the host while the check passed, because it counted only the discovered services' guests. A start marker now discovers the
+  service too (as in the project teardown, !278). The check reads every guest on the host (`pvesh`, read-only) and counts each guest
+  with the platform tag `thepudding-n<N>`, plus each guest with a VMID of one of the platform's services (for guests created before the
+  tag existed).
+- **The teardown of a service that stopped before its first apply no longer fails on `terraform state rm` (!285).** When the
+  service's Terraform root has neither `.terraform/` nor `terraform.tfstate` on this clone, it holds no state this clone created, and
+  `terraform state rm` there failed with "Backend initialization required" (AC-12 run 6: SVC-06 stopped inside its backing-DB child,
+  so its own root was never initialised). The step is now skipped with an INFO line; the guest itself is still destroyed on the host.
+- **SVC-06's backing database and the SVC-01 handoff get the OpenBao admin token (!279).** apply strips `OPENBAO_ADMIN_TOKEN` from an
+  install's environment, but SVC-06's backing-DB child and `svc01_handoff` read only the process environment. The handoff's credential
+  probe then always failed and its banner said `not written` although the record was there; with the stdin form it waited on a terminal
+  (AC-12 run 5). Both now use the token resolved from the cluster env file.
+- **`secrets` is `created` on a first apply (!282).** Its steps never reported a change, so a first apply said `reused`. They now take it
+  from the onboarders' check-then-write tasks; a re-run still says `reused`.
+- **The hello deploy's manifest check no longer needs `~/venv/devinfra/bin/python` (!280):** `hello_workload_python`, same default.
+- **A project teardown skips what was never there, from the platform's own evidence.** After an apply that stopped right after
+  `platform-foundation`, the consumer clean-slate stopped at the user-manager teardown of the manifest's `sso`: ZITADEL and OpenBao were
+  never installed, and the child tried to reach a guest that never existed. `scripts/installer/teardown_scope.py` now decides per step
+  from the markers of the platform services (fix MR !264), the registry and the project's own inventories and local Terraform state:
+  a service never installed (no start marker, no inventory) is skipped with its reason; a partially installed one (start marker, no
+  completion) is torn down with "not there" tolerated, or skipped when none of its guests answers; an installed one is always torn
+  down, so unreachable stays a failure in strict mode. A slug that is not in the registry has nothing remote, and a project guest
+  without inventory or state was never created. The final report says what was skipped and why.
+- **A failed child teardown is diagnosable without showing a secret.** The user-manager, organization and object-storage teardowns run
+  as child playbooks whose output is hidden by `no_log`; a failure read only "The command exited with a non-zero return code".
+  `scripts/installer/child_failure.py` now summarises the hidden output: the failed task, `FAILED` or `UNREACHABLE`, the delegated
+  host, the exit code and the error text, every secret value redacted (the secrets reach it on stdin, never on a command line). The
+  object-storage failure no longer prints the raw tail of the child's output.
+- **Apply waits until NetworkManager has applied the workstation route.** `nmcli device reapply` returns before NetworkManager has applied
+  the route: it restarts DHCP and commits the IPv4 configuration, the static route with it, after the new lease (on the owner's
+  workstation 21 ms later, journal of AC-12 run 2). Apply probed the route once, at once, and stopped with `workstation_route_missing`
+  and the one-time setup as the remedy, which does not help. Apply now waits, at most 30 s, until the device's `IP4.ROUTE` lists the
+  route and `ip route get` of the VLAN's gateway goes via the Proxmox host; the route report gains `applied` and `waited_seconds`. On a
+  timeout it stops with exit 2 `workstation_route_not_applied`, names the stage (NetworkManager did not list the route, or the kernel
+  still prefers another route) and gives read-only diagnosis commands, not the setup. When the route is added and applied but another
+  route still wins, the remedy is the diagnosis as well.
+- **The platform teardown also removes `~/.ssh/known_hosts.d/thepudding-<N>.old`**, the backup that `ssh-keygen -R` leaves beside the
+  platform's known_hosts file, with the old host keys of its guests.
+- **A teardown cleans up whatever an apply left, not only a complete install.** The project clean-slate stopped, in strict mode, at "Delete the
+  Workload_AppRole" when the apply had stopped before STEP 3: the `approle/` auth method was never enabled, and OpenBao answers a delete below it
+  with `Code: 404 ... no handler for route`. That and every other "not there" answer (`No value found at`, `does not exist`) now counts as already
+  removed, in `openbao_workload_approle` and `openbao_project_onboard` (teardown), `consumer_clean_slate` (bridged and DB credential records) and
+  `svc06_clean_slate` (the provision token of a ZITADEL install that never stored one). Any other error (403, a sealed or unreachable OpenBao, a
+  missing container) still fails in strict mode. A test runs the real clean-slate after a run that stopped at each consumer step, and
+  `tests/installer/test_delegated_connection_vars.py` and it now run in the release gate (`THEPUDDING_REQUIRE_ANSIBLE=1`, no silent skip). Found in
+  AC-12.
+- **Consumer apply no longer stops in STEP 2 on an undefined fact.** Since the platform fallbacks were removed (`a1b9f32`), the composed
+  OpenBao onboarders (`openbao_project_onboard` in STEP 2, `openbao_workload_approle` in STEP 3) failed with
+  `'openbao_onboard_self_connection' is undefined`, at any platform index (found at N = 1 in AC-12, reproduced offline at N = 0 too).
+  Ansible templates a delegated task's connection vars in the delegated host's context, where the controller's facts do not exist, so
+  the delegation target built from `platform_net_prefix` was undefined there and the run-in-place branch was taken. The primary's address
+  (`consumer_openbao_primary_host`, `consumer_cs_openbao_primary_host`) now reads the index from the controller explicitly
+  (`hostvars['localhost']`), and `consumer_bootstrap` and `consumer_clean_slate` stop with `platform_index_unresolved` when the
+  controller has none. An offline ansible-core run of the real STEP 2 and STEP 3 at N = 1 and N = 0, and a scan of every `delegate_to`
+  task, guard it.
+- **The static inventories name no maintainer machine and use the right Python** (F-TP-22, F-TP-23). The Proxmox host in
+  `ansible/inventory/proxmox-hosts.yml` is now the neutral label `pve-host` (Ansible output named the maintainer's node on every cluster),
+  and `localhost` in `ansible/inventory/localhost.yml` runs under the Python that runs `ansible-playbook` (`ansible_playbook_python`), not
+  the first `python3` on `PATH` (a project's virtualenv in one run). The documentation no longer names the maintainer's node either.
+- **`apply` no longer waits on a sudo password prompt when an agent runs it** (F-TP-19). With `--format json` the launcher never asks for a
+  password and never adds `--ask-become-pass`, whether stdin is a terminal or not; `--no-prompt` and `PUDDING_NONINTERACTIVE=1` do the same
+  in text mode. Without a prompt the install playbooks get stdin from `/dev/null`, and a missing sudo ends in `workstation_route_missing`
+  (exit 2) with `context.workstation_steps`. Text mode still asks once, but only when stdin **and** stderr are terminals: a script that
+  parsed text output and relied on the prompt under a pseudo-terminal now needs both.
+- **A fresh installation no longer inherits the maintainer's projects** (F-TP-21). The public release is now built by an allowlist export
+  (`scripts/release/export_public.py`): the project registry ships as `projects: []` and the host-index ledger with the platform VLAN 20 block only, so a
+  fresh platform serves no foreign project VLAN and its first project gets VLAN 100. A CI job builds and tests the export on every release tag.
+- A manifest with `sso.default_role: false` no longer fails at the end of apply with `handoff_write_failed`. The handoff schema now accepts `false` for `services.sso.default_role` and the handoff states it (F-TP-25).
+- A handoff that cannot be written because it does not match its schema is reported with `retryable: false` and an operator remedy (`context.path` names the schema path); an I/O failure stays retryable.
+- **The missing-route remedy asks for the platform's `/16` unless a route really overlaps it.** The route check now also reads the routes that
+  cover the VLAN gateway (`ip -j route show match`). Only a covering route other than the default route and the Proxmox host's (often a VPN) counts as
+  an overlap and gets the VLAN's `/24`; a workstation with only a default route gets `sudo ip route add 10.<N>.0.0/16 via <host>`. Before, every
+  missing route was reported as an overlap and the remedy was always the `/24`. Found in the platform-address-plan live acceptance.
+- **`mutated` is true when apply changed something before it stopped.** An install the launcher ran (whatever its outcome) or a local
+  registration it wrote now sets `mutated`, at every exit code; before, only the playbook's own record counted, so a run that installed the
+  prerequisites and then stopped with `workstation_route_missing` (exit 2) or `platform_service_unreachable` (exit 8) said `mutated: false`.
+  An error raised after installs also reports them in `installs`.
+- **Release blocker: the first project of a fresh release no longer breaks the registry.** The registration wrote a block-style row as text after the
+  export's `projects: []`, which is invalid YAML, so the next run of apply died with a traceback. The registry is now updated through a YAML-aware
+  step that handles every valid form of `projects.yaml` (`projects: []`, `projects:`, a block or flow list, other keys after it): it keeps the
+  comments and style where it can, checks the result by parsing it again, and otherwise writes the mapping out again. This also covers `register`
+  in GitLab mode. Found in the platform-address-plan live acceptance.
+- **Release blocker: an unreadable registry stops apply with an error code, not a traceback.** When `projects.yaml` or `host-indices.yaml` is not
+  valid YAML or has the wrong shape, local-mode `apply` and `plan` now exit 2 with `registry_unreadable` (`context.path` names the file, the remedy
+  says how to repair it) and change nothing; the registry update is computed before the first file is written.
+- **Release blocker: a failed install no longer counts as installed.** A service install that failed after Terraform had written its generated
+  inventory left the file that apply took as proof of a finished install, so a resumed `apply --install-missing` skipped the broken service and the
+  next one failed (SVC-07 without its admin token). Every service bootstrap now writes a completion marker
+  `ansible/inventory/<service>.installed.json` as its last step, and only the marker means "installed" (apply, its preflight, `plan`, `status`). An
+  inventory without a marker is a partial install: `plan` and `status` warn with `platform_service_partial`, and `apply --install-missing` runs its
+  bootstrap again on the existing guests. The clean-slate removes the marker with the inventory. Found in the platform-address-plan live acceptance.
+- **Release blocker: OpenBao gets the platform's own addresses on a platform with `PLATFORM_INDEX` other than 0.** The SVC-07 bootstrap runs
+  `openbao.yml` with `--tags install,init` (and prints the onboarding command with `--tags onboard`); the `platform_address` import had no tag, so
+  Ansible skipped it and every OpenBao address fell back to `10.0.x.x`. The unsealer then failed to bind `10.0.20.11:8200` on an N = 1 platform. Both
+  imports are now tagged `always`; a test runs `--list-tasks` for every tagged call it finds in the roles and playbooks. Found in the
+  platform-address-plan live acceptance.
+- **Release blocker: no role falls back to the N = 0 addresses any more.** 153 `platform_net_prefix | default('10.0')` and 40
+  `platform_index | default(0)` in the Ansible roles, templates and playbooks are removed (the `platform_address` resolver keeps "absent
+  `PLATFORM_INDEX` = 0"). A role run without the platform index now stops instead of rendering the other platform's addresses, as the OpenBao
+  unsealer did on an N = 1 platform. Every play the installer runs imports `platform_address` first, so an installed platform with index 0
+  renders exactly as before (the N = 0 golden is unchanged).
+- **Release blocker: a role run without the platform index stops with `platform_index_unresolved`.** Every role that builds a platform
+  address or passes the index on now depends on `platform_address_required`, which checks `platform_index` and `platform_net_prefix` (tagged
+  `always`, so it runs under `--tags` too) and otherwise fails with `platform_index_unresolved` and the remedy (import `platform_address` first, or
+  pass `-e platform_index=N`) before the role does anything. `platform_address` runs the same check on its own result. A lint test keeps new
+  `default('10.0')` and `platform_index | default(...)` fallbacks out of `ansible/`.
+- **Release blocker: the handoff's `platform:` section names this platform's services.** On a platform with `PLATFORM_INDEX` other than 0 the
+  handoff named the N = 0 platform's ingress, DNS, Prometheus, Loki and SMTP (`10.0.20.x`), and its read-only probes connected to those
+  addresses; `deploy` takes the platform block and the health-check ingress from it. The handoff write now passes `--platform-index` to the probes
+  and `platform_index` in the run record. Neither has a default any more: `consumer_handoff_facts.py probes` without `--platform-index` exits 3 with
+  `platform_index_missing`, and a run record without it is `handoff_write_failed` with reason `platform_index_missing` (not retryable). The Python
+  helpers that build addresses (`netfoundation.derivation`, `route_check`, `consumer_install`, `platform_isolation`, `consumer_handoff_facts`,
+  `consumer_derivation.consumer_db_host_ip`) take the index or prefix without a default, and a lint test keeps such defaults out. Found in the
+  platform-address-plan live acceptance.
+- **Release blocker: the workstation DNS step never overwrites another platform's file.** SVC-10 printed a `tee` that replaced
+  `/etc/systemd/resolved.conf.d/platform-dns.conf`, the file another platform's DNS may live in. The step now comes from
+  `scripts/installer/workstation_dns.py`: `platform-dns.conf` for `PLATFORM_INDEX` 0 and `platform-dns-<N>.conf` for any other index, a first line
+  that names the platform, and a guard that leaves a file of another platform as it is and says so (this platform's own file, or one from an
+  earlier release that names its domain, is updated). The command contains no backslash, so it survives Ansible's JSON output. Found in the
+  platform-address-plan live acceptance.
+- **Release blocker: a missing workstation DNS step is `workstation_dns_missing`, not an unreachable ZITADEL, and every failed apply names
+  its cause.** The preflight now resolves `auth.<domain>` on the control node before the health check. When the name does not resolve (or the
+  check through it fails), it checks ZITADEL once more straight through this platform's ingress (`curl --resolve`): if that answers, apply exits 2
+  with `workstation_dns_missing`, `context.workstation_steps: dns` and this platform's DNS step as `remedy.command` (from
+  `workstation_dns.py`, so the step is in the JSON result and not only in the SVC-10 log); if it does not, ZITADEL itself is unreachable (exit
+  8). A non-zero exit never has an empty `errors` list any more: exit 8 used to report its cause only in `closure`. The DNS step's ownership
+  check now looks for the platform's own `Domains=~<domain>` line, which keeps the command short enough for a remedy. Found in the
+  platform-address-plan live acceptance.
+- **Release blocker: the workstation's DNS step is in the JSON result.** After an `apply --install-missing` that installed SVC-10, the result
+  carries `workstation_steps` with the DNS step (`step: dns`, `command`, `path`, `description`), so an agent that reads only the JSON sees it;
+  before, it was printed only in the SVC-10 Ansible log. Found in the platform-address-plan live acceptance.
+- **Release blocker: the notes example deploys from a release without `.git`.** GitHub offers a source archive for every tag, and a tree
+  unpacked from it is not a git work tree, so `deploy` stopped with `context_not_git` and a remedy that named `--no-git`, which
+  `examples/notes-app/deploy.py` did not accept. `deploy.py` now takes `--no-git` and passes it on, and the remedy names only that flag, which both
+  entry points accept. Found in the platform-address-plan live acceptance.
+- **Release blocker: the notes example never waits on a password prompt nobody can answer.** Without a terminal and without
+  `NOTES_USER_PASSWORD`, `examples/notes-app/deploy.py` waited on `getpass` (it reads `/dev/tty`) after the deploy, for as long as the caller
+  let it (25 minutes in the live acceptance). It now decides before it deploys anything: no terminal and no password is exit 2 with
+  `user_password_missing` and a remedy. For agents, `--generate-password` generates a password that meets the policy and stores it in OpenBao at
+  `secret/proj-<slug>/first-user` (field `password`) before the user is created; it is never printed, and the result names it in `password_ref`.
+- **No code falls back to index 0 any more.** `zitadel_app_user.openbao_primary` and `consumer_deploy.platform_block_of` take the index from
+  the cluster env file (`PLATFORM_INDEX`; absent = 0 is the legacy case of an env file written before the key existed), never from a code default.
+  The lint test now also refuses a literal index 0 passed to an address function and an `... else 0` or `... or 0` that stands in for an index.
+- **The setup wizard refuses a domain another platform already routes.** A platform's DNS drop-in is recognised by the domain it routes (until
+  the per-platform workstation setup replaces it), so `cluster_env_wizard.py --discover` now also refuses a `PLATFORM_DOMAIN` whose parent or
+  subdomain another platform's drop-in sends to another server, not only the same domain.
+- **Release blocker: an upgraded platform's healthy services are adopted, not reinstalled.** A platform installed by v0.21.0 or earlier has
+  generated inventories and no completion markers. `apply` now adopts each such service after its read-only health checks and writes the marker
+  itself; an unhealthy one is reported with `platform_service_unadoptable` and never reinstalled automatically. An install this clone started (the
+  launcher's new start marker `<service>.install-started.json`) is still finished on resume. An upgrade from a v0.21.0 state runs zero bootstraps.
+- **Release blocker: a teardown no longer leaves the guests' host keys behind.** Each platform keeps its guests' SSH host keys in its own file
+  `~/.ssh/known_hosts.d/thepudding-<N>`: `known_hosts_refresh` and the clean-slate roles write there, the managed `Host 10.<N>.*` block of
+  `~/.ssh/config`, the inventories' `ansible_ssh_common_args` (`ansible/inventory/group_vars/all.yml`) and the launcher's own ssh calls name it.
+  The platform's clean-slate removes the file and the entries an earlier release wrote for `10.<N>.*` into `~/.ssh/known_hosts`, so a reinstall
+  with new host keys at the same addresses meets no stale key. Found after the platform-address-plan live acceptance (ten guests' keys stayed).
+- **`workstation_setup.py migrate-legacy-dns`.** Moves an earlier release's global resolved drop-ins (`DNS=` with a `~` routing domain, for example
+  `citadel-lab-dns.conf`) to `/root/thepudding-dns-backup/` and restarts systemd-resolved, but only when every domain its server still answers is
+  already served by the forwarder on `127.0.0.153` and the platform's `thepudding-<N>.conf` files exist; otherwise it stops with the reason and the
+  helper command that fixes it, and moves nothing. It puts the files back when resolved does not restart or the forwarder stops answering. It
+  replaces the hand-typed `mv` of the AC-12 precondition in `docs/TESTING.md`, which ran even when an earlier step had failed (run from the wrong
+  directory) and left the workstation without DNS for that platform. The precondition's steps are now one block each, each followed by what to check
+  before going on, and step (1) stops when it is not run from the clone.
+### Upgrade notes
+- **Breaking (role variables, !279):** the `*_tf_env` dicts no longer carry `TF_VAR_proxmox_api_token`; the token is the role default
+  `<prefix>_tf_proxmox_api_token` (for example `svc01_tf_proxmox_api_token`). An override of a `*_tf_env` dict that sets the token must set
+  that variable instead.
+- **Breaking (behaviour, !279):** a task that used to run with an empty token and fail softly (for example a probe with
+  `failed_when: false`) now stops with `secret_missing: <NAME> is empty`. Set the token (process env or the cluster env file) before an
+  apply or a teardown.
+- **Breaking (release tooling, !281):** `export_public.py --out` refuses a branch or a stale `origin/main` (exit 3). Use `--test-export` for
+  a test export.
+- **An earlier release's workstation DNS drop-in** (`/etc/systemd/resolved.conf.d/platform-dns.conf`, `platform-dns-<N>.conf`) is
+  reported by apply with its removal command once the forwarder's files work (`workstation_dns_legacy_file`). A global drop-in of
+  another platform or tool that sets `DNS=` to another address is reported as `workstation_dns_conflict`: systemd-resolved may send
+  this platform's domain there and accept its NXDOMAIN, so move that platform to the forwarder as well. For a workstation with a
+  v0.21.0 platform, `docs/TESTING.md` (AC-12, the precondition) gives the commands: the one-time setup, the platform's two files
+  through the helper (only for a domain its server still serves: an SOA check per legacy file), the legacy drop-ins moved to
+  `/root/thepudding-dns-backup/` by `workstation_setup.py migrate-legacy-dns` (with a one-line rollback), and the checks.
+- **`-e devmachine_apply=true` is gone.** A script that ran `platform-bootstrap.yml -e bootstrap_scope=devmachine -e devmachine_apply=true`
+  to set up the workstation runs `~/venv/devinfra/bin/python scripts/installer/workstation_network.py apply --cluster-env <file>` instead.
+  Route files an earlier release wrote under `/etc/network/interfaces.d/sdn-route-*.cfg` stay as they are; remove them by hand if the
+  new path handles the route.
+- A command that limited a run to the Proxmox host by its inventory name now uses `--limit pve-host`.
+- **Earlier releases (v0.1.0 to v0.21.0) shipped the maintainer's project registry rows and host-index rows.** A platform installed from one of them
+  configured gateway networks for projects that do not exist on it, and its first project got a VLAN above those rows. If you cloned an earlier release:
+  keep the rows of the projects **you** created in `infra/platform-foundation/projects.yaml` and `host-indices.yaml`; delete only rows you did not create
+  and that have no guests on your cluster (`plan` lists the VLANs it sees); never reuse a VLAN id that a live project holds. A clone that never applied a
+  project can take the new, empty files as they are.
+- **The public release no longer contains the maintainer's material:** specs, steering and decisions (`.kiro/`), the planning documents, the example
+  project roots and the tests that depend on them. Links to them in the documentation are plain text now. The offline suites in the release are the
+  tests that do not need those fixtures; `AGENTS.md` names the four suites.
+- **Example renamed:** the full example manifest is now `docs/examples/consumer-manifests/full-acmefleet.yml` (slug `acmefleet`), with its handoff.
+  Example project names in the documentation changed the same way.
+- **`services.sso.default_role` can now be `false`** in the handoff (the manifest removed the platform-owned default-role grant). `null` still means the manifest left the default role untouched. A reader must accept a role key, `null` and `false`. The handoff `schema_version` stays 1: no earlier release could write a file with `false`.
+- If you patched your clone's `consumer-handoff.schema.json` to accept `false` (as the CITADEL project did), you can drop the patch with this release.
+- **A platform installed by an earlier release has no completion markers.** The first `apply` after the upgrade adopts each of its
+  services: it runs the service's read-only health checks (OpenBao initialised and unsealed, ZITADEL healthy through the ingress, the DNS zone
+  answers, Traefik answers, the root CA is valid, Garage, Prometheus, Loki and the mail catcher answer) and writes the marker without running
+  the bootstrap again. A service that fails a check is reported with `platform_service_unadoptable` (exit 8, when the manifest needs it) and is
+  never reinstalled automatically: fix it and run apply again, or run its bootstrap knowingly (the remedy's command). `plan` and `status`
+  list such a service as `platform_service_legacy` until it is adopted. **Upgrade in this order:**
+  1. **Preview:** run `plan` with your manifest. Its `adoption_preview` (text: the `ADOPTION` lines) shows per service what apply will do:
+     `adopt`, `unadoptable` (with the failed check) or `reinstall`; it runs the same health checks as apply and writes nothing. Fix every
+     service marked `unadoptable` that apply would stop on (`blocks_apply`) and run `plan` again until none is left.
+  2. **Back up the guests:** on the Proxmox host, `vzdump <vmid> --mode snapshot --compress zstd --storage <storage>` for each platform
+     guest (`pct list` and `qm list` name them), so a wrong adoption or a later failure can be rolled back with `pct restore` / `qmrestore`.
+  3. **Apply:** run `apply`. It adopts what the preview showed as `adopt`, without a bootstrap.
+- **Breaking (Python helpers):** the address helpers take the platform index without a default: `netfoundation.derivation`
+  (`platform_prefix`, `platform_block`, `subnet_cidr`, `gateway_ip`, `host_ip`), `route_check` (`gateway_address`, `evaluate`, `check`),
+  `consumer_install` (`platform_range`, `route_remedy`), `platform_isolation` (`project_vlan_cidrs`, `isolation_state` take the prefix),
+  `consumer_handoff_facts` (`endpoints`, `platform_view`, `probe_platform`), and `consumer_derivation.consumer_db_host_ip(vlan_id, host_index,
+  platform_index)` (an exception to the additive-only rule for public signatures). `zitadel_app_user.openbao_primary(env_file)` needs the env
+  file, and `consumer_deploy.platform_block_of(env)` takes the cluster env mapping instead of the handoff. The constants
+  `zitadel_app_user.OPENBAO_PRIMARY` and `consumer_install.PLATFORM_RANGE` are removed. A script that imports them passes the index of its
+  platform (from `cluster_env.resolve_platform_index`).
+- **Guest host keys move to a per-platform file.** A guest's key that an earlier release recorded in `~/.ssh/known_hosts` stays there until
+  the platform's next clean-slate, which removes the `10.<N>.*` entries; the next install records the keys in `~/.ssh/known_hosts.d/thepudding-<N>`.
+  A managed `~/.ssh/config` block written by an earlier release lacks the `UserKnownHostsFile` line; the next run of the workstation step
+  rewrites it, and Ansible and the launcher name the file themselves meanwhile.
 ## [0.21.0] — 2026-12-11
 A coding agent can now build an app in its own repository and deploy it on The Pudding: the manifest lives in the app's repository,
 the new `deploy` action ships the app's own Compose project to its guest with the platform's values wired in, and the Agent Skill
@@ -112,7 +480,7 @@ merge test on a throwaway GitLab project (AT-LV-08). Many other live rows are on
 `.kiro/specs/consumer-handoff-artifact/validation.md`.
 
 ### Upgrade notes
-- **The validator rejects manifests it accepted before**, with or without `schema_version` (`infra/projects/dronefleet/consumer-manifest.yml` stays
+- **The validator rejects manifests it accepted before**, with or without `schema_version` (`infra/projects/acmefleet/consumer-manifest.yml` stays
   valid). Check each project manifest with `consumer_manifest.py --check` before the next apply. New error codes: `unknown_key` (inside any block),
   `duplicate_key` (any depth), `pattern_violation`, `duplicate_value`, `type_mismatch` (a float for an integer), `expose_requires_workload`,
   `redirect_uris_required`, `redirect_uris_not_applicable`, `redirect_uri_invalid`, `redirect_uri_insecure_scheme`, `auth_method_mismatch`,
@@ -658,7 +1026,7 @@ under `AGENT_LIVE_AUTHORIZED`).
   strict no-op. Documented in `CONSUMER-MANIFEST-REFERENCE.md`.
 - **Optional per-project workload guest** (§B): a `count`-gated LXC on the
   project's own VLAN (within the project's existing per-project Terraform
-  root/state, `_TEMPLATE` + `dronefleet`), ledgered per ADR-0015, IP computed via
+  root/state, `_TEMPLATE` + `acmefleet`), ledgered per ADR-0015, IP computed via
   the NET-00 formula — never hand-chosen. Threaded through `consumer_provision`
   (enabled from the manifest, inventory regenerated), torn down with the project
   (non-anchor, one-state-per-service).
@@ -668,7 +1036,7 @@ under `AGENT_LIVE_AUTHORIZED`).
   optional inputs (no new agent wiring). The smoke is the onboarding
   definition-of-done — happy path plus the fail-closed swap-gate (sealed Primary
   ⇒ no rendered secret ⇒ sidecar never healthy ⇒ workload never starts). The
-  live walkthrough is Part 5 of the dronefleet install runbook.
+  live walkthrough is Part 5 of the acmefleet install runbook.
 - **Agent runtime-contract + dev issuer-reachability documentation** (§C/§D):
   the `openbao-agent` root posture / writable-dir / `required:false` swap-gate
   contract; and a dev-only ZITADEL issuer-reachability recipe (`extra_hosts`
@@ -849,10 +1217,10 @@ of `ci-offline-test-pipeline`). **Fixes a real coverage gap**: the
 `terraform:fmt-validate` job validated a hand-maintained hardcoded roots list that
 had silently never `validate`-checked three roots —
 `infra/projects/svc-17-18-observability` (since v0.10.0),
-`infra/projects/dronefleet` and `infra/projects/dronefleet/db` (v0.11.0). Replaced
+`infra/projects/acmefleet` and `infra/projects/acmefleet/db` (v0.11.0). Replaced
 the list with automatic **Root_Discovery** so every root (and any future root) is
 validated with no pipeline edit; the first green run surfaced latent
-`terraform validate` warnings in `dronefleet/db` that CI had never shown. Also adds
+`terraform validate` warnings in `acmefleet/db` that CI had never shown. Also adds
 a documented, drift-guarded set of local **Test_Slices** for `infra/tests` so the
 64-file tree can be run offline within the routine command budget. Patch bump:
 additive CI/verification hardening + docs, no runtime or service behavior change.
@@ -860,8 +1228,8 @@ additive CI/verification hardening + docs, no runtime or service behavior change
 ### Fixed
 - **CI `terraform validate` coverage gap** (spec `ci-offline-gate-hardening`,
   Problem 1): `.gitlab-ci.yml`'s `terraform:fmt-validate` validated a hardcoded
-  six-root list, silently skipping `svc-17-18-observability`, `dronefleet`, and
-  `dronefleet/db`. A new pure-stdlib `scripts/ci/discover_tf_roots.py` discovers
+  six-root list, silently skipping `svc-17-18-observability`, `acmefleet`, and
+  `acmefleet/db`. A new pure-stdlib `scripts/ci/discover_tf_roots.py` discovers
   every Terraform root under `infra/` by the committed `backend`-block marker
   (comment-robust, nested roots kept, fail-loud on zero roots); a new
   `discover:tf-roots` CI job emits the stable-sorted list as an artifact and
@@ -870,7 +1238,7 @@ additive CI/verification hardening + docs, no runtime or service behavior change
   per-root `init -backend=false -input=false`, `fmt -check -recursive`, and the
   accumulate-don't-stop-at-first-failure loop are unchanged. CI-verified: the gate
   now logs `--- terraform validate <root> ---` for all nine roots, surfacing
-  previously-hidden `dronefleet/db` validation warnings.
+  previously-hidden `acmefleet/db` validation warnings.
 
 ### Added
 - **Local `infra/tests` Test_Slices** (spec `ci-offline-gate-hardening`,
@@ -902,7 +1270,7 @@ reimplementing them. Three feature specs make this real: **OpenBao workload
 AppRole auth** (`openbao-workload-auth`), **ZITADEL SPA/PKCE + two-client
 onboarding** (`zitadel-spa-pkce-onboarding`), and the **consumer onboarding
 orchestrator + per-project SVC-01 consumer root** (`project-consumer-onboarding`).
-A full live acceptance for the `dronefleet` project — a dedicated SVC-01 DB on its
+A full live acceptance for the `acmefleet` project — a dedicated SVC-01 DB on its
 own VLAN 100 coexisting with the shared services on VLAN 20, the OpenBao isolation
 triple, a workload AppRole, and a two-client SSO org (public SPA + API) in one
 ZITADEL org/project — completed `failed=0`. Seven correctness fixes surfaced by
@@ -920,7 +1288,7 @@ adds the per-project CONSUMER path on top of them.
   reads a project's `consumer-manifest.yml` and wires its declared DB + SSO +
   secrets by COMPOSING the per-service onboarders (feature-gated per manifest
   block, idempotent/resumable). Ships `scripts/installer/consumer_manifest.py`
-  (pure-Python schema validator) and the `dronefleet` scaffold project
+  (pure-Python schema validator) and the `acmefleet` scaffold project
   (VLAN 100) with its `INSTALL-RUNBOOK.md`. The first per-project-VLAN SVC-01
   consumer; live-validated end-to-end on the throwaway cluster.
 - **OpenBao workload AppRole auth path** (spec `openbao-workload-auth`): the
@@ -1053,7 +1421,7 @@ implemented-services set to SVC-01/06/07/09 + SVC-17/18 + platform prerequisites
   single authoritative dependency-ordered from-scratch bring-up + reverse-order
   teardown of every implemented service in `docs/TESTING.md` (platform-foundation →
   SVC-07 → SVC-09 → SVC-06 incl. its backing SVC-01 → SVC-17/18), each step
-  tier-annotated and linking its INSTALL-RUNBOOK, proven live on the shrimp throwaway
+  tier-annotated and linking its INSTALL-RUNBOOK, proven live on the throwaway cluster
   cluster. Documents the two default-off dev mocks required pre-SVC-06/pre-SVC-08 and
   the OpenBao-admin-token resolution. The README roadmap is reconciled with the box,
   and the walkthrough is cross-linked from the SVC-01/06/09/17-18 runbooks.
@@ -1100,7 +1468,7 @@ implemented-services set to SVC-01/06/07/09 + SVC-17/18 + platform prerequisites
 - SVC-06 still reads `OPENBAO_ADMIN_TOKEN` from the process env only (no
   cluster-env-file fallback yet); its from-scratch bring-up requires the token
   exported.
-- Onboarding a sample project (dronefleet/VLAN 100) with a standalone per-project
+- Onboarding a sample project (acmefleet/VLAN 100) with a standalone per-project
   SVC-01 is deferred to a future spec (no existing root wires a per-project VNet);
   SVC-01 is validated here via the ZITADEL backing DB.
 

@@ -12,7 +12,7 @@
   NOT on a `vmbr0.{{ sdn_gateway_vlan_id }}` sub-interface. A Proxmox SDN VLAN
   zone builds its own L2 chain (nic0.<vlan> -> vmbrNvN -> the `p<vlan>` VNet
   bridge that guests attach to); `p<vlan>` is the interface that is L2-adjacent
-  to the guests, so the host only answers the guests at `10.0.<vlan>.1` when the
+  to the guests, so the host only answers the guests at `10.<N>.<vlan>.1` when the
   address sits on `p<vlan>`. A `vmbr0.<vlan>` sub-interface would tag the VLAN
   off the LAN uplink — a DIFFERENT L2 segment than the guests — and never reach
   them. (Verified live against a real cluster; corrects the original vmbr0.<vlan>
@@ -45,15 +45,15 @@
 # MANAGED BY ANSIBLE (sdn_gateway role) — DO NOT EDIT BY HAND.
 # L3 gateway address for served SDN VLAN {{ sdn_gateway_vlan_id }}.
 # The SDN VLAN zone is Layer-2 only; this host owns the advertised gateway
-# 10.0.{{ sdn_gateway_vlan_id }}.1/24 on the SDN VNet bridge p{{ sdn_gateway_vlan_id }}
+# {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.1/24 on the SDN VNet bridge p{{ sdn_gateway_vlan_id }}
 # so the host answers the guests at .1 (ADR-0004 + addendum).
 auto p{{ sdn_gateway_vlan_id }}
 iface p{{ sdn_gateway_vlan_id }} inet manual
-    post-up ip addr add 10.0.{{ sdn_gateway_vlan_id }}.1/24 dev p{{ sdn_gateway_vlan_id }} || true
+    post-up ip addr add {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.1/24 dev p{{ sdn_gateway_vlan_id }} || true
 {% if sdn_gateway_enable_egress_nat %}
-    post-up iptables -t nat -C POSTROUTING -s 10.0.{{ sdn_gateway_vlan_id }}.0/24 ! -d {{ sdn_gateway_no_nat_dest_supernet }} -o {{ sdn_gateway_egress_interface }} -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s 10.0.{{ sdn_gateway_vlan_id }}.0/24 ! -d {{ sdn_gateway_no_nat_dest_supernet }} -o {{ sdn_gateway_egress_interface }} -j MASQUERADE
+    post-up iptables -t nat -C POSTROUTING -s {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.0/24 ! -d {{ sdn_gateway_no_nat_dest_supernet }} -o {{ sdn_gateway_egress_interface }} -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.0/24 ! -d {{ sdn_gateway_no_nat_dest_supernet }} -o {{ sdn_gateway_egress_interface }} -j MASQUERADE
 {% endif %}
-    pre-down ip addr del 10.0.{{ sdn_gateway_vlan_id }}.1/24 dev p{{ sdn_gateway_vlan_id }} || true
+    pre-down ip addr del {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.1/24 dev p{{ sdn_gateway_vlan_id }} || true
 {% if sdn_gateway_enable_egress_nat %}
-    pre-down iptables -t nat -D POSTROUTING -s 10.0.{{ sdn_gateway_vlan_id }}.0/24 ! -d {{ sdn_gateway_no_nat_dest_supernet }} -o {{ sdn_gateway_egress_interface }} -j MASQUERADE || true
+    pre-down iptables -t nat -D POSTROUTING -s {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.0/24 ! -d {{ sdn_gateway_no_nat_dest_supernet }} -o {{ sdn_gateway_egress_interface }} -j MASQUERADE || true
 {% endif %}

@@ -13,14 +13,16 @@ import pytest
 import yaml
 import consumer_handoff as ch
 import consumer_manifest as cm
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
+import sys  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 ROLES = REPO / "ansible" / "roles"
 WRITE = ROLES / "consumer_handoff" / "tasks" / "write.yml"
 PLAYBOOK = REPO / "ansible" / "playbooks" / "project-consumer-bootstrap.yml"
 EXAMPLES = REPO / "docs" / "examples" / "consumer-manifests"
-ANSIBLE = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
-PYTHON = Path.home() / "venv" / "devinfra" / "bin" / "python"
-needs_ansible = pytest.mark.skipif(not ANSIBLE.exists(), reason="ansible-playbook is not in the venv")
+ANSIBLE = ansible_bin.path()
+PYTHON = Path(sys.executable)
+needs_ansible = ansible_bin.needs_ansible
 
 
 def flat(tasks):
@@ -55,7 +57,8 @@ def run_write(tmp_path: Path, name: str = "database-only", **overrides):
     closed["observability"]["prometheus"] = {"host": "127.0.0.1", "port": 1, "scope": "internal", "protocol": "http"}
     closed["mail"]["smtp"] = {"host": "127.0.0.1", "port": 1}
     (tmp_path / "closed-endpoints.yaml").write_text(yaml.safe_dump(closed), encoding="utf-8")
-    tasks = [{"ansible.builtin.include_tasks": str(WRITE)}]
+    tasks = [{"ansible.builtin.import_role": {"name": "platform_address"}},  # the index first, as every real play
+             {"ansible.builtin.include_tasks": str(WRITE)}]
     (tmp_path / "ansible.cfg").write_text("[defaults]\nlocalhost_warning=False\n", encoding="utf-8")
     play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": tasks}]
     (tmp_path / "play.yml").write_text(yaml.safe_dump(play), encoding="utf-8")
@@ -94,7 +97,7 @@ def test_unreachable_platform_services_are_reported_and_never_fail_the_run(tmp_p
 @needs_ansible
 def test_a_run_that_stopped_part_way_writes_a_partial_file(tmp_path):  # HO-STAT-05, AT-DEG10
     proc, path = run_write(
-        tmp_path, "full-dronefleet",
+        tmp_path, "full-acmefleet",
         consumer_handoff_exit_code=5, consumer_handoff_failed_phase="bootstrap", consumer_handoff_write_strict=False,
         consumer_apply_recorded={"network_slice": {"state": "done", "changed": True}, "gateway": {"state": "done", "changed": True},
                                  "db_infra": {"state": "done", "changed": True}, "db_inventory": {"state": "done"},

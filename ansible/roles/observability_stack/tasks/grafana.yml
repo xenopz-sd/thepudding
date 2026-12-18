@@ -128,12 +128,16 @@
 - name: "Observability (grafana) | Probe whether the Break_Glass_Admin password is already seeded (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
-          '-e', 'BAO_TOKEN=' ~ observability_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
+          '-e', 'BAO_TOKEN',
           observability_openbao_primary_container_name, observability_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (observability_openbao_tls_skip_verify | bool) else [])
          + ['-field=' ~ observability_grafana_admin_secret_field,
-            observability_grafana_admin_secret_path] }}
+            observability_grafana_admin_secret_path]) }}
+    stdin: |-
+      {{ (observability_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ observability_openbao_cli_host }}"
   vars:
     ansible_user: "{{ observability_openbao_cli_user | default('root') }}"
@@ -162,12 +166,16 @@
 - name: "Observability (grafana) | Seed the Break_Glass_Admin password into OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
-          '-e', 'BAO_TOKEN=' ~ observability_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
+          '-e', 'BAO_TOKEN',
           observability_openbao_primary_container_name, observability_openbao_bao_bin, 'kv', 'put']
          + (['-tls-skip-verify'] if (observability_openbao_tls_skip_verify | bool) else [])
          + [observability_grafana_admin_secret_path,
-            observability_grafana_admin_secret_field ~ '=' ~ observability_grafana_admin_seed_value] }}
+            observability_grafana_admin_secret_field ~ '=' ~ observability_grafana_admin_seed_value]) }}
+    stdin: |-
+      {{ (observability_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ observability_openbao_cli_host }}"
   vars:
     ansible_user: "{{ observability_openbao_cli_user | default('root') }}"
@@ -191,12 +199,16 @@
 - name: "Observability (grafana) | Read Break_Glass_Admin password from OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
-          '-e', 'BAO_TOKEN=' ~ observability_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
+          '-e', 'BAO_TOKEN',
           observability_openbao_primary_container_name, observability_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (observability_openbao_tls_skip_verify | bool) else [])
          + ['-field=' ~ observability_grafana_admin_secret_field,
-            observability_grafana_admin_secret_path] }}
+            observability_grafana_admin_secret_path]) }}
+    stdin: |-
+      {{ (observability_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ observability_openbao_cli_host }}"
   vars:
     ansible_user: "{{ observability_openbao_cli_user | default('root') }}"
@@ -252,12 +264,16 @@
 - name: "Observability (grafana) | Read OIDC client secret from OpenBao (no_log, OIDC only)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
-          '-e', 'BAO_TOKEN=' ~ observability_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
+          '-e', 'BAO_TOKEN',
           observability_openbao_primary_container_name, observability_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (observability_openbao_tls_skip_verify | bool) else [])
          + ['-field=' ~ observability_grafana_oidc_secret_field,
-            observability_grafana_oidc_secret_path] }}
+            observability_grafana_oidc_secret_path]) }}
+    stdin: |-
+      {{ (observability_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ observability_openbao_cli_host }}"
   vars:
     ansible_user: "{{ observability_openbao_cli_user | default('root') }}"

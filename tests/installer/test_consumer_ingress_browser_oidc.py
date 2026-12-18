@@ -19,6 +19,8 @@ Run: ~/venv/devinfra/bin/pytest tests/installer/test_consumer_ingress_browser_oi
 
 from __future__ import annotations
 
+import address_plan_ansible_snapshot as _aps  # platform-address-plan: render a default as a play does
+
 import sys
 from pathlib import Path
 
@@ -246,7 +248,7 @@ def test_deploy_step_verifies_exposed_route_end_to_end_through_traefik():
     defaults = yaml.safe_load((expose_tasks.parent.parent / "defaults" / "main.yml").read_text(encoding="utf-8"))
     for code in (404, 502, 503, 504):
         assert code in defaults["consumer_expose_pending_statuses"]
-    assert defaults["consumer_expose_ingress_host"] == "10.0.20.12"
+    assert _aps.render_value(defaults["consumer_expose_ingress_host"]) == "10.0.20.12"
     assert not [t for t in _tasks(_CONSUMER_HANDOFF) if "ansible.builtin.uri" in t and "expose" in str(t)], (
         "the onboarding handoff must no longer probe the route"
     )

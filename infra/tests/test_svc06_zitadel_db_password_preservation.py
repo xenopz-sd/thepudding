@@ -135,7 +135,8 @@ class TestSvc01CheckThenWriteIdempotency:
         diverge.
         """
         text = _PG_TASKS.read_text(encoding="utf-8")
-        assert "app_password={{ postgres_app_password }}" in text, (
+        # the record travels as JSON on stdin (`kv put <path> -`, token-not-on-argv)
+        assert "'app_password': postgres_app_password" in text, (
             "the OpenBao write must store the SAME postgres_app_password fact"
         )
         assert "PASSWORD '{{ postgres_app_password }}'" in text, (

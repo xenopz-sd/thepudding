@@ -5,7 +5,7 @@
 # `sdn_gateway_vlan_id`). It ensures, idempotently and via persistent mechanisms:
 #
 #   1. The host VLAN sub-interface `{{ sdn_gateway_bridge }}.{{ sdn_gateway_vlan_id }}`
-#      owning the gateway address `10.0.{{ sdn_gateway_vlan_id }}.1/24` exists via
+#      owning the gateway address `{{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.1/24` exists via
 #      a PERSISTENT `/etc/network/interfaces.d/` stanza + a GUARDED bring-up
 #      (survives a reboot — a bare `ip link` would not). (Req 1.1, FD.5)
 #   2. A SCOPED `pve-firewall` ALLOW rule (source `sdn_gateway_admin_source_cidr`
@@ -100,9 +100,9 @@
 # collapsing the per-VLAN ordering.
 - name: Attach the guarded gateway address to the SDN VNet bridge for VLAN {{ sdn_gateway_vlan_id }}  # noqa: no-handler
   ansible.builtin.command:
-    cmd: "ip addr add 10.0.{{ sdn_gateway_vlan_id }}.1/24 dev p{{ sdn_gateway_vlan_id }}"
+    cmd: "ip addr add {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.1/24 dev p{{ sdn_gateway_vlan_id }}"
   when: >-
-    ('10.0.' ~ sdn_gateway_vlan_id ~ '.1/24') not in
+    (sdn_gateway_platform_prefix ~ '.' ~ sdn_gateway_vlan_id ~ '.1/24') not in
     (sdn_gateway_bridge_addrs.stdout | default(''))
   register: sdn_gateway_addr_add
   changed_when: sdn_gateway_addr_add.rc == 0
@@ -121,7 +121,7 @@
   ansible.builtin.command:
     cmd: >-
       iptables -t nat -C POSTROUTING
-      -s 10.0.{{ sdn_gateway_vlan_id }}.0/24
+      -s {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.0/24
       ! -d {{ sdn_gateway_no_nat_dest_supernet }}
       -o {{ sdn_gateway_egress_interface }} -j MASQUERADE
   register: sdn_gateway_masq_check
@@ -133,7 +133,7 @@
   ansible.builtin.command:
     cmd: >-
       iptables -t nat -A POSTROUTING
-      -s 10.0.{{ sdn_gateway_vlan_id }}.0/24
+      -s {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.0/24
       ! -d {{ sdn_gateway_no_nat_dest_supernet }}
       -o {{ sdn_gateway_egress_interface }} -j MASQUERADE
   when:
@@ -177,7 +177,7 @@
       - "--action=ACCEPT"
       - "--proto=tcp"
       - "--source={{ sdn_gateway_admin_source_cidr }}"
-      - "--dest=10.0.{{ sdn_gateway_vlan_id }}.0/24"
+      - "--dest={{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.0/24"
       - "--dport={{ sdn_gateway_allowed_ports | join(',') }}"
       - "--comment={{ sdn_gateway_allow_comment }}"
   when: >-

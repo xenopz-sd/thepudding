@@ -26,14 +26,30 @@ from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cluster_env  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra" / "platform-foundation" / "scripts"))
+from netfoundation import derivation  # noqa: E402
 
-def gateway_address(vlan: int) -> str:
-    return f"10.0.{int(vlan)}.1"
+
+def gateway_address(vlan: int, platform_index: int) -> str:
+    return derivation.gateway_ip(int(vlan), platform_index)
 
 
-def evaluate(route: list[dict], vlan: int, proxmox_lan_ip: str) -> tuple[bool, str]:
-    """Judge one `ip -j route get` result for the VLAN's gateway address."""
-    gw = gateway_address(vlan)
+def overlapping_routes(covering: list[dict], proxmox_lan_ip: str) -> list[dict]:
+    """The routes of an `ip -j route show match <gw>` result that genuinely overlap the platform: every covering route except the
+    default route and a route through the Proxmox host. Only these can win over the platform's /16, so only these need a /24."""
+    return [r for r in covering if r.get("dst") not in (None, "default") and r.get("gateway") != proxmox_lan_ip]
+
+
+def evaluate(route: list[dict], vlan: int, proxmox_lan_ip: str, platform_index: int,
+             covering: list[dict] | None = None) -> tuple[bool, str]:
+    """Judge one `ip -j route get` result for the VLAN's gateway address.
+
+    ``covering`` is the `ip -j route show match <gw>` result. With it, a failure names an overlap (and the VLAN's /24) only when a
+    route other than the default and the Proxmox host's covers the address; otherwise it asks for the platform's /16. Without it
+    (``None``) the message is the one of earlier releases, which always assumed an overlap."""
+    gw = gateway_address(vlan, platform_index)
+    block = derivation.platform_block(platform_index)
+    subnet = derivation.subnet_cidr(int(vlan), platform_index)
     if not route:
         return False, f"no route to {gw} (VLAN {vlan})"
     r = route[0]
@@ -43,11 +59,25 @@ def evaluate(route: list[dict], vlan: int, proxmox_lan_ip: str) -> tuple[bool, s
     if via is None and src == gw:
         return True, f"VLAN {vlan}: control node is the Proxmox host ({gw} is local on {dev})"
     found = f"via {via} on {dev}" if via else f"directly on {dev}"
+    if covering is not None:
+        overlap = overlapping_routes(covering, proxmox_lan_ip)
+        if not overlap:
+            return False, (
+                f"VLAN {vlan}: traffic to {gw} goes {found}, not via the Proxmox host {proxmox_lan_ip}: this workstation has no "
+                f"route for the platform block {block}. Add it: `sudo ip route add {block} via {proxmox_lan_ip}` (WS-C64)."
+            )
+        names = ", ".join(f"{o['dst']} {'via ' + o['gateway'] + ' ' if o.get('gateway') else ''}on {o.get('dev', '?')}"
+                          for o in overlap)
+        return False, (
+            f"VLAN {vlan}: traffic to {gw} goes {found}, not via the Proxmox host {proxmox_lan_ip}. Another route ({names}) "
+            f"overlaps the platform range, so every guest on this VLAN would be unreachable. Disconnect it, or add a more "
+            f"specific route that wins over it: `sudo ip route add {subnet} via {proxmox_lan_ip}` (WS-C64)."
+        )
     return False, (
         f"VLAN {vlan}: traffic to {gw} goes {found}, not via the Proxmox host {proxmox_lan_ip}. "
-        f"Another route (often a VPN claiming 10.0.0.0/16) overlaps the platform range, so every guest on this "
+        f"Another route (often a VPN claiming {block}) overlaps the platform range, so every guest on this "
         f"VLAN would be unreachable. Disconnect it, or add a more specific route that wins over a /16: "
-        f"`sudo ip route add 10.0.{vlan}.0/24 via {proxmox_lan_ip}` (WS-C64)."
+        f"`sudo ip route add {subnet} via {proxmox_lan_ip}` (WS-C64)."
     )
 
 
@@ -74,6 +104,20 @@ def route_get(addr: str) -> list[dict]:
     return json.loads(out.stdout or "[]")
 
 
+def route_match(addr: str) -> list[dict]:
+    """Every route that covers ``addr`` (`ip -j route show match`), the default route included. ``[]`` when ip fails."""
+    out = subprocess.run(["ip", "-j", "route", "show", "match", addr], capture_output=True, text=True, check=False)
+    if out.returncode != 0:
+        return []
+    return json.loads(out.stdout or "[]")
+
+
+def check(vlan: int, proxmox_lan_ip: str, platform_index: int) -> tuple[bool, str]:
+    """The live check of one VLAN: the route the kernel picks and the routes that cover the gateway address."""
+    gw = gateway_address(vlan, platform_index)
+    return evaluate(route_get(gw), vlan, proxmox_lan_ip, platform_index, covering=route_match(gw))
+
+
 def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--env-file", required=True)
@@ -85,7 +129,12 @@ def _main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": False, "messages": ["cannot determine the Proxmox host LAN address: set "
                                                     "PROXMOX_HOST_LAN_IP in the cluster env file"]}))
         return 2
-    results = [evaluate(route_get(gateway_address(v)), v, lan) for v in (a.vlan or [20])]
+    try:
+        index = cluster_env.resolve_platform_index(env)
+    except cluster_env.ValidationError as exc:
+        print(json.dumps({"ok": False, "messages": [str(exc)]}))
+        return 2
+    results = [check(v, lan, index) for v in (a.vlan or [20])]
     ok = all(r[0] for r in results)
     print(json.dumps({"ok": ok, "messages": [m for _, m in results]}))
     return 0 if ok else 1

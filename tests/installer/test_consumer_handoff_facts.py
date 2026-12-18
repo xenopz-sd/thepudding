@@ -7,6 +7,7 @@ fixture back. The fixtures were generated from the example handoffs, so this che
 from __future__ import annotations
 import copy
 import json
+import re
 from pathlib import Path
 import pytest
 import consumer_handoff as ch
@@ -44,7 +45,8 @@ def record_for(name: str) -> dict:
             cap["secret_id_issued_at"], cap["secret_id_expires_at"] = issued["issued_at"], issued["expires_at"]
     if "object_storage" in blocks:
         cap["s3_host"] = blocks["object_storage"]["data"]["endpoints"]["internal"]["host"]
-    record: dict = {"slug": fx["slug"], "vlan_id": fx["vlan_id"], "environment": fx["environment"], "platform_domain": fx["platform_domain"],
+    record: dict = {"platform_index": 0,  # the run record always carries the index (AC-11); the fixtures are N = 0
+                    "slug": fx["slug"], "vlan_id": fx["vlan_id"], "environment": fx["environment"], "platform_domain": fx["platform_domain"],
                     "manifest": fx["manifest"], "effective": result.effective, "captured": cap, "first_run": True,
                     "exit_code": fx["run"]["exit_code"], "platform": fx["platform"]}
     if "workload" in blocks:
@@ -96,10 +98,10 @@ def test_the_built_artefact_validates(name):
 
 
 def failing_record(failed_step: str, phase: str = "bootstrap") -> dict:
-    """full-dronefleet with the steps of the facts file: everything before `failed_step` done, it failed, the rest not attempted."""
+    """full-acmefleet with the steps of the facts file: everything before `failed_step` done, it failed, the rest not attempted."""
     import consumer_apply_resources as car
 
-    record = record_for("full-dronefleet")
+    record = record_for("full-acmefleet")
     cat = car.load_catalogue()
     declared = ["database", "sso", "secrets", "object_storage", "workload", "expose"]
     steps = car.build_facts(cat, slug="dronefleet", vlan_id=100, declared=declared, recorded={}, failed_phase=None)["steps"]
@@ -153,7 +155,7 @@ def test_a_preflight_error_is_carried_by_one_section_and_the_rest_are_not_attemp
     import yaml
 
     excerpt = yaml.safe_load((EXAMPLES / "missing-platform-service.errors.yml").read_text(encoding="utf-8"))["expected"]["handoff_excerpt"]
-    record = record_for("full-dronefleet")
+    record = record_for("full-acmefleet")
     record["preflight_error"] = {"section": "object_storage", "error": excerpt["services"]["object_storage"]["error"]}
     record["exit_code"] = 4
     doc = ch.build(chf.assemble(record), "2026-01-01T00:00:00Z")
@@ -194,7 +196,7 @@ def test_write_builds_validates_writes_and_prints_the_banner_from_the_file(tmp_p
     import io
 
     out = tmp_path / "infra" / "projects" / "dronefleet" / "consumer-handoff.yml"
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(record_for("full-dronefleet"))))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(record_for("full-acmefleet"))))
     assert chf.main(["write", "--stdin", "--out", str(out), "--generated-at", "2026-01-01T00:00:00Z"]) == 0
     banner = capsys.readouterr().out.splitlines()
     import yaml
@@ -207,7 +209,7 @@ def test_write_builds_validates_writes_and_prints_the_banner_from_the_file(tmp_p
 def test_write_refuses_a_record_that_the_schema_rejects_and_writes_nothing(tmp_path, monkeypatch, capsys):  # HO-TOP-06
     import io
 
-    record = record_for("full-dronefleet")
+    record = record_for("full-acmefleet")
     record["slug"] = "Bad Slug"
     out = tmp_path / "consumer-handoff.yml"
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(record)))
@@ -218,7 +220,7 @@ def test_write_refuses_a_record_that_the_schema_rejects_and_writes_nothing(tmp_p
 
 
 def test_the_record_holds_no_secret_value():  # HO-SEC-04
-    text = json.dumps(record_for("full-dronefleet"))
+    text = json.dumps(record_for("full-acmefleet"))
     for forbidden in ('"client_secret": "', '"secret_id": "', "BEGIN ", "hvs."):
         assert forbidden not in text
 
@@ -229,7 +231,7 @@ def test_the_record_holds_no_secret_value():  # HO-SEC-04
 def test_platform_view_reproduces_the_example_platform_section():  # HO-PLT-01 to 03
     for name in NAMES:
         fx = fixture(name)
-        view = chf.platform_view(fx["platform_domain"], fx["environment"], {k: True for k in fx["platform"]}, False)
+        view = chf.platform_view(fx["platform_domain"], fx["environment"], {k: True for k in fx["platform"]}, False, platform_index=0)
         assert view == fx["platform"], name
 
 
@@ -238,7 +240,7 @@ def test_an_unanswering_service_is_unavailable_with_its_install_command_and_the_
 
     fx = fixture("minimal")
     view = chf.platform_view(fx["platform_domain"], "dev", {"pki": True, "reverse_proxy": True, "dns": False, "observability": None, "mail": True}, False,
-                             cluster_env_file="cluster.dev.env")
+                             cluster_env_file="cluster.dev.env", platform_index=0)
     assert view["dns"]["availability"] == "unavailable" and view["observability"]["availability"] == "unknown"
     graph = cc.load_graph()
     assert view["dns"]["remedy"]["command"] == cc.install_command(graph, "SVC-10", "cluster.dev.env", environment="dev")
@@ -249,7 +251,7 @@ def test_an_unanswering_service_is_unavailable_with_its_install_command_and_the_
 
 
 def test_a_published_root_gives_platform_ca_trust():  # HO-PLT-03
-    view = chf.platform_view("platform.example.test", "dev", {}, True)
+    view = chf.platform_view("platform.example.test", "dev", {}, True, platform_index=0)
     assert view["pki"]["data"]["trust_mode"] == "platform_ca" and view["pki"]["data"]["ca_bundle"]["guest_path"].endswith("platform-root-ca.crt")
     assert view["reverse_proxy"]["data"]["tls"] == "platform_ca" and view["pki"]["notes"] == []
 
@@ -287,20 +289,21 @@ def test_probes_are_bounded_read_only_tcp_connects_and_never_raise():  # HT-134,
 
         return Conn()
 
-    got = module.probe_platform("dev", False, timeout=2.5, connect=fake_connect)
+    got = module.probe_platform("dev", False, timeout=2.5, connect=fake_connect, platform_index=0)
     assert got == {"pki": True, "reverse_proxy": True, "dns": False, "observability": True, "mail": True}
     assert all(t == 2.5 for _a, t in calls) and len(calls) == 4
-    got = module.probe_platform("prod", False, connect=fake_connect)
+    got = module.probe_platform("prod", False, connect=fake_connect, platform_index=0)
     assert got["pki"] is None and got["mail"] is None
-    assert module.probe_platform("prod", True, connect=fake_connect)["pki"] is True
+    assert module.probe_platform("prod", True, connect=fake_connect, platform_index=0)["pki"] is True
 
 
 def test_the_probes_command_prints_json(capsys, monkeypatch):
     import consumer_handoff_facts as module
 
-    monkeypatch.setattr(module, "probe_platform", lambda env, root, timeout, endpoints=None: {"pki": True, "dns": False})
-    assert module.main(["probes", "--environment", "dev", "--timeout", "1"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"pki": True, "dns": False}
+    seen = {}
+    monkeypatch.setattr(module, "probe_platform", lambda env, root, timeout, endpoints=None, *, platform_index: seen.update(index=platform_index) or {"pki": True, "dns": False})
+    assert module.main(["probes", "--environment", "dev", "--timeout", "1", "--platform-index", "0"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"pki": True, "dns": False} and seen == {"index": 0}
 
 
 def test_a_missing_capture_fails_that_section_instead_of_guessing():  # HO-ERR-04
@@ -310,3 +313,28 @@ def test_a_missing_capture_fails_that_section_instead_of_guessing():  # HO-ERR-0
     assert ch.validate(doc) == []
     assert doc["services"]["database"]["status"] == "failed" and doc["services"]["database"]["error"]["code"] == "provision_failed"
     assert "endpoint" not in doc["services"]["database"]
+
+
+# --- The platform section names this platform's addresses (AC-11 of platform-address-plan: an N = 1 handoff named N = 0's) ---
+def test_an_n1_handoff_names_no_10_0_address():
+    record = record_for("full-acmefleet")
+    record.pop("platform", None)
+    record["platform_index"] = 1
+    record["platform_probes"] = {k: True for k in ("pki", "reverse_proxy", "dns", "observability", "mail")}
+    text = json.dumps(chf.assemble(record)["platform"])
+    assert re.search(r"(?<![\d.])10\.0\.(?!0\.0/8)\d", text) is None, text
+    assert "10.1.20.12" in text and "10.1.20.25" in text
+
+
+def test_a_record_without_the_index_is_platform_index_missing():
+    record = record_for("minimal")
+    record.pop("platform", None)
+    record.pop("platform_index")
+    with pytest.raises(ch.HandoffWriteError) as exc:
+        chf.assemble(record)
+    assert exc.value.reason == "platform_index_missing" and "import platform_address" in exc.value.detail
+
+
+def test_the_probes_command_has_no_default_index(capsys):
+    assert chf.main(["probes", "--environment", "dev", "--timeout", "1"]) == 3
+    assert capsys.readouterr().err.startswith("platform_index_missing:")

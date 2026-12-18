@@ -10,7 +10,7 @@
 #
 #   1. Bring the sub-interface down (guarded) and remove its persistent
 #      `/etc/network/interfaces.d/` stanza, so the host stops owning
-#      `10.0.{{ sdn_gateway_vlan_id }}.1/24`. (Req 6.3)
+#      `{{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.1/24`. (Req 6.3)
 #   2. Remove that VLAN's `pve-firewall` ALLOW rule, so no stale opening remains.
 #      (Req 2.6, 6.3, SEC.3)
 #
@@ -40,10 +40,10 @@
 # Runs only when .1 is still present (idempotent). A genuine failure surfaces.
 - name: Remove the guarded gateway address from the SDN VNet bridge for VLAN {{ sdn_gateway_vlan_id }}
   ansible.builtin.command:
-    cmd: "ip addr del 10.0.{{ sdn_gateway_vlan_id }}.1/24 dev p{{ sdn_gateway_vlan_id }}"
+    cmd: "ip addr del {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.1/24 dev p{{ sdn_gateway_vlan_id }}"
   when: >-
     sdn_gateway_teardown_addrs.rc == 0
-    and ('10.0.' ~ sdn_gateway_vlan_id ~ '.1/24') in
+    and (sdn_gateway_platform_prefix ~ '.' ~ sdn_gateway_vlan_id ~ '.1/24') in
     (sdn_gateway_teardown_addrs.stdout | default(''))
   register: sdn_gateway_addr_del
   changed_when: sdn_gateway_addr_del.rc == 0
@@ -57,7 +57,7 @@
   ansible.builtin.command:
     cmd: >-
       iptables -t nat -C POSTROUTING
-      -s 10.0.{{ sdn_gateway_vlan_id }}.0/24
+      -s {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.0/24
       ! -d {{ sdn_gateway_no_nat_dest_supernet }}
       -o {{ sdn_gateway_egress_interface }} -j MASQUERADE
   register: sdn_gateway_teardown_masq_check
@@ -69,7 +69,7 @@
   ansible.builtin.command:
     cmd: >-
       iptables -t nat -D POSTROUTING
-      -s 10.0.{{ sdn_gateway_vlan_id }}.0/24
+      -s {{ sdn_gateway_platform_prefix }}.{{ sdn_gateway_vlan_id }}.0/24
       ! -d {{ sdn_gateway_no_nat_dest_supernet }}
       -o {{ sdn_gateway_egress_interface }} -j MASQUERADE
   when: sdn_gateway_teardown_masq_check.rc == 0

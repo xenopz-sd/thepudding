@@ -17,7 +17,12 @@
 #
 # ansible_connection=local means Ansible runs tasks directly on the control
 # node without SSH — the orchestrator never SSHes anywhere itself.
+#
+# ansible_python_interpreter is the Python that runs ansible-playbook (the
+# platform's venv when started as ~/venv/devinfra/bin/ansible-playbook), not the
+# first python3 on PATH, which may be an unrelated project's virtualenv (F-TP-23).
 all:
   hosts:
     localhost:
       ansible_connection: local
+      ansible_python_interpreter: "{{ ansible_playbook_python }}"

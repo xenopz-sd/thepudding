@@ -1,4 +1,16 @@
 ---
+# The file of this address (defaults/main.yml: khr_known_hosts).
+- name: "known_hosts | The known_hosts file of {{ khr_host.ip }}"
+  ansible.builtin.set_fact:
+    khr_file: >-
+      {{ khr_known_hosts if (khr_known_hosts | length) > 0
+         else (ansible_env.HOME ~ '/.ssh/known_hosts.d/thepudding-' ~ khr_host.ip.split('.')[1]
+               if khr_host.ip is match('^10\.[0-9]+\.') else ansible_env.HOME ~ '/.ssh/known_hosts') }}
+- name: "known_hosts | Ensure the directory of {{ khr_file }} exists (0700)"
+  ansible.builtin.file:
+    path: "{{ khr_file | dirname }}"
+    state: directory
+    mode: "0700"
 # tasks/host.yml — known_hosts_refresh: one {ip, marker} entry.
 - name: "known_hosts | ssh-keyscan {{ khr_host.ip }} ({{ khr_timeout }}s timeout)"
   ansible.builtin.command:
@@ -10,7 +22,7 @@
     and (khr_scan.rc != 0 or (khr_scan.stdout | default('') | trim | length == 0))
 - name: "known_hosts | Read the recorded keys for {{ khr_host.ip }}"
   ansible.builtin.command:
-    argv: [ssh-keygen, -F, "{{ khr_host.ip }}", -f, "{{ khr_known_hosts }}"]
+    argv: [ssh-keygen, -F, "{{ khr_host.ip }}", -f, "{{ khr_file }}"]
   register: khr_known
   changed_when: false
   failed_when: false
@@ -26,7 +38,7 @@
   changed_when: false
 - name: "known_hosts | Purge the stale fingerprints for {{ khr_host.ip }} (only when the keys changed)"
   ansible.builtin.command:
-    argv: [ssh-keygen, -R, "{{ khr_host.ip }}", -f, "{{ khr_known_hosts }}"]
+    argv: [ssh-keygen, -R, "{{ khr_host.ip }}", -f, "{{ khr_file }}"]
   register: khr_purge
   changed_when: "'updated' in ((khr_purge.stdout | default('')) ~ (khr_purge.stderr | default('')))"
   failed_when: false
@@ -35,7 +47,7 @@
     - (khr_scanned_lines | length) > 0
 - name: "known_hosts | Write the current keys for {{ khr_host.ip }} (only when the keys changed)"
   ansible.builtin.blockinfile:
-    path: "{{ khr_known_hosts }}"
+    path: "{{ khr_file }}"
     create: true
     mode: "0600"
     marker: "{{ khr_host.marker }}"

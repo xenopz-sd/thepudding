@@ -29,9 +29,12 @@ Run:
 
 from __future__ import annotations
 
+import address_plan_ansible_snapshot as _aps  # platform-address-plan: render a default as a play does
+
 from pathlib import Path
 
 import yaml
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PG_TASKS = _REPO_ROOT / "ansible" / "roles" / "postgres-server" / "tasks" / "main.yml"
@@ -167,7 +170,7 @@ def test_consumer_openbao_addr_default_is_wired():
     """
     play_vars = _consumer_play_vars()
     assert "openbao_addr" in play_vars, "consumer play has no openbao_addr var"
-    assert play_vars["openbao_addr"] == "10.0.20.10", (
+    assert _aps.render_value(play_vars["openbao_addr"]) == "10.0.20.10", (
         "BUG: project-consumer-bootstrap.yml defaults openbao_addr to "
         f"{play_vars['openbao_addr']!r}, so a standard consumer bring-up is "
         "UNWIRED by default and the first run skips the credential write (setting "
@@ -246,13 +249,15 @@ def test_secret_handling_preserved():
         t = _find_task(tasks, name)
         assert t is not None, f"{name!r} not found"
         assert t.get("no_log") is True, f"PRESERVATION: {name!r} must keep no_log: true"
-        # BAO_TOKEN is passed via `docker exec -e BAO_TOKEN=...` (an env var to the
-        # container), threaded through the command argv list as an `-e` pair — the
-        # admin token value must never appear as a standalone positional argv.
-        body = yaml.safe_dump(t)
-        assert "BAO_TOKEN=" in body, (
-            f"PRESERVATION: {name!r} must carry the admin token in the command "
-            "environment (BAO_TOKEN=...), not on a bare argv."
+        # BAO_TOKEN is passed to `docker exec` by name (`-e BAO_TOKEN`), its value
+        # read from stdin by the `sh -c` prefix (token-not-on-argv): the admin token
+        # value never appears on an argv or in the task's `environment:`.
+        body = yaml.safe_dump(t["ansible.builtin.command"]["argv"])
+        assert "BAO_TOKEN=" not in body and "BAO_TOKEN" in body, (
+            f"PRESERVATION: {name!r} must pass -e BAO_TOKEN by name, never BAO_TOKEN=<value> on the argv."
+        )
+        assert secret_stdin.reads_from_stdin(t, "BAO_TOKEN", "OPENBAO_ADMIN_TOKEN"), (
+            f"PRESERVATION: {name!r} must read the admin token (openbao_token / OPENBAO_ADMIN_TOKEN) from stdin."
         )
 
     # The loud-skip assert, once present, must be no_log-safe: inspect only

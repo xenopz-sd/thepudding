@@ -22,6 +22,10 @@ infra/modules/**/.terraform.lock.hcl
 # Generated Ansible inventories — rendered by ansible/inventory/generate_inventory.py
 # from `terraform output -json`. Never hand-edited, never committed.
 ansible/inventory/*.generated.yml
+# The completion marker of a platform service install (install_marker role), beside its generated inventory.
+ansible/inventory/*.installed.json
+# The launcher's start marker of an install (service_adopt), beside the generated inventory.
+ansible/inventory/*.install-started.json
 
 # Local env / secrets (never commit)
 *.env

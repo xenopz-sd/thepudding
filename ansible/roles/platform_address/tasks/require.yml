@@ -1,0 +1,23 @@
+---
+# The platform index is set, or the run stops (fail closed; AC-11 of platform-address-plan: a play
+# without the index rendered the N = 0 addresses of another platform). Run at the end of this role and,
+# through the platform_address_required role (a meta dependency), before every role that builds a
+# platform address or passes the index on. Tagged always: it must run under --tags too.
+- name: "Platform address | Require the platform index (fail closed)"
+  ansible.builtin.assert:
+    that:
+      - platform_index is defined
+      - platform_net_prefix is defined
+      - (platform_index | string) is match('^[0-9]{1,3}$')
+      - (platform_index | int) <= 255
+      - platform_net_prefix == ('10.' ~ (platform_index | int))
+    fail_msg: >-
+      platform_index_unresolved: {{ platform_address_required_by | default('this play') }}
+      builds platform addresses 10.<N>.<vlan>.<host> but the platform index is not set
+      (platform_index={{ platform_index | default('undefined') }},
+      platform_net_prefix={{ platform_net_prefix | default('undefined') }}). Remedy: import the
+      platform_address role as the first task of the play (it reads PLATFORM_INDEX from cluster_env_file;
+      tag the import always when the play runs with --tags), or pass -e platform_index=N. Nothing was
+      rendered for another platform.
+    quiet: true
+  tags: [always]

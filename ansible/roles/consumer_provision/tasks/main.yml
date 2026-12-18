@@ -94,7 +94,19 @@
 
     - name: "Provisioning (network slice) | terraform init (local backend)"
       ansible.builtin.command:
-        argv: [terraform, init, -input=false, -reconfigure]
+        argv:
+          - sh
+          - -c
+          - >-
+            [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+            exec "$0" "$@"
+          - terraform
+          - init
+          - -input=false
+          - -reconfigure
+        stdin: |-
+          {{ (consumer_workload_tf_proxmox_api_token)
+             | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
       args:
         chdir: "{{ consumer_network_slice_tf_root }}"
       environment: "{{ consumer_workload_tf_env }}"
@@ -124,6 +136,11 @@
     - name: "Provisioning (network slice) | terraform init (GitLab HTTP backend, per-slug state)"
       ansible.builtin.command:
         argv:
+          - sh
+          - -c
+          - >-
+            [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+            exec "$0" "$@"
           - terraform
           - init
           - -input=false
@@ -136,6 +153,9 @@
           - -backend-config=lock_method=POST
           - -backend-config=unlock_method=DELETE
           - -backend-config=retry_wait_min=5
+        stdin: |-
+          {{ (consumer_workload_tf_proxmox_api_token)
+             | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
       args:
         chdir: "{{ consumer_network_slice_tf_root }}"
       environment: "{{ consumer_workload_tf_env }}"
@@ -152,11 +172,19 @@
     - name: "Provisioning (network slice) | terraform apply (create VNet p{{ consumer_vlan_id }})"
       ansible.builtin.command:
         argv:
+          - sh
+          - -c
+          - >-
+            [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+            exec "$0" "$@"
           - terraform
           - apply
           - -input=false
           - -auto-approve
           - "-var=project_slug={{ project_slug }}"
+        stdin: |-
+          {{ (consumer_workload_tf_proxmox_api_token)
+             | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
       args:
         chdir: "{{ consumer_network_slice_tf_root }}"
       environment: "{{ consumer_workload_tf_env }}"
@@ -268,6 +296,8 @@
       - -e
       - "cluster_env_file={{ cluster_env_file }}"
       - -e
+      - "platform_index={{ platform_index }}"
+      - -e
       - "project_slug={{ project_slug }}"
       - -e
       - "vlan_id={{ consumer_vlan_id }}"
@@ -342,12 +372,12 @@
   when: consumer_manifest.database is defined
 
 # --- known_hosts refresh for the DB guest IP (mirrors svc01/svc07_provision) --
-- name: "Provisioning | Compute the DB guest IP (cidrhost 10.0.<vlan>.0/24, +10)"
+- name: "Provisioning | Compute the DB guest IP (cidrhost {{ platform_net_prefix }}.<vlan>.0/24, +10)"
   ansible.builtin.set_fact:
     # Single-guest project VLAN -> host_index 0 -> .10 (the ledger value for the
-    # dronefleet DB). The authoritative IP is the SVC-01 root's output; this
+    # acmefleet DB). The authoritative IP is the SVC-01 root's output; this
     # mirror is used only for the known_hosts refresh below.
-    consumer_db_guest_ip: "10.0.{{ consumer_vlan_id }}.10"
+    consumer_db_guest_ip: "{{ platform_net_prefix }}.{{ consumer_vlan_id }}.10"
   changed_when: false
   when: consumer_manifest.database is defined
 
@@ -547,7 +577,19 @@
 
     - name: "Provisioning (workload) | terraform init (local backend)"
       ansible.builtin.command:
-        argv: [terraform, init, -input=false, -reconfigure]
+        argv:
+          - sh
+          - -c
+          - >-
+            [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+            exec "$0" "$@"
+          - terraform
+          - init
+          - -input=false
+          - -reconfigure
+        stdin: |-
+          {{ (consumer_workload_tf_proxmox_api_token)
+             | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
       args:
         chdir: "{{ consumer_workload_tf_root }}"
       environment: "{{ consumer_workload_tf_env }}"
@@ -559,6 +601,11 @@
     - name: "Provisioning (workload) | terraform init (GitLab HTTP backend, per-slug state)"
       ansible.builtin.command:
         argv:
+          - sh
+          - -c
+          - >-
+            [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+            exec "$0" "$@"
           - terraform
           - init
           - -input=false
@@ -567,10 +614,14 @@
           - "-backend-config=lock_address={{ consumer_workload_gitlab_state_address }}/lock"
           - "-backend-config=unlock_address={{ consumer_workload_gitlab_state_address }}/lock"
           - -backend-config=username=gitlab-ci-token
-          - "-backend-config=password={{ consumer_workload_ci_job_token }}"
+          - -backend-config=/dev/stdin
           - -backend-config=lock_method=POST
           - -backend-config=unlock_method=DELETE
           - -backend-config=retry_wait_min=5
+        stdin: |-
+          {{ (consumer_workload_tf_proxmox_api_token)
+             | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
+          password = {{ consumer_workload_ci_job_token | to_json }}
       args:
         chdir: "{{ consumer_workload_tf_root }}"
       environment: "{{ consumer_workload_tf_env }}"
@@ -605,7 +656,10 @@
     - name: "Provisioning (workload) | terraform apply (non-interactive, auto-approve)"
       ansible.builtin.command:
         argv: >-
-          {{ ['terraform', 'apply', '-input=false', '-auto-approve',
+          {{ ['sh', '-c',
+              '[ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; ' ~
+              'export TF_VAR_proxmox_api_token; exec "$0" "$@"'] + (
+             ['terraform', 'apply', '-input=false', '-auto-approve',
               '-var=project_slug=' ~ project_slug,
               '-var=workload_enabled=' ~ (consumer_workload_enabled | bool | string | lower),
               '-var=workload_count=' ~ (consumer_workload_count | int),
@@ -614,7 +668,10 @@
               '-var=workload_vmid=' ~ (consumer_workload_vmid | int),
               '-var=workload_template_file_id=' ~ consumer_workload_template_file_id,
               '-var=operator_ssh_public_keys=' ~ consumer_workload_ssh_keys_json,
-              '-var=workload_datastore_id=' ~ consumer_workload_resolved_datastore] }}
+              '-var=workload_datastore_id=' ~ consumer_workload_resolved_datastore]) }}
+        stdin: |-
+          {{ (consumer_workload_tf_proxmox_api_token)
+             | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
       args:
         chdir: "{{ consumer_workload_tf_root }}"
       environment: "{{ consumer_workload_tf_env }}"
@@ -667,9 +724,11 @@
     # host_index for the role_code=workload ledger row on this project VLAN is 1
     # (-> .11) per the committed ledger; the authoritative IP is the workload
     # root's output, this mirror is used only for the known_hosts refresh.
-    - name: "Provisioning (workload) | Compute the workload guest IP (cidrhost 10.0.<vlan>.0/24, +11)"
+    - name: >-
+        Provisioning (workload) | Compute the workload guest IP
+        (cidrhost {{ platform_net_prefix }}.<vlan>.0/24, +11)
       ansible.builtin.set_fact:
-        consumer_workload_guest_ip: "10.0.{{ consumer_vlan_id }}.11"
+        consumer_workload_guest_ip: "{{ platform_net_prefix }}.{{ consumer_vlan_id }}.11"
       changed_when: false
 
     - name: "Provisioning (workload) | Ensure ~/.ssh exists (0700)"
@@ -741,7 +800,8 @@
           probe tcp/{{ consumer_expose_l3_probe_port }}) on project VLAN
           {{ consumer_vlan_id }}. The project VLAN's host L3 gateway/NAT is unmet —
           this is owned by fix-sdn-gateway-project-vlan-noop (the §3 fix): ensure
-          the gateway serves VLAN {{ consumer_vlan_id }} (10.0.{{ consumer_vlan_id }}.1
+          the gateway serves VLAN {{ consumer_vlan_id }}
+          ({{ platform_net_prefix }}.{{ consumer_vlan_id }}.1
           bound on p{{ consumer_vlan_id }}), then re-run. The published route would
           otherwise be silently broken (healthy infra-side but unreachable).
         success_msg: "Traefik can reach the workload backend on the project VLAN."

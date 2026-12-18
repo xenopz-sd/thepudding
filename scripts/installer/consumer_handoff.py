@@ -288,7 +288,7 @@ HEADER_LINES = (
 
 
 class HandoffWriteError(Exception):
-    """The file was not written. ``reason`` is ``schema`` or ``io`` (error ``handoff_write_failed``)."""
+    """The file was not written. ``reason`` is ``schema``, ``io`` or ``platform_index_missing`` (error ``handoff_write_failed``)."""
 
     def __init__(self, reason: str, detail: str):
         super().__init__(f"handoff_write_failed ({reason}): {detail}")

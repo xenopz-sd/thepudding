@@ -18,10 +18,14 @@
 - name: "ZITADEL-org | USERMGR — Read the stored user-manager PAT presence from OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN=' ~ zop_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           zop_openbao_primary_container_name, zop_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (zop_openbao_tls_skip_verify | bool) else [])
-         + ['-field=' ~ zop_openbao_usermgr_token_field, zop_openbao_usermgr_secret_path] }}
+         + ['-field=' ~ zop_openbao_usermgr_token_field, zop_openbao_usermgr_secret_path]) }}
+    stdin: |-
+      {{ (zop_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ zop_openbao_cli_host }}"
   vars:
     ansible_connection: ssh
@@ -34,14 +38,20 @@
 - name: "ZITADEL-org | USERMGR — Mint/converge the per-org ORG_USER_MANAGER machine user (idempotent, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ [zop_venv_python, zop_usermgr_helper,
+      {{ ['sh', '-c',
+          '[ -t 0 ] && exec </dev/null; IFS= read -r ZITADEL_PROVISION_TOKEN; export ZITADEL_PROVISION_TOKEN; ' ~
+          'exec "$0" "$@"'] + (
+         [zop_venv_python, zop_usermgr_helper,
           '--base-url', zop_base_url]
          + zop_usermgr_insecure_arg
          + ['mint-usermgr',
             '--org', zop_org_name,
             '--user', zop_usermgr_name,
             '--pat-days', (zop_usermgr_pat_days | string)]
-         + zop_usermgr_have_secret_arg }}
+         + zop_usermgr_have_secret_arg) }}
+    stdin: |-
+      {{ (zop_provision_token)
+         | default(undef('secret_missing: ZITADEL_PROVISION_TOKEN is empty'), true) }}
   args:
     chdir: "{{ zop_repo_root }}"
   vars:
@@ -52,8 +62,6 @@
          if ((zop_usermgr_stored.rc | default(1)) == 0
              and (zop_usermgr_stored.stdout | default('') | trim | length) > 0)
          else [] }}
-  environment:
-    ZITADEL_PROVISION_TOKEN: "{{ zop_provision_token }}"
   register: zop_usermgr_run
   changed_when: >-
     (zop_usermgr_run.stdout | default('{}') | from_json).created | default(false)
@@ -72,7 +80,8 @@
 - name: "ZITADEL-org | USERMGR — Persist the PAT to the project's OpenBao path (only when newly minted, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN=' ~ zop_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           zop_openbao_primary_container_name, zop_openbao_bao_bin, 'kv', 'put']
          + (['-tls-skip-verify'] if (zop_openbao_tls_skip_verify | bool) else [])
          + [zop_openbao_usermgr_secret_path,
@@ -81,7 +90,10 @@
             'user_id=' ~ zop_usermgr_user_id,
             'user_name=' ~ zop_usermgr_name,
             'role=ORG_USER_MANAGER',
-            'expires=' ~ zop_usermgr_expires] }}
+            'expires=' ~ zop_usermgr_expires]) }}
+    stdin: |-
+      {{ (zop_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ zop_openbao_cli_host }}"
   vars:
     ansible_connection: ssh
@@ -94,10 +106,14 @@
 - name: "ZITADEL-org | USERMGR — Read back the stored PAT (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN=' ~ zop_bao_token,
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ zop_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           zop_openbao_primary_container_name, zop_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (zop_openbao_tls_skip_verify | bool) else [])
-         + ['-field=' ~ zop_openbao_usermgr_token_field, zop_openbao_usermgr_secret_path] }}
+         + ['-field=' ~ zop_openbao_usermgr_token_field, zop_openbao_usermgr_secret_path]) }}
+    stdin: |-
+      {{ (zop_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ zop_openbao_cli_host }}"
   vars:
     ansible_connection: ssh

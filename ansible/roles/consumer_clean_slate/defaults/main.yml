@@ -100,14 +100,17 @@ consumer_cs_object_storage_teardown_strict: true
 # The control-node directory the AppRole files are delivered to (the same path consumer_bootstrap uses).
 consumer_cs_creds_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.openbao-workload/{{ project_slug }}"
 # The OpenBao primary and container that the bridged-record removal reaches over SSH (as consumer_bootstrap does).
-consumer_cs_openbao_primary_host: "10.0.20.10"
+# From the controller's facts explicitly, as consumer_bootstrap's consumer_openbao_primary_host:
+# the composed teardowns and the bridge removal use it as a delegation target, and delegated
+# connection vars cannot see the play host's facts.
+consumer_cs_openbao_primary_host: "{{ hostvars['localhost'].platform_net_prefix }}.20.10"
 consumer_cs_bridge_container: openbao-openbao-1
 consumer_cs_bridge_connection: ssh
 # The same dev TLS opt-in as consumer_bootstrap (OPENBAO_TLS_SELF_SIGNED in the cluster env file).
 consumer_cs_tls_optin_regex: >-
   (?im)^[ ]*(export[ ]+)?OPENBAO_TLS_SELF_SIGNED[ ]*=[^a-z0-9#\n]*(true|1|yes)[^a-z0-9#\n]*(#.*)?$
 # The Traefik guest the route fragment is removed from (as consumer_provision and consumer_expose address it).
-consumer_cs_traefik_guest_host: "10.0.20.12"
+consumer_cs_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 # How the route removal reaches the Traefik guest. This role runs in the localhost play, so the connection
 # is named (an inherited `local` removed the fragment on the control node instead, live E2E L1 finding).
 # The offline tests set `local`.
@@ -116,3 +119,45 @@ consumer_cs_traefik_connection: ssh
 # halts the reset); false downgrades a failure to a WARN.
 consumer_cs_org_teardown_strict: true
 consumer_cs_openbao_teardown_strict: true
+# "Not there" is already removed (AC-12 run 1, 2026-12-15). OpenBao answers a delete below an auth method that was
+# never enabled with `Code: 404 ... no handler for route`, and a read or patch of an absent record with
+# `No value found at`; Proxmox answers a guest or bridge with `does not exist`. A teardown after an apply that
+# stopped early must not fail on those. Any other error (403, a sealed or unreachable OpenBao, a missing container)
+# stays a failure in strict mode. The same pattern is in every role that tears down; a test compares them and
+# checks it against the messages measured on a real OpenBao.
+consumer_cs_teardown_absent_pattern: '(?i)no handler for route|code: 404|no value found at|does not exist'
+# The TCP port teardown_scope.py probes on a partially installed service's guests (SSH); tests point it at a local
+# listener.
+consumer_cs_scope_ssh_port: 22
+# Removes every record under the project's own KV tree `secret/proj-<slug>/`, all versions (`kv metadata
+# delete`), however it got there: apply writes `postgres`, `garage`, `zitadel/usermgr` and `zitadel/oidc/<app>`,
+# and the notes example's deploy writes `first-user` (`--generate-password`), which nothing else removed (AC-12
+# run 6). Runs inside the OpenBao container
+# (`sh -c <script> purge <root> [-tls-skip-verify]`). Exact tree only: the root must be exactly `secret/proj-<slug>`
+# (`kv list` of it lists `proj-<slug>/` and never `proj-<slug>2/`), and a `secret/proj-shared-*` root is refused. An
+# absent tree is success; any other error stops it. Prints the deleted paths (names, never values). The calls inside the
+# `while read` loop get </dev/null, so no child can eat the remaining keys from the loop's pipe.
+consumer_cs_project_tree_purge_script: |-
+  set -u
+  root="$1"; tls="${2:-}"
+  case "$root" in
+    secret/proj-shared|secret/proj-shared-*) echo "refused: $root is a shared platform tree" >&2; exit 3 ;;
+    secret/proj-*/*|secret/proj-) echo "refused: $root is not exactly secret/proj-<slug>" >&2; exit 3 ;;
+    secret/proj-*) ;;
+    *) echo "refused: $root is not a project tree" >&2; exit 3 ;;
+  esac
+  purge() {
+    out=$(bao kv list $tls "$1" 2>&1); rc=$?
+    if [ "$rc" -ne 0 ]; then
+      case "$out" in *"No value found at"*) return 0 ;; esac
+      printf '%s\n' "$out" >&2; return 1
+    fi
+    printf '%s\n' "$out" | tail -n +3 | while IFS= read -r key; do
+      [ -n "$key" ] || continue
+      case "$key" in
+        */) ( purge "$1/${key%/}" </dev/null ) || exit 1 ;;
+        *) bao kv metadata delete $tls "$1/$key" </dev/null >/dev/null || exit 1; echo "deleted $1/$key" ;;
+      esac
+    done
+  }
+  purge "$root"

@@ -84,8 +84,11 @@ class TestFlagsOffByDefault:
         )
 
     def test_primary_and_unsealer_ips_declared(self):
-        assert self.defaults["sdn_gateway_openbao_primary_ip"] == "10.0.20.10"
-        assert self.defaults["sdn_gateway_openbao_unsealer_ip"] == "10.0.20.11"
+        # platform-address-plan R8: 10.<N>.20.10 / .11 from the platform prefix; the rendered N = 0 values
+        # 10.0.20.10 / 10.0.20.11 are pinned by the render golden (tests/installer/test_address_plan_ansible.py).
+        assert self.defaults["sdn_gateway_openbao_primary_ip"] == "{{ sdn_gateway_platform_prefix }}.20.10"
+        assert self.defaults["sdn_gateway_openbao_unsealer_ip"] == "{{ sdn_gateway_platform_prefix }}.20.11"
+        assert self.defaults["sdn_gateway_platform_prefix"] == "{{ platform_net_prefix }}"
         assert int(self.defaults["sdn_gateway_openbao_unsealer_seal_port"]) == 8200
 
     def test_node_and_vmid_default_empty_not_hardcoded(self):

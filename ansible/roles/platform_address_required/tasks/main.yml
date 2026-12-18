@@ -1,0 +1,8 @@
+---
+# A meta dependency of every role that uses platform_index or platform_net_prefix: the role stops with
+# platform_index_unresolved when the play did not import platform_address first (fail closed).
+- name: "Platform address | Require the platform index before this role"
+  ansible.builtin.import_role:
+    name: platform_address
+    tasks_from: require
+  tags: [always]

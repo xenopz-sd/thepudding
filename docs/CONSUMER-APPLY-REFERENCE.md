@@ -84,9 +84,34 @@ install platform services. Every result states it as `registration_mode`. The de
 
 1. The platform prerequisites, when `PROXMOX_API_TOKEN` is absent or the cluster has no VNet `p20`: `platform-bootstrap.yml` with
    `bootstrap_scope=all`, the PVE identity only when the token is absent (minted with `pveum` over root SSH, no admin password; a token of that id that exists on the host is rotated), and
-   one `10.0.0.0/16` workstation route via the Proxmox host (added when `sudo` works without a password, or asked for in a terminal).
-2. The workstation route to VLAN 20 and to the project VLAN: missing and not addable gives exit 2 `workstation_route_missing` with the
-   `sudo ip route add` command to run once.
+   before them, the workstation's SSH identity pin (`Host 10.<N>.*` in `~/.ssh/config`, no sudo; a manual block with that pattern is
+   replaced in place and reported). **Apply never asks for a password**, in any mode: `--format json`, `--no-prompt` and
+   `PUDDING_NONINTERACTIVE=1` are accepted as before and change nothing any more. The install playbooks get stdin from `/dev/null`.
+2. The workstation route `10.<N>.0.0/16` via the Proxmox host (a VPN that genuinely overlaps: the VLAN's `/24`), added by
+   `scripts/installer/workstation_network.py` through the least-privileged path the workstation offers:
+   - `nm`: NetworkManager manages the interface toward the host and allows `settings.modify.system` and `network-control` without a
+     password: the route is added to the active profile and applied with `nmcli device reapply`. No sudo; persistent.
+     `nmcli device reapply` returns before NetworkManager has applied the route (it restarts DHCP first), so apply then waits, at
+     most 30 s, until the device's `IP4.ROUTE` lists the route and `ip route get 10.<N>.20.1` goes via the Proxmox host. The route
+     report says `applied` and `waited_seconds`. If NetworkManager does not apply it in time, apply stops with exit 2
+     `workstation_route_not_applied`: the description names the stage (NM did not list the route, or the kernel still prefers
+     another route), and `remedy.command` holds read-only diagnosis commands (`nmcli -g IP4.ROUTE device show <dev>`,
+     `ip route show`, `ip route get`, `journalctl -u NetworkManager`). The route stays in the profile; run apply again.
+   - `helper`: the root-owned workstation helper is installed (the one-time setup below): `sudo -n` of that helper alone adds the route.
+     Not persistent: after a reboot, apply adds it again.
+   - `announced`: neither: nothing that needs a privilege is changed, and apply stops with exit 2 `workstation_route_missing`, the
+     one-time setup as `remedy.command` (`sudo python3 <clone>/scripts/installer/workstation_setup.py install`, once per workstation,
+     with your sudo password) and `context.workstation_steps: "route: announced"`.
+   The result's `workstation` object says what happened: `route` (`path`, `target`, `via`, `changed`, `persistent`, `reason`, `manual`:
+   the same route as one manual command, `command` when announced), `ssh_pin` (`written`, `replaced_manual_block`) and `warnings`
+   (`ssh_pin_shadowed`: an earlier block sets another identity for these hosts; `ssh_pin_skipped`: no `PROXMOX_SSH_PUBLIC_KEY_FILE`).
+   **The one-time setup** installs the helper at `/usr/local/libexec/thepudding/workstation-helper` (root-owned, in a root-owned
+   directory) and one sudoers rule for exactly that path (`/etc/sudoers.d/thepudding-workstation`, checked with `visudo -cf`). The
+   helper validates every argument (the index 0 to 255, a next hop on a directly connected network outside the platform's block) and
+   builds the route itself. **Trade-off:** any process of your user can then, without a password, add or remove the platform routes via
+   a directly connected host, and nothing else. Undo: `sudo python3 scripts/installer/workstation_setup.py remove`.
+   `workstation_network.py apply|status|undo --cluster-env <file> [--format json]` does the same for an operator; `undo` removes this
+   platform's route (by the path it was added with) and SSH block, never another platform's.
 3. The local registration and the VLAN check.
 4. Every missing service of the closure, plus DNS (SVC-10) and PKI (SVC-08) when the manifest declares `expose` or `sso`, and SVC-09
    for `sso`, in the proven order (prerequisites, SVC-07, SVC-10, SVC-08, SVC-09, SVC-06, SVC-03). After SVC-08, the installed
@@ -97,8 +122,16 @@ Each install has a time limit (`--install-timeout`, default 2700 s); on expiry t
 timed-out install exits 5 with `context.reason: install_failed` or `install_timeout` and `context.service`; the apply playbook does not
 run, and the same command resumes (installed services are skipped by their evidence: the generated inventory in this clone, or the
 API token and VNet `p20` for the prerequisites). A command that holds a placeholder (`<address>` for SVC-09 in `acc` and `prod`) is
-never run: exit 4 with that command. The result lists every install in `installs` (`service`, `command`, `outcome`, `seconds`), and
-`registration` gains `registered_locally` and `paths`. `plan` in local mode adds `local.registration` and `local.installs`, read-only.
+never run: exit 4 with that command. The result lists every install in `installs` (`service`, `command`, `outcome`, `seconds`; a re-run of an installed service that
+another install asks for, such as SVC-07 after SVC-08, also has `rerun_after`), and
+`registration` gains `registered_locally` and `paths`. **The workstation's DNS** (when the manifest needs SVC-10 and it is
+installed): this platform's own `/etc/thepudding/dnsmasq.d/thepudding-<N>.conf` (`server=/<platform-domain>/10.<N>.20.25`) and, only after the
+local forwarder on `127.0.0.153` answers for the platform, `/etc/systemd/resolved.conf.d/thepudding-<N>.conf` (`DNS=127.0.0.153`,
+`Domains=~<platform-domain>`), both through the helper; `workstation.dns` reports `path` (`helper` or `announced`), `files`,
+`changed`, `forwarder` and `reason`. Without the one-time setup it stops with exit 2 `workstation_dns_missing`, the setup as
+`remedy.command`, and `workstation_steps` lists the same step (`step: dns`, `command`, `path`, `description`). `workstation.warnings`
+names a foreign global DNS drop-in (`workstation_dns_conflict`; resolved may send this platform's domain there) and an earlier
+release's own drop-in with its removal command (`workstation_dns_legacy_file`). `plan` in local mode adds `local.registration` and `local.installs`, read-only.
 
 ## Actions
 
@@ -119,7 +152,7 @@ There is no `-e` flag, no environment override and no policy-path override on an
 # <launcher> is: ~/venv/devinfra/bin/python scripts/installer/consumer_apply.py
 <launcher> plan   --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json
 <launcher> apply  --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--lock-timeout 900] \
-                  [--install-missing [--install-timeout 2700]]   # --install-missing: local mode only
+                  [--install-missing [--install-timeout 2700]] [--no-prompt]   # --install-missing: local mode only
 <launcher> status --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--update-handoff]
 <launcher> register --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> [--wait 1800]
 <launcher> refresh-credential --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file>
@@ -162,13 +195,13 @@ Codes 0 to 3 keep the meaning they have in the validator. The `outcome` string i
 |---|---|---|---|---|---|
 | 0 | `succeeded` | Every declared block is `created`, `reused` or `pending`. A `pending` section does not fail a run. | possibly | yes (`apply`) | all, `deploy` |
 | 1 | `invalid_manifest` | At least one non-policy validation error. | no | no | all |
-| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `platform_domain_missing`, `slug_path_mismatch`, `manifest_source_conflict`, `manifest_path_unsupported`, `policy_unavailable`, an unknown environment name. Local mode: `vlan_in_use`, `workstation_route_missing`. `deploy`: its preconditions (see [`deploy`](#deploy)). | no | no | all, `deploy` |
+| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `workstation_route_not_applied` (NetworkManager did not apply the route within 30 s), `platform_domain_missing`, `platform_index_mismatch` (the installed platform's shared-services subnet is not `10.<N>.20.0/24` for the cluster env file's `PLATFORM_INDEX`: set the index the platform was installed with; changing it is a reinstall), `slug_path_mismatch`, `manifest_source_conflict`, `manifest_path_unsupported`, `policy_unavailable`, an unknown environment name. Local mode: `vlan_in_use`, `registry_unreadable` (the clone's `projects.yaml` or `host-indices.yaml` cannot be read as the registry; nothing is written), `workstation_route_missing`, `workstation_dns_missing` (`auth.<domain>` does not resolve, or resolves elsewhere, on this workstation while ZITADEL answers through the platform's ingress; the remedy is the platform's DNS step, `context.workstation_steps` is `dns`). `deploy`: its preconditions (see [`deploy`](#deploy)). | no | no | all, `deploy` |
 | 3 | `policy_denied` | Every validation error is policy-class, or a `register` request is denied by the registration gate. | no | no | all |
 | 4 | `missing_platform_service` | A platform service in the closure is not installed. | no | **yes** | `apply`, `plan` |
 | 5 | `run_failed` | A step failed after mutation could have started. `result.status` is `partial` or `failed`. A host lost over SSH ends the play without its rescue: then there is no new handoff and the error carries `context.reason: host_unreachable`. A failed `--install-missing` install: `context.reason: install_failed` or `install_timeout`. | possibly | **yes** | `apply`, `refresh-credential`, `deploy` |
 | 6 | `lock_held` | The lock was not obtained (`lock_held` or `lock_timeout`). | no | no | `apply`, `refresh-credential`, `register`, `deploy` |
 | 7 | `slug_not_registered` | The slug is absent from the registry, or `decommissioned`. | no | no | `apply`, `plan`, `status`, `refresh-credential` |
-| 8 | `platform_service_unreachable` | A platform service is installed but a bounded probe failed. `retryable: true`. | no | **yes** | `apply`, `plan` |
+| 8 | `platform_service_unreachable` | A platform service is installed but a bounded probe failed. `retryable: true`. Also `platform_service_unadoptable`: a service installed without a completion marker fails its health check (see the completion marker above). Also `platform_index_unverified`: the API token is set but the installed platform's shared-services subnet (p20) cannot be read, so its index cannot be checked; apply changes nothing (`plan` and `status` report it as a warning). | no | **yes** | `apply`, `plan` |
 | 9 | `internal_error` | The launcher or the playbook ended without a readable result, or the result failed its own schema. | unknown | best effort | all |
 | 10 | `registration_pending` | `register --wait` ended before the merge request merged, or the checkout is not current. | no (the request exists) | no | `register` |
 
@@ -199,6 +232,41 @@ With `--format json` the launcher writes exactly one JSON document to stdout and
 `code`, `message`, `retryable`, `remedy` and `context`, as in the [handoff error object](CONSUMER-HANDOFF-REFERENCE.md#error-object).
 `plan` and `status` use the envelope in the [manifest-v2 design](../.kiro/specs/manifest-v2-contract/design.md): `changes[]` with `{block, resource, action, destructive, path}` and `orphaned[]`
 for `plan`, `blocks[]` with `{block, state, detail}` for `status`.
+
+Both also carry `platform` when the cluster's API can be read (not on a bare host): facts about the platform itself, read from the cluster.
+`platform.isolation` is the standing cross-project DROP rule of the host firewall, with `state` `update` (its coverage differs from every project VLAN,
+100 to 254; the next apply updates it in place), `none`, `absent` or `unknown` (the rules could not be read), and the `current` and `desired` CIDR lists.
+`update` comes with the warning `isolation_rule_update`. On a platform installed by an earlier release the rule covered VLANs 64 to 127 only, so `plan`
+shows `update` once. The text format prints a `PLATFORM isolation <state>: <current> -> <desired>` line.
+
+A platform service counts as installed only when its bootstrap finished: the last step of every service bootstrap writes a completion marker
+`ansible/inventory/<service>.installed.json` beside the generated inventory (the clean-slate removes both). The launcher writes a start
+marker `<service>.install-started.json` right before it runs an install. A generated inventory without the completion marker is either:
+- **partial** (the start marker exists: an install of this clone stopped): `plan` and `status` warn with `platform_service_partial`, the apply
+  preflight counts it as missing, and `apply --install-missing` runs its bootstrap again on the existing guests;
+- **legacy** (no start marker: an earlier release's install, or one by hand): `plan` and `status` warn with `platform_service_legacy`, and
+  `apply` adopts it: it runs the service's read-only health checks and writes the completion marker without a bootstrap (`adoption.adopted`).
+  A service that fails a check is listed in `adoption.unadoptable` and never reinstalled automatically; when the manifest needs it, apply stops
+  with `platform_service_unadoptable` (exit 8) and its bootstrap command as the operator remedy.
+
+**Adoption preview.** `plan` runs the same health checks first and writes nothing: `adoption_preview.services` lists each such service with
+its `decision` (`adopt`, `unadoptable` with the failed check as `reason`, or `reinstall` for a partial install, which is not health-checked),
+`needed` (the manifest needs it) and `blocks_apply` (unadoptable and needed: apply would stop on it). A blocking one is also the warning
+`platform_service_unadoptable`, with the bootstrap command in its `context.command`. The text output prints one `ADOPTION <service>
+<decision>` line each. The checks are read-only and bounded (10-second connect and request timeouts); `plan`'s exit code does not change.
+Before upgrading an installed platform: run `plan`, back the guests up, then run `apply` (CHANGELOG, upgrade notes).
+
+`status` also carries `platform.address_plan` (platform-address-plan R14): `index`, `block` (`10.<N>.0.0/16`), `duplicate_gateway` and `macs`.
+Over root SSH on the Proxmox host (the env file's host and key, `BatchMode`), read-only, it lists the host's own MACs and sends three ARP
+requests on `p20` from and to the gateway `10.<N>.20.1` (`arping -c 3 -w 3 -I p20 -s 10.<N>.20.1 10.<N>.20.1`, not `-D`). `none`: only the
+host's own interfaces answered. `found`: another MAC answered (listed in `macs`), with the warning `address_plan_collision`, most likely
+another platform with the same `PLATFORM_INDEX` on a shared VLAN 20. `unknown` with a `reason`: no `arping` on the host (package
+`iputils-arping`), no `p20`, or SSH failed. The check never changes the exit code. `plan` does not run it.
+
+Before anything else, `plan`, `status` and `apply` compare the installed platform's shared-services subnet (`GET
+/cluster/sdn/vnets/p20/subnets`) with `10.<N>.20.0/24` for the env file's `PLATFORM_INDEX`: a different subnet stops them with
+`platform_index_mismatch` (exit 2); a subnet that cannot be read although the API token is set stops `apply` with
+`platform_index_unverified` (exit 8, retryable) and is a warning in `plan` and `status`. No token or no `p20` is a fresh platform.
 
 ### Error codes added by apply
 

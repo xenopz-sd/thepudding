@@ -212,7 +212,7 @@ def test_validation_is_offline_and_writes_nothing(tmp_path, monkeypatch):  # MT-
     work = tmp_path / "work"
     work.mkdir()
     manifest = work / "m.yml"
-    manifest.write_text((EXAMPLES / "full-dronefleet.yml").read_text(encoding="utf-8"), encoding="utf-8")
+    manifest.write_text((EXAMPLES / "full-acmefleet.yml").read_text(encoding="utf-8"), encoding="utf-8")
     before = sorted(p.name for p in work.rglob("*"))
     work.chmod(0o555)
     try:
@@ -225,7 +225,7 @@ def test_validation_is_offline_and_writes_nothing(tmp_path, monkeypatch):  # MT-
 def test_validation_time_guard():  # MT-98 (the sibling-scan variant arrives with the policy slice)
     import time
 
-    text = (EXAMPLES / "full-dronefleet.yml").read_text(encoding="utf-8")
+    text = (EXAMPLES / "full-acmefleet.yml").read_text(encoding="utf-8")
     start = time.monotonic()
     for _ in range(20):
         assert cm.validate_text(text).valid

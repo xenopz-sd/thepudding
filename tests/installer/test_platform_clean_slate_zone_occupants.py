@@ -22,6 +22,7 @@ import yaml
 pytest.importorskip("ansible")
 from ansible.parsing.dataloader import DataLoader  # noqa: E402
 from ansible.template import Templar, trust_as_template  # noqa: E402
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO = Path(__file__).resolve().parents[2]
 _ROLE = _REPO / "ansible/roles/platform_clean_slate"
@@ -306,7 +307,9 @@ def test_the_existing_destroy_and_gates_are_unchanged():
               "Clean-Slate | Halt-before-fabric — assert every discovered service reached empty (Req 2.4)"):
         assert n in names
     destroy = _by(_tasks(_MAIN), "terraform destroy (platform-foundation SDN fabric, scoped)")
-    assert destroy["ansible.builtin.command"]["argv"] == ["terraform", "destroy", "-input=false", "-auto-approve"]
+    # The Proxmox token reaches terraform on stdin (token-not-on-argv); the command it wraps is unchanged.
+    assert secret_stdin.inner_argv(destroy) == ["terraform", "destroy", "-input=false", "-auto-approve"]
+    assert secret_stdin.stdin_value(destroy, "TF_VAR_proxmox_api_token") == "{{ platform_clean_slate_tf_proxmox_api_token }}"
 
 
 # --------------------------------------------------------------------------- #

@@ -43,8 +43,8 @@ locals {
   # The /24 CIDR whose third octet IS the VLAN ID (reversible by inspection);
   # the gateway is always the .1 host of that subnet.
   # ------------------------------------------------------------------------
-  subnet_cidr = "10.0.${var.vlan_id}.0/24"
-  gateway     = cidrhost(local.subnet_cidr, 1) # = 10.0.<vlan_id>.1
+  subnet_cidr = "10.${var.platform_index}.${var.vlan_id}.0/24"
+  gateway     = cidrhost(local.subnet_cidr, 1) # = 10.<platform_index>.<vlan_id>.1
 
   # ------------------------------------------------------------------------
   # Host IPv4 (Requirement 2.3, NET-00 §3).
@@ -90,7 +90,11 @@ locals {
   # list wrapping the value.
   # ------------------------------------------------------------------------
   proxmox_tag = "proj-${var.project_slug}-${var.service_name}"
-  tags        = [local.proxmox_tag]
+  # The platform tag `thepudding-n<N>`: every guest this platform creates carries it, so the platform's teardown can
+  # count its guests on the host without knowing which services were installed (the empty-platform check). Proxmox
+  # returns tags sorted; "proj-…" sorts before "thepudding-…", so the list order matches and plans stay clean.
+  platform_tag = "thepudding-n${var.platform_index}"
+  tags         = [local.proxmox_tag, local.platform_tag]
 
   # ------------------------------------------------------------------------
   # Cloud-init ip_config structure (Requirement 2.5, NET-00 §3).

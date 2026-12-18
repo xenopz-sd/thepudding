@@ -120,10 +120,11 @@ from consumer_derivation import (  # noqa: E402
     network_slice_state_name,
 )
 from consumer_registry import resolve_vlan_id_from_file  # noqa: E402
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _VENV_PYTHON = str(Path.home() / "venv" / "devinfra" / "bin" / "python")
-_ANSIBLE_PLAYBOOK = str(Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook")
+_ANSIBLE_PLAYBOOK = str(ansible_bin.path())
 _ORCHESTRATOR = "ansible/playbooks/project-consumer-bootstrap.yml"
 _LOCALHOST_INV = "ansible/inventory/localhost.yml"
 
@@ -381,7 +382,7 @@ class TestFirstPerProjectSvc01BringUp:
         guest is reachable on the project VLAN at the derived IP (Req 3.1, 3.3,
         3.4). The expected IP is derived via the SAME shared symbol the HCL uses
         (consumer_db_host_ip -> cidrhost formula)."""
-        expected_ip = consumer_db_host_ip(vlan_id, 0)  # single-guest VLAN => index 0
+        expected_ip = consumer_db_host_ip(vlan_id, 0, platform_index=0)  # single-guest VLAN => index 0
         db_host = os.environ.get(_DB_HOST_ENV, expected_ip)
         assert db_host == expected_ip, (
             f"{_DB_HOST_ENV} ({db_host}) must equal the derived DB host IP "

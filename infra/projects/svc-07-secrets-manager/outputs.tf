@@ -23,7 +23,7 @@
 # is exactly the form the Ansible inventory wants, so it is surfaced verbatim.
 
 output "openbao_internal_ip" {
-  description = "The primary OpenBao LXC's (svc07-20-01) computed static IPv4 (10.0.20.10), bare address with no CIDR suffix. Consumed by the Ansible dynamic inventory and by downstream OpenBao-Agent bootstraps as the OpenBao API host (Requirement 9.7, NET-00 §3)."
+  description = "The primary OpenBao LXC's (svc07-20-01) computed static IPv4 (10.<platform_index>.20.10), bare address with no CIDR suffix. Consumed by the Ansible dynamic inventory and by downstream OpenBao-Agent bootstraps as the OpenBao API host (Requirement 9.7, NET-00 §3)."
   value       = module.primary.ipv4_address
 }
 
@@ -33,7 +33,7 @@ output "openbao_api_port" {
 }
 
 output "openbao_unsealer_internal_ip" {
-  description = "The Transit unsealer LXC's (svc07-unsealer-20-01) computed static IPv4 (10.0.20.11), bare address with no CIDR suffix. Consumed by the Ansible dynamic inventory (Requirement 9.7, NET-00 §3)."
+  description = "The Transit unsealer LXC's (svc07-unsealer-20-01) computed static IPv4 (10.<platform_index>.20.11), bare address with no CIDR suffix. Consumed by the Ansible dynamic inventory (Requirement 9.7, NET-00 §3)."
   value       = module.unsealer.ipv4_address
 }
 # Generic per-host inventory surface consumed by the Ansible inventory generator

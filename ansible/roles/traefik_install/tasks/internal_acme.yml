@@ -43,18 +43,20 @@
     - name: "Traefik internal ACME | Read the PowerDNS API key from OpenBao (no_log)"
       ansible.builtin.command:
         argv: >-
-          {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ traefik_internal_openbao_bao_addr, '-e', 'BAO_TOKEN']
+          {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+             ['docker', 'exec', '-e', 'BAO_ADDR=' ~ traefik_internal_openbao_bao_addr, '-e', 'BAO_TOKEN']
              + (['-e', 'BAO_SKIP_VERIFY=true'] if (traefik_internal_openbao_loopback_skip_verify | bool) else [])
              + [traefik_internal_openbao_container, 'bao', 'kv', 'get', '-format=json',
-                traefik_internal_pdns_secret_path] }}
+                traefik_internal_pdns_secret_path]) }}
+        stdin: |-
+          {{ (lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN'))
+             | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
       delegate_to: "{{ traefik_internal_openbao_cli_host }}"
       become: false
       vars:
         ansible_connection: ssh
         ansible_user: "{{ traefik_internal_openbao_cli_user }}"
         ansible_python_interpreter: /usr/bin/python3
-      environment:
-        BAO_TOKEN: "{{ lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') }}"
       register: traefik_internal_pdns_read
       changed_when: false
       no_log: true

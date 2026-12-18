@@ -339,6 +339,6 @@ class TestSvc01PlanJsonShape:
     def test_mariadb_engine_switch_sets_tag(self):
         with _svc01_offline_plan("dronefleet", 100, 2101, db_engine="mariadb") as changes:
             c = next(x["change"]["after"] for x in changes if x["type"] == _CONTAINER_TYPE)
-        assert c.get("tags") == ["proj-dronefleet-mariadb"], (
+        assert c.get("tags") == ["proj-dronefleet-mariadb", "thepudding-n0"], (
             f"db_engine=mariadb must tag proj-dronefleet-mariadb; got {c.get('tags')}"
         )

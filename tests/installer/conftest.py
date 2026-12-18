@@ -31,3 +31,39 @@ try:
     _hyp_settings.load_profile("devinfra")
 except ImportError:  # pragma: no cover - hypothesis is in requirements.txt
     pass
+
+
+# platform-address-plan R7: plan and apply read the installed platform's p20 subnet through proxmox_read. The offline suite never
+# reaches a real Proxmox API: a test that does not inject its own reader or transport gets a bare cluster (no SDN VNet, every
+# other read refused), instead of a 20 s HTTPS timeout against a documentation address. A bare cluster is a fresh platform, so the
+# index check lets it through, as before.
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_proxmox_network(monkeypatch):
+    import proxmox_read
+
+    def offline(url, headers):  # noqa: ARG001
+        if url.endswith("/api2/json/cluster/sdn/vnets"):
+            return 200, {"data": []}
+        raise proxmox_read.ProxmoxReadError("the Proxmox API did not answer (offline test)")
+
+    monkeypatch.setattr(proxmox_read, "urllib_transport", offline)
+
+# workstation-networking: the launcher writes the workstation's SSH pin and route through workstation_network. The offline suite
+# never touches the developer's own ~/.ssh/config, /etc, NetworkManager or sudo: a test that does not inject its own Workstation gets a
+# scratch home, /etc and helper root, and a runner that finds no NetworkManager and no helper (the announced path, nothing changed).
+@pytest.fixture(autouse=True)
+def _no_workstation_changes(monkeypatch, tmp_path_factory):
+    import workstation_network
+
+    home = tmp_path_factory.mktemp("workstation-home")
+    monkeypatch.setattr(workstation_network, "_home", lambda: home)
+    monkeypatch.setattr(workstation_network, "default_run", lambda argv: (127, f"{argv[0]}: not available (offline test)"))
+    etc = tmp_path_factory.mktemp("workstation-etc")
+    (etc / "systemd" / "resolved.conf.d").mkdir(parents=True)  # a desktop with systemd-resolved, nothing set up yet
+    monkeypatch.setattr(workstation_network, "_etc", lambda: etc)  # never the developer's own resolver files
+    helper_root = tmp_path_factory.mktemp("workstation-root")  # never the developer's own /usr/local/libexec/thepudding/
+    monkeypatch.setattr(workstation_network, "_helper_root", lambda: helper_root)
+    monkeypatch.setattr(workstation_network, "query_a", lambda _server, _name, timeout=2.0: [])

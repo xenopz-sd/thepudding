@@ -224,43 +224,16 @@ def test_devmachine_task_file_parsed():
 # Assertion 1 — every mutating devmachine task is gated on devmachine_apply.
 # Validates: Requirement 5.2 / Property 5
 # =============================================================================
-def test_every_mutating_task_is_gated_on_devmachine_apply():
-    """Validates: Requirement 5.2 / Property 5.
-
-    Every task that mutates the developer's workstation — the ``ip route add``
-    (privileged command), the ifupdown persistence directory + file writes, and
-    the ``~/.ssh/config`` ``blockinfile`` — MUST carry ``when: devmachine_apply``
-    (on the task itself or inherited from an enclosing block). Emit is the
-    default; a mutation running unconditionally would change the workstation with
-    no explicit GO.
-    """
-    mutating = [(t, w) for (t, w) in _all_tasks() if _is_mutating_task(t)]
-
-    assert mutating, (
-        "No mutating devmachine tasks were detected — the apply-mode route/"
-        "persistence/ssh_config tasks are expected in "
-        f"{_DEVMACHINE_MAIN.relative_to(_REPO_ROOT)}. Either the role changed "
-        "shape or the mutating-module classification needs updating."
-    )
-
-    ungated = [
-        f"  - {_task_name(t)!r} (when={w})"
-        for (t, w) in mutating
-        if not _has_apply_gate(w)
-    ]
-
-    assert not ungated, (
-        "EMIT-DEFAULT REGRESSION: found mutating devmachine task(s) NOT gated on "
-        f"`{_APPLY_GATE_VAR}` — apply-mode mutations must run only after the "
-        "explicit GO (`-e devmachine_apply=true`), never by default (Req 5.2, "
-        "Property 5). Ungated mutating task(s):\n" + "\n".join(ungated)
-    )
+def test_the_role_mutates_nothing_and_never_becomes_root():
+    """workstation-networking, owner decision 2026-12-14: the APPLY mode is removed. The role only prints (EMIT); the workstation's
+    route and SSH pin are written by scripts/installer/workstation_network.py. So no task may mutate the workstation, gated or not,
+    and none may use ``become``."""
+    mutating = [f"  - {_task_name(t)!r}" for (t, _w) in _all_tasks() if _is_mutating_task(t)]
+    assert not mutating, "platform_devmachine must not change the workstation any more:\n" + "\n".join(mutating)
+    becoming = [f"  - {_task_name(t)!r}" for (t, _w) in _all_tasks() if t.get("become")]
+    assert not becoming, "platform_devmachine must not become root:\n" + "\n".join(becoming)
 
 
-# =============================================================================
-# Assertion 2 — the emit (debug) task(s) are NOT gated on devmachine_apply.
-# Validates: Requirement 5.1 / Property 5
-# =============================================================================
 def test_emit_tasks_are_not_gated_on_devmachine_apply():
     """Validates: Requirement 5.1 / Property 5.
 

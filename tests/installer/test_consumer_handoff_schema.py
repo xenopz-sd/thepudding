@@ -118,7 +118,7 @@ def test_enums_equal_the_catalogues():  # HT-04
 @pytest.mark.parametrize("key", SECRET_KEYS)
 @pytest.mark.parametrize("where", [("secrets",), ("secrets", "credential"), ("database",), ("workload",)])
 def test_value_bearing_keys_are_rejected(key, where):  # HT-05
-    d = doc("full-dronefleet")
+    d = doc("full-acmefleet")
     node = d["services"]
     for part in where:
         node = node[part]
@@ -199,7 +199,7 @@ def test_handoff_versions_never_dropped_silently():  # HT-08
 
 
 def test_artefact_and_manifest_versions_are_independent():  # HT-09
-    for name in ("sso-spa", "full-dronefleet"):
+    for name in ("sso-spa", "full-acmefleet"):
         d = doc(name)
         assert d["schema_version"] == 1
         assert d["manifest"]["schema_version"] == 2

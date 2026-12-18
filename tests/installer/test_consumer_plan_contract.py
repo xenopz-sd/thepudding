@@ -19,6 +19,7 @@ import consumer_apply_lock as lock
 import consumer_handoff as ch
 import consumer_manifest as cm
 import consumer_plan as cp
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLES = REPO / "docs" / "examples" / "consumer-manifests"
 STATUS_TASKS = REPO / "ansible" / "roles" / "consumer_status" / "tasks" / "main.yml"
@@ -45,7 +46,7 @@ ALL_PRESENT = {
 
 
 def test_nothing_present_plans_creates_only():  # MT-84
-    plan = cp.compute(effective("full-dronefleet"), {}, "dronefleet")
+    plan = cp.compute(effective("full-acmefleet"), {}, "dronefleet")
     assert plan["applied"] is False
     actions = {c["action"] for c in plan["changes"]}
     assert actions <= {"create"} or all(b["state"] == "unknown" for b in plan["blocks"])
@@ -54,7 +55,7 @@ def test_nothing_present_plans_creates_only():  # MT-84
 
 
 def test_everything_present_plans_only_none_and_converged():  # MT-85, AT-I03 (MC-LIFE-06)
-    plan = cp.compute(effective("full-dronefleet"), ALL_PRESENT, "dronefleet")
+    plan = cp.compute(effective("full-acmefleet"), ALL_PRESENT, "dronefleet")
     assert {c["action"] for c in plan["changes"]} == {"none"}
     assert {b["block"]: b["state"] for b in plan["blocks"]} == {
         "database": "converged", "sso": "converged", "secrets": "converged", "object_storage": "converged", "workload": "converged", "expose": "converged"}
@@ -65,7 +66,7 @@ def test_an_unreadable_resource_is_unknown_and_never_guessed():  # AT-RD03, AP-I
     observed = json.loads(json.dumps(ALL_PRESENT))
     observed["sso"]["org"] = None
     observed["object_storage"]["buckets"] = None
-    plan = cp.compute(effective("full-dronefleet"), observed, "dronefleet")
+    plan = cp.compute(effective("full-acmefleet"), observed, "dronefleet")
     states = {b["block"]: b for b in plan["blocks"]}
     assert states["sso"]["state"] == "unknown" and "could not be read" in states["sso"]["detail"]
     assert states["object_storage"]["state"] == "unknown"
@@ -75,7 +76,7 @@ def test_an_unreadable_resource_is_unknown_and_never_guessed():  # AT-RD03, AP-I
 def test_a_partly_present_block_is_drifted():  # MT-86
     observed = json.loads(json.dumps(ALL_PRESENT))
     observed["database"]["bridge"] = False
-    plan = cp.compute(effective("full-dronefleet"), observed, "dronefleet")
+    plan = cp.compute(effective("full-acmefleet"), observed, "dronefleet")
     assert {b["block"]: b["state"] for b in plan["blocks"]}["database"] == "drifted"
     assert {"block": "database", "resource": "secret/data/dronefleet/db", "action": "create", "destructive": False, "path": "/database"} in plan["changes"]
 
@@ -83,7 +84,7 @@ def test_a_partly_present_block_is_drifted():  # MT-86
 def test_a_registered_route_whose_app_does_not_answer_is_pending():  # AT-P05 (status part)
     observed = json.loads(json.dumps(ALL_PRESENT))
     observed["expose"]["probe_status"] = 502
-    states = {b["block"]: b["state"] for b in cp.compute(effective("full-dronefleet"), observed, "dronefleet", "status")["blocks"]}
+    states = {b["block"]: b["state"] for b in cp.compute(effective("full-acmefleet"), observed, "dronefleet", "status")["blocks"]}
     assert states["expose"] == "pending"
 
 
@@ -158,8 +159,11 @@ def test_the_readers_only_read():  # AT-RD01, MT-84
 def test_the_readers_pass_the_token_by_name_only():  # AT-SEC03
     for task in yaml.safe_load(STATUS_TASKS.read_text(encoding="utf-8")):
         if "ansible.builtin.command" in task and "BAO_TOKEN" in json.dumps(task):
-            assert task["no_log"] is True and task["environment"]["BAO_TOKEN"].startswith("{{ consumer_openbao_admin_token")
-            assert "BAO_TOKEN=" not in json.dumps(task["ansible.builtin.command"])
+            # By name on the argv, the value on stdin, never in `environment:` (token-not-on-argv).
+            assert task["no_log"] is True
+            assert secret_stdin.stdin_value(task, "BAO_TOKEN").startswith("{{ consumer_openbao_admin_token")
+            assert "environment" not in task
+            assert "BAO_TOKEN=" not in json.dumps(task["ansible.builtin.command"]["argv"])
 
 
 def test_the_playbook_runs_only_preflight_and_the_readers_for_plan_and_status():  # AT-RD04

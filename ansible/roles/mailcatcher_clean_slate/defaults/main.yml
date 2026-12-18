@@ -18,7 +18,7 @@ mailcatcher_proxmox_host_inventory: ansible/inventory/proxmox-hosts.yml
 
 # The Traefik guest the web-UI Route_Fragment lives on (cleanup target). Kept in sync
 # with mailcatcher_install/defaults.
-mailcatcher_traefik_guest_host: "10.0.20.12"
+mailcatcher_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 mailcatcher_traefik_guest_user: "root"
 mailcatcher_traefik_guest_python: "/usr/bin/python3"
 mailcatcher_traefik_dynamic_config_dir: "/etc/traefik/dynamic"

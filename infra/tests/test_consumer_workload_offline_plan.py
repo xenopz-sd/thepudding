@@ -152,7 +152,7 @@ def _load_read_view_ledger() -> dict:
 def _python_expected_ip() -> str:
     """Python mirror of HCL ``cidrhost("10.0.100.0/24", 10 + 1)`` via the shared
     reuse wrapper — the Python side of the host-IP cross-check. -> 10.0.100.11"""
-    return consumer_db_host_ip(_VLAN_ID, _HOST_INDEX)
+    return consumer_db_host_ip(_VLAN_ID, _HOST_INDEX, platform_index=0)
 
 
 def _python_expected_hostname() -> str:
@@ -349,7 +349,7 @@ class TestConsumerWorkloadProjectVlanCrossCheck:
         )
 
     def test_hcl_tag_is_project_workload(self, workload_container):
-        assert workload_container.get("tags") == [f"proj-{_SLUG}-workload"], (
+        assert workload_container.get("tags") == [f"proj-{_SLUG}-workload", "thepudding-n0"], (
             f"workload guest tag must be ['proj-{_SLUG}-workload'] (ADR-0021 sanctioned "
             f"non-catalog convention); got {workload_container.get('tags')}"
         )

@@ -44,6 +44,7 @@ import re
 from pathlib import Path
 
 import yaml
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 # tests/installer/test_runtime_wiring_contract.py -> repo root is parents[2].
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -60,10 +61,12 @@ _PLAYBOOK_GLOB = "ansible/playbooks/*.yml"
 _REQUIRED_TF_VARS = frozenset(
     {
         "TF_VAR_proxmox_endpoint",
-        "TF_VAR_proxmox_api_token",
         "TF_VAR_proxmox_insecure",
     }
 )
+# The API token is NOT in the env dict (Ansible puts an `environment:` value on the target's `sh -c` line,
+# token-not-on-argv): it is the sibling default `<prefix>_tf_proxmox_api_token`, read into this name from stdin.
+_TF_TOKEN_VAR = "TF_VAR_proxmox_api_token"
 # Non-vacuity anchors for Check 2: the apply<->destroy parity pair that
 # remediated WS-C1 (both must exist and both must carry proxmox_insecure).
 _TF_ENV_ANCHORS = ("platform_api_tf_env", "platform_clean_slate_tf_env")
@@ -268,8 +271,24 @@ def _scan_tf_env_dicts() -> dict[str, dict]:
             continue
         for key, val in defaults.items():
             if key.endswith("_tf_env") and isinstance(val, dict):
-                found[key] = {"file": rel, "keys": set(val.keys())}
+                token_var = key[: -len("_tf_env")] + "_tf_proxmox_api_token"
+                found[key] = {"file": rel, "keys": set(val.keys()), "token_var": token_var,
+                              "token_defined": bool(str(defaults.get(token_var) or "").strip())}
     return found
+
+
+def _tf_env_tasks() -> list[tuple[str, dict]]:
+    """``(dict_name, task)`` for every task whose `environment:` is a `<name>_tf_env` reference."""
+    out: list[tuple[str, dict]] = []
+    pat = re.compile(r"\{\{\s*([A-Za-z0-9_]+_tf_env)\s*\}\}")
+    for _, path in _iter_role_task_files():
+        for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            tasks = _iter_tasks(doc) if isinstance(doc, list) else _iter_tasks([doc])
+            for task in tasks:
+                env = task.get("environment")
+                if isinstance(env, str):
+                    out.extend((name, task) for name in pat.findall(env))
+    return out
 
 
 def _tf_env_references_in_tasks() -> set[str]:
@@ -290,7 +309,9 @@ def test_tf_env_dicts_carry_full_tfvar_set():
     """Every *_tf_env dict carries the full provider TF_VAR set (FR-2/FR-3).
 
     Validates: FR-2. Each top-level `*_tf_env` dict in a role defaults/main.yml
-    must contain TF_VAR_proxmox_endpoint, _api_token AND _insecure. A dict with
+    must contain TF_VAR_proxmox_endpoint AND _insecure, and the role must define
+    `<prefix>_tf_proxmox_api_token`, which every task using the dict reads into
+    TF_VAR_proxmox_api_token from stdin (never in the dict). A dict with
     endpoint+token but no `insecure` is the WS-C1 bug (the clean-slate/destroy env
     that omits the insecure flag the bring-up env carries -> live x509 failure).
     Also cross-checks (FR-3) that `environment:` references resolve to a real
@@ -302,6 +323,19 @@ def test_tf_env_dicts_carry_full_tfvar_set():
         missing = _REQUIRED_TF_VARS - info["keys"]
         if missing:
             offenders.append(f"{info['file']} :: {name} missing {sorted(missing)}")
+        if _TF_TOKEN_VAR in info["keys"]:
+            offenders.append(f"{info['file']} :: {name} carries {_TF_TOKEN_VAR} (it must travel on stdin)")
+        if not info["token_defined"]:
+            offenders.append(f"{info['file']} :: {info['token_var']} is not defined next to {name}")
+    # Every terraform task that uses a `*_tf_env` reads the API token of the SAME role from stdin, so the
+    # bring-up and the teardown cannot drift on the credential either.
+    for name, task in _tf_env_tasks():
+        if name not in dicts:
+            continue
+        want = "{{ " + dicts[name]["token_var"] + " }}"
+        if secret_stdin.stdin_value(task, _TF_TOKEN_VAR) != want:
+            offenders.append(f"task {task.get('name')!r} (environment {name}) does not read {_TF_TOKEN_VAR} = {want} "
+                             "from stdin")
 
     # Non-vacuity (FR-5) + the WS-C1 apply<->destroy parity (FR-3): both anchors
     # discovered and both carry proxmox_insecure.

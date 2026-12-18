@@ -29,15 +29,15 @@
 #
 # Entry point (configurator run against the generated workload inventory):
 #   ~/venv/devinfra/bin/ansible-playbook \
-#     -i ansible/inventory/dronefleet-workload.generated.yml \
+#     -i ansible/inventory/acmefleet-workload.generated.yml \
 #     ansible/playbooks/hello-workload-deploy.yml \
-#     -e project_slug=dronefleet -e hello_workload_enabled=true
+#     -e project_slug=acmefleet -e hello_workload_enabled=true
 #
 # Co-locate on the DB guest (no dedicated workload guest):
 #   ~/venv/devinfra/bin/ansible-playbook \
-#     -i ansible/inventory/dronefleet-consumer.generated.yml \
+#     -i ansible/inventory/acmefleet-consumer.generated.yml \
 #     ansible/playbooks/hello-workload-deploy.yml \
-#     -e project_slug=dronefleet -e hello_workload_target=postgres
+#     -e project_slug=acmefleet -e hello_workload_target=postgres
 - name: Stand up the reference hello-workload via the existing openbao-agent role
   # Target-aware: the `workload` inventory group when a dedicated guest was
   # provisioned (the default), else the operator-supplied co-locate target.
@@ -62,6 +62,9 @@
     # from (WS-C6). Absent/unset => the Agent VERIFIES the Primary cert (prod default).
     cluster_env_file: cluster.env
   roles:
+    # The platform index (-e platform_index=N from the orchestrator) sets the address
+    # prefix 10.<N> (platform-address-plan R5).
+    - role: platform_address
     # The container runtime (`common`) and the credential staging moved to the apply entry point
     # (manifest-apply-entrypoint AP-RDY-05): the guest is READY before this play runs. Run the consumer apply first.
     - role: hello_workload_deploy

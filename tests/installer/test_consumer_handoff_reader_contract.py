@@ -65,7 +65,7 @@ def test_a_missing_or_wrong_typed_version_stops_the_reader(reader, tmp_path, bad
 
 
 def test_unknown_keys_are_ignored(reader, tmp_path):  # HO-STB-02
-    d = load(EXAMPLES / "full-dronefleet.handoff.yml")
+    d = load(EXAMPLES / "full-acmefleet.handoff.yml")
     d["added_later"] = {"x": 1}
     d["services"]["database"]["added_later"] = [1, 2]
     d["services"]["secrets"]["credential"]["added_later"] = "y"
@@ -76,7 +76,7 @@ def test_unknown_keys_are_ignored(reader, tmp_path):  # HO-STB-02
 
 
 def test_key_order_does_not_matter(reader, tmp_path):  # HO-STB-05
-    d = load(EXAMPLES / "full-dronefleet.handoff.yml")
+    d = load(EXAMPLES / "full-acmefleet.handoff.yml")
     reordered = {k: d[k] for k in reversed(list(d))}
     reordered["services"] = {k: reordered["services"][k] for k in reversed(list(reordered["services"]))}
     a = reader["app_environment"](reader["load_handoff"](write(tmp_path, d)))
@@ -85,7 +85,7 @@ def test_key_order_does_not_matter(reader, tmp_path):  # HO-STB-05
 
 
 def test_message_text_is_not_relied_on(reader, tmp_path):  # HO-STB-05
-    d = load(EXAMPLES / "full-dronefleet.handoff.yml")
+    d = load(EXAMPLES / "full-acmefleet.handoff.yml")
     d["services"]["database"]["notes"] = [{"id": "db_credential_not_rotated", "text": "reworded"}]
     assert reader["problems"](reader["load_handoff"](write(tmp_path, d))) == []
     err = {"code": "brand_new_code", "message": "whatever", "retryable": True, "remedy": {"kind": "retry", "command": "<apply-command> apply"}}
@@ -106,7 +106,7 @@ def test_an_unknown_error_code_is_decided_by_retryable_and_remedy(reader):  # HO
 
 
 def test_problems_lists_failed_sections_in_canonical_order(reader, tmp_path):  # HO-STB-04
-    d = load(EXAMPLES / "full-dronefleet.handoff.yml")
+    d = load(EXAMPLES / "full-acmefleet.handoff.yml")
     failure = {"status": "failed", "error": {"code": "provision_failed", "message": "m", "retryable": True, "remedy": {"kind": "retry", "command": "c"}}}
     d = copy.deepcopy(d)
     d["services"]["workload"] = copy.deepcopy(failure)

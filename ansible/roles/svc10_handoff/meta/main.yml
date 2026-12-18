@@ -10,4 +10,7 @@ galaxy_info:
     the developer split-DNS commands.
   license: MIT
   min_ansible_version: "2.14"
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: svc10_handoff

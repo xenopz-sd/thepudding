@@ -41,6 +41,8 @@ module "mailcatcher" {
   peer_host_indices = local.mailcatcher_peer_host_indices
 
   ssh_public_keys = var.operator_ssh_public_keys # forward-compat echo; injection happens on the container resource below
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }
 
 # Ledger/root drift guard (a `module` block cannot carry a lifecycle

@@ -23,7 +23,8 @@ mariadb_stack_name: "mariadb"
 mariadb_container_name: "{{ mariadb_stack_name }}-mariadb-1"
 
 mariadb_port: 3306
-mariadb_bind_ip: "10.0.{{ mariadb_vlan_id }}.{{ 10 + (mariadb_host_index | int) }}"
+mariadb_bind_ip: >-
+  {{ platform_net_prefix }}.{{ mariadb_vlan_id }}.{{ 10 + (mariadb_host_index | int) }}
 
 mariadb_data_volume: "mariadb-data"
 mariadb_data_dir: "/var/lib/mysql"

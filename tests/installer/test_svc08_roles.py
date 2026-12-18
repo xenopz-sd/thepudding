@@ -2,10 +2,13 @@
 Spec: .kiro/specs/svc-08-internal-pki/ (task 4)."""
 from __future__ import annotations
 
+import address_plan_ansible_snapshot as _aps  # platform-address-plan: render a default as a play does
+
 import re
 from pathlib import Path
 
 import yaml
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 REPO = Path(__file__).resolve().parents[2]
 ROLES = REPO / "ansible" / "roles"
@@ -41,10 +44,12 @@ def test_token_never_on_argv_and_secret_tasks_are_no_log():
     for role, f in _all_task_files():
         for t in _tasks(f):
             text = yaml.safe_dump(t)
-            argv = yaml.safe_dump(t.get("ansible.builtin.command", {}))
-            # The admin/child token travels only in the task environment (name-only into docker exec).
+            cmd = t.get("ansible.builtin.command") or {}
+            argv = yaml.safe_dump(cmd.get("argv", "") if isinstance(cmd, dict) else cmd)
+            # The admin/child token travels only on stdin (name-only into docker exec, token-not-on-argv).
             assert "pki_ca_admin_token" not in argv and "pki_bao_token" not in argv, (f.name, t.get("name"))
-            if "BAO_TOKEN" in yaml.safe_dump(t.get("environment", {})):
+            assert "BAO_TOKEN" not in yaml.safe_dump(t.get("environment", {})), (f.name, t.get("name"))
+            if "BAO_TOKEN" in secret_stdin.stdin_names(t):
                 assert t.get("no_log") is True, (f.name, t.get("name"))
             if re.search(r"private_key|pki_issue_new_key|pki_issue_child_token|pki_ca_admin_token\s*:", text):
                 assert t.get("no_log") is True or "include_role" in text or "assert" in text, (f.name, t.get("name"))
@@ -67,8 +72,8 @@ def test_openbao_listener_paths_and_owner_match_svc07():
     assert b["svc08_openbao_tls_dir"] == host_dir
     assert b["svc08_openbao_uid"] == ob["openbao_container_uid"]
     assert b["svc08_openbao_gid"] == ob["openbao_container_gid"]
-    ips = {x["ip"] for x in b["svc08_openbao_listeners"]}
-    assert ips == {"10.0.20.10", ob["openbao_unsealer_ip"]}
+    ips = {x["ip"] for x in _aps.render_value(b["svc08_openbao_listeners"], {**b, "svc08_platform_domain": "example.test"})}
+    assert ips == {"10.0.20.10", _aps.render_value(ob["openbao_unsealer_ip"])}
 
 
 def test_listener_flip_is_on_by_default():
@@ -152,7 +157,8 @@ def test_only_the_primary_container_env_changes_with_the_ca():
     tasks = (ROLES / "openbao_install" / "tasks" / "main.yml").read_text()
     assert 'dca_env: "{{ openbao_env_unsealer }}"' in tasks
     assert tasks.count("BAO_CACERT") >= 1 and "openbao_env_primary | combine" in tasks
-    lst = {x["ip"]: x for x in _defaults("svc08_bootstrap")["svc08_openbao_listeners"]}
+    b = _defaults("svc08_bootstrap")
+    lst = {x["ip"]: x for x in _aps.render_value(b["svc08_openbao_listeners"], {**b, "svc08_platform_domain": "example.test"})}
     assert lst["10.0.20.10"].get("loopback") is True and not lst["10.0.20.11"].get("loopback")
 
 

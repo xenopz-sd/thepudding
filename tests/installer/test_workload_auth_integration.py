@@ -106,9 +106,10 @@ import pytest
 # the test derives the expected Workload_AppRole name from the SAME function the
 # role uses (never a hand-written string that could drift).
 from workload_auth import workload_role_name  # noqa: E402
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_ANSIBLE_PLAYBOOK = str(Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook")
+_ANSIBLE_PLAYBOOK = str(ansible_bin.path())
 
 # --------------------------------------------------------------------------- #
 # Env-var contract (see module docstring). Named in the

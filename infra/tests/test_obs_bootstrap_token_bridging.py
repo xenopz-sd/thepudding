@@ -37,6 +37,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "installer"))
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ROLES = _REPO_ROOT / "ansible" / "roles"
@@ -79,15 +82,20 @@ def _no_log_true(t: dict) -> bool:
 
 
 def _child_run_task(tasks: list[dict]) -> dict:
-    """The Phase-3 observability.yml child-run command task (carries the
-    OPENBAO_ADMIN_TOKEN child ENV)."""
+    """The Phase-3 observability.yml child-run command task (hands the child
+    OPENBAO_ADMIN_TOKEN in its ENV, read from stdin: token-not-on-argv)."""
     for t in tasks:
-        env = t.get("environment")
-        if isinstance(env, dict) and _TOKEN_VAR in env:
+        if _TOKEN_VAR in secret_stdin.stdin_names(t):
+            assert _TOKEN_VAR not in (t.get("environment") or {}), "never in `environment:` (the sh -c line)"
             return t
     raise AssertionError(
-        "no obs_bootstrap task carries an OPENBAO_ADMIN_TOKEN child environment"
+        "no obs_bootstrap task hands the child an OPENBAO_ADMIN_TOKEN environment from stdin"
     )
+
+
+def _child_token_expr(task: dict) -> str:
+    """The expression the child-run sends as OPENBAO_ADMIN_TOKEN (its stdin line)."""
+    return secret_stdin.stdin_value(task, _TOKEN_VAR)
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +107,7 @@ def test_phase3_bridge_references_preflight_resolved_fact():
     solely on the process-env lookup. Unfixed tree: the expression is only
     `lookup('env','OPENBAO_ADMIN_TOKEN')` -> FAILS."""
     task = _child_run_task(_load_tasks(_BOOTSTRAP_TASKS))
-    expr = str(task["environment"][_TOKEN_VAR])
+    expr = _child_token_expr(task)
     assert _RESOLVED_FACT in expr, (
         "Phase-3 child-run environment.OPENBAO_ADMIN_TOKEN must bridge the "
         f"preflight-resolved '{_RESOLVED_FACT}' fact (so the token resolved from "
@@ -175,7 +183,7 @@ def test_phase3_bridge_preserves_process_env_fallback():
     """Process-env precedence (the SVC-06/07 convention) must remain: the bridge
     still references lookup('env','OPENBAO_ADMIN_TOKEN')."""
     task = _child_run_task(_load_tasks(_BOOTSTRAP_TASKS))
-    expr = str(task["environment"][_TOKEN_VAR])
+    expr = _child_token_expr(task)
     assert "lookup(" in expr and _TOKEN_VAR in expr, (
         "the Phase-3 bridge must keep the lookup('env','OPENBAO_ADMIN_TOKEN') "
         f"fallback so an exported token still works. Got: {expr!r}"

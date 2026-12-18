@@ -9,4 +9,7 @@ galaxy_info:
     invokes the svc09-health.yml child gate and prints the completion banner.
   license: MIT
   min_ansible_version: "2.14"
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: svc09_handoff

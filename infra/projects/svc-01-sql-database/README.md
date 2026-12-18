@@ -9,7 +9,7 @@ runbook is [`INSTALL-RUNBOOK.md`](./INSTALL-RUNBOOK.md); the spec lives at
 ## Reusable, per-project
 
 Unlike the shared VLAN-20 service roots, this root is **parameterized** by
-`project_slug` + `vlan_id`, so the SAME code provisions `dronefleet`'s DB on VLAN
+`project_slug` + `vlan_id`, so the SAME code provisions `acmefleet`'s DB on VLAN
 100 and ZITADEL's backing DB on VLAN 20. Each project **instance** gets its own
 GitLab-managed state name `<slug>-svc01-postgres` (supplied at `terraform init`
 via `-backend-config`), so a `terraform destroy` for one project's DB can never

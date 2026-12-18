@@ -1,0 +1,73 @@
+---
+# Shared: set the platform index N and the address prefix "10.<N>" for one play
+# (spec platform-address-plan R4, R5; .kiro/specs/platform-address-plan/).
+#
+# Import BEFORE the first role that uses `platform_net_prefix` or
+# `platform_index` (a structural test, AC-5, enforces this):
+#   - name: Resolve PLATFORM_INDEX from the cluster env file
+#     ansible.builtin.import_role:
+#       name: platform_address
+#
+# Sets two facts:
+#   platform_index       the integer N (0 to 255)
+#   platform_net_prefix  "10.<N>", the first two octets of every platform address
+#
+# Precedence: an explicit `-e platform_index=N` wins (set_fact never beats extra
+# vars), and the env file is not read then; that is how an orchestrator hands the
+# index to a child playbook (R5). Without `-e`, PLATFORM_INDEX is read from
+# `cluster_env_file` with the cluster env helper (absent key = 0). A play without
+# `cluster_env_file` (for example sdn-gateway.yml run on the Proxmox host) gets 0
+# unless the index is passed. The helper runs on the controller, so the role works
+# in a play on any host.
+- name: "Platform address | Read PLATFORM_INDEX from {{ cluster_env_file | default('(no cluster env file)') }}"
+  ansible.builtin.command:
+    argv:
+      - "{{ platform_address_python }}"
+      - "{{ platform_address_repo_root }}/scripts/installer/cluster_env.py"
+      - "--env-file"
+      - "{{ cluster_env_file }}"
+      - "--platform-index"
+    chdir: "{{ platform_address_repo_root }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: platform_address_lookup
+  changed_when: false
+  # rc 2 = env file missing: the service preflight reports that with its remedy; the index stays 0.
+  # rc 3 = an invalid PLATFORM_INDEX: stop here, with the helper's message.
+  failed_when: platform_address_lookup.rc not in [0, 2]
+  when:
+    - platform_index is not defined
+    - cluster_env_file is defined
+
+- name: "Platform address | Set platform_index from PLATFORM_INDEX (an explicit -e still wins)"
+  ansible.builtin.set_fact:
+    platform_index: "{{ platform_address_lookup.stdout | trim | int }}"
+  when:
+    - platform_index is not defined
+    - platform_address_lookup is not skipped
+    - platform_address_lookup.rc | default(1) == 0
+
+- name: "Platform address | Check the platform index"
+  ansible.builtin.assert:
+    that:
+      - (platform_index | default(0) | string) is match('^[0-9]{1,3}$')
+      - (platform_index | default(0) | int) <= 255
+    fail_msg: >-
+      PLATFORM_INDEX must be an integer from 0 to 255 (got {{ platform_index | default(0) }});
+      it is the second octet of every platform address 10.<N>.<vlan_id>.<host>.
+    quiet: true
+
+- name: "Platform address | Set platform_index and platform_net_prefix"
+  ansible.builtin.set_fact:
+    platform_index: "{{ platform_index | default(0) | int }}"
+    platform_net_prefix: "10.{{ platform_index | default(0) | int }}"
+
+- name: "Platform address | Report the effective platform index"
+  ansible.builtin.debug:
+    msg: >-
+      platform_index = {{ platform_index }}, platform_net_prefix = {{ platform_net_prefix }}
+      (PLATFORM_INDEX in {{ cluster_env_file | default('no cluster env file') }}:
+      {{ (platform_address_lookup.stdout | default('') | trim) or 'not read' }}; an explicit -e wins)
+- name: "Platform address | Check the result (the same check every role that uses it runs)"
+  ansible.builtin.import_tasks: require.yml

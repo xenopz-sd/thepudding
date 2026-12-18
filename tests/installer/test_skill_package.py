@@ -82,6 +82,7 @@ def test_every_action_and_flag_the_skill_names_exists():  # AS-SK-05
     launcher_help = help_text("consumer_apply.py", "apply")
     actions = set(re.search(r"\{(apply,[a-z,-]+)\}", launcher_help).group(1).split(","))
     flags = set(re.findall(r"--[a-z][a-z-]+", launcher_help)) | set(re.findall(r"--[a-z][a-z-]+", help_text("consumer_manifest.py")))
+    flags |= set(re.findall(r"--[a-z][a-z-]+", help_text("cluster_env_wizard.py")))  # the set-up step names the wizard's flags
     import consumer_deploy as cd
     assert all(f in cd.remote_script("/s", "x", "compose.yaml") for f in COMPOSE_FLAGS)
     flags |= COMPOSE_FLAGS
@@ -124,7 +125,9 @@ NOT_SCHEMA = {"workstation_route_missing", "vlan_in_use", "ledger_rows_missing",
               "consume_via_rendered_secret_file", "credential_refresh_unavailable", "registration_mode", "not_verified",
               "env_file",  # a Compose key the deploy override sets
               "conflicts_with",  # a policy error's context key (consumer_policy.py)
-              "jwks_uri"}  # a field of the OIDC discovery document (the handoff reference)
+              "jwks_uri",  # a field of the OIDC discovery document (the handoff reference)
+              # the setup wizard's --json result and failure codes (proxmox_discover.py, host-prerequisites-auto-install)
+              "host_prerequisites", "host_prerequisites_missing", "host_prerequisites_install_failed", "package_repository_unauthorized"}
 
 
 def test_every_code_and_field_the_skill_names_exists():  # AS-SK-05: a renamed code or field fails here
@@ -140,7 +143,8 @@ def test_every_code_and_field_the_skill_names_exists():  # AS-SK-05: a renamed c
 def test_the_not_schema_names_are_real():
     sources = "".join((REPO / "scripts" / "installer" / name).read_text(encoding="utf-8")
                       for name in ("consumer_apply.py", "consumer_install.py", "consumer_local.py", "consumer_apply_result.py",
-                                   "consumer_handoff_facts.py", "consumer_handoff.py", "consumer_deploy.py", "consumer_policy.py"))
+                                   "consumer_handoff_facts.py", "consumer_handoff.py", "consumer_deploy.py", "consumer_policy.py",
+                                   "proxmox_discover.py", "cluster_env_wizard.py"))
     sources += (REPO / "docs" / "CONSUMER-HANDOFF-REFERENCE.md").read_text(encoding="utf-8")
     for name in NOT_SCHEMA:
         assert name in sources, name

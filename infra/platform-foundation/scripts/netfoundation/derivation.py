@@ -128,20 +128,41 @@ def next_vlan_id(existing_ids: Iterable[int]) -> int:
     return candidate
 
 
-def subnet_cidr(vlan_id: int) -> str:
-    """Return the subnet CIDR ``10.0.<vlan_id>.0/24`` for a VLAN (Req 2.1).
+#: The highest platform index: the second octet of 10.<N>.<vlan_id>.<host> (platform-address-plan R1).
+MAX_PLATFORM_INDEX = 255
+
+
+def platform_prefix(platform_index: int) -> str:
+    """Return ``10.<N>``, the first two octets of every address of the platform with index ``N`` (platform-address-plan R2).
+
+    N must be an integer from 0 to 255 (not a bool, not a string); 0 is the plan of earlier releases.
+    """
+    if isinstance(platform_index, bool) or not isinstance(platform_index, int):
+        raise TypeError(f"platform_index must be an integer, got {type(platform_index).__name__}")
+    if not 0 <= platform_index <= MAX_PLATFORM_INDEX:
+        raise ValueError(f"platform_index must be from 0 to {MAX_PLATFORM_INDEX}, got {platform_index}")
+    return f"10.{platform_index}"
+
+
+def platform_block(platform_index: int) -> str:
+    """Return ``10.<N>.0.0/16``, the address block of the platform with index ``N``."""
+    return f"{platform_prefix(platform_index)}.0.0/16"
+
+
+def subnet_cidr(vlan_id: int, platform_index: int) -> str:
+    """Return the subnet CIDR ``10.<N>.<vlan_id>.0/24`` for a VLAN (Req 2.1; N = 0 by default).
 
     The third octet recovers the VLAN ID by inspection (Property 2).
     """
-    return f"10.0.{vlan_id}.0/24"
+    return f"{platform_prefix(platform_index)}.{vlan_id}.0/24"
 
 
-def gateway_ip(vlan_id: int) -> str:
-    """Return the gateway address ``10.0.<vlan_id>.1`` for a VLAN (Req 2.1)."""
-    return f"10.0.{vlan_id}.1"
+def gateway_ip(vlan_id: int, platform_index: int) -> str:
+    """Return the gateway address ``10.<N>.<vlan_id>.1`` for a VLAN (Req 2.1; N = 0 by default)."""
+    return f"{platform_prefix(platform_index)}.{vlan_id}.1"
 
 
-def host_ip(vlan_id: int, index: int) -> str:
+def host_ip(vlan_id: int, index: int, platform_index: int) -> str:
     """Return the static host IP for the zero-based ``index`` within a VLAN.
 
     Equivalent to ``cidrhost("10.0.<vlan_id>.0/24", 10 + index)`` — the same
@@ -167,7 +188,7 @@ def host_ip(vlan_id: int, index: int) -> str:
             f"{index} maps to last octet {offset}, which exceeds the maximum "
             f"{MAX_HOST_OCTET}. Addresses are never wrapped or duplicated."
         )
-    network = ipaddress.ip_network(subnet_cidr(vlan_id))
+    network = ipaddress.ip_network(subnet_cidr(vlan_id, platform_index))
     return str(network[offset])
 
 
@@ -523,6 +544,13 @@ def parse_hostname(name: str) -> dict[str, object]:
         "vlan_id": vlan_id,
         "instance": instance,
     }
+
+
+def platform_tag(platform_index: int) -> str:
+    """The platform tag every guest carries, ``thepudding-n<N>`` (the platform teardown counts the guests with it)."""
+    if not isinstance(platform_index, int) or isinstance(platform_index, bool) or not 0 <= platform_index <= 255:
+        raise ValueError(f"platform_index must be an int 0..255, got {platform_index!r}")
+    return f"thepudding-n{platform_index}"
 
 
 def proxmox_tag(slug: str, service: str) -> str:

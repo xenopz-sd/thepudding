@@ -28,10 +28,12 @@
 - name: "Teardown | Remove the CI login role, the project policy and the KV metadata root (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN', openbao_primary_container_name, openbao_bao_bin]
-         + item.cmd + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else []) + [item.target] }}
-  environment:
-    BAO_TOKEN: "{{ openbao_admin_token }}"
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN', openbao_primary_container_name, openbao_bao_bin]
+         + item.cmd + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else []) + [item.target]) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: >-
     {{ openbao_onboard_delegate_host if (openbao_onboard_delegate_host | trim | length > 0) else inventory_hostname }}
   vars:
@@ -42,15 +44,23 @@
   loop_control:
     label: "{{ item.target }}"
   register: openbao_project_teardown
-  changed_when: true
+  changed_when: (openbao_project_teardown.rc | default(1)) == 0
+  # Not there (an auth method that was never enabled, a mount that is absent) is already removed; any other error fails.
+  failed_when:
+    - (openbao_project_teardown.rc | default(1)) != 0
+    - >-
+      ((openbao_project_teardown.stderr | default('')) ~ ' ' ~ (openbao_project_teardown.stdout | default('')))
+      is not search(openbao_onboard_teardown_absent_pattern)
   no_log: true
 - name: "Teardown | VERIFY — read each removed object back (read-only, no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_TOKEN', openbao_primary_container_name, openbao_bao_bin]
-         + item.check + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else []) + [item.target] }}
-  environment:
-    BAO_TOKEN: "{{ openbao_admin_token }}"
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_TOKEN', openbao_primary_container_name, openbao_bao_bin]
+         + item.check + (['-tls-skip-verify'] if (openbao_primary_tls_skip_verify | bool) else []) + [item.target]) }}
+    stdin: |-
+      {{ (openbao_admin_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: >-
     {{ openbao_onboard_delegate_host if (openbao_onboard_delegate_host | trim | length > 0) else inventory_hostname }}
   vars:

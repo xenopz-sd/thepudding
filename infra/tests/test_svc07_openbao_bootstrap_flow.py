@@ -40,6 +40,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "installer"))
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ROLE_DIR = _REPO_ROOT / "ansible" / "roles" / "openbao_init_unseal"
@@ -229,6 +232,10 @@ class TestDockerExecStdin:
                 continue
             argv = cmd.get("argv", "")
             argv_str = argv if isinstance(argv, str) else " ".join(map(str, argv))
+            # The secret-on-stdin prefix reads its lines on the host (token-not-on-argv); `-i` is needed only
+            # when data for the container follows them.
+            if len(secret_stdin.stdin_lines(tk)) <= len(secret_stdin.stdin_names(tk)):
+                continue
             if "docker" in argv_str and "exec" in argv_str:
                 # The rendered argv must include a standalone -i token for docker exec.
                 if "'-i'" not in argv_str and '"-i"' not in argv_str and " -i " not in argv_str:

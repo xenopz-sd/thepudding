@@ -8,7 +8,7 @@
 # Ansible layer (Req 8.1).
 
 output "db_host" {
-  description = "The DB LXC's computed static IPv4 (bare address). = cidrhost(\"10.0.<vlan_id>.0/24\", 10 + host_index) (NET-00 §3, Req 3.4)."
+  description = "The DB LXC's computed static IPv4 (bare address). = cidrhost(\"10.<platform_index>.<vlan_id>.0/24\", 10 + host_index) (NET-00 §3, Req 3.4)."
   value       = module.db.db_host
 }
 

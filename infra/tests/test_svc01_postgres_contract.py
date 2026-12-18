@@ -265,6 +265,9 @@ def _render(template_path: Path, **vars_) -> str:
     env = Environment(keep_trailing_newline=True)
     env.filters["bool"] = _ansible_bool
     defaults = {
+        # What platform_address sets at index 0: the template has no fallback for the prefix (fail closed, AC-11).
+        "platform_index": 0,
+        "platform_net_prefix": "10.0",
         "postgres_project_slug": vars_.get("postgres_project_slug", "moto_maintenance"),
         "postgres_vlan_id": vars_.get("postgres_vlan_id", 103),
         "postgres_db_name": vars_.get("postgres_db_name", "moto_maintenance"),

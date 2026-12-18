@@ -33,13 +33,13 @@ def base_files() -> dict[str, bytes]:
     return files
 
 
-def manifest_for(slug: str, example: str = "full-dronefleet") -> bytes:
+def manifest_for(slug: str, example: str = "full-acmefleet") -> bytes:
     data = yaml.safe_load((EXAMPLES / f"{example}.yml").read_text(encoding="utf-8"))
     text = (EXAMPLES / f"{example}.yml").read_text(encoding="utf-8").replace(data["slug"], slug)
     return text.encode()
 
 
-def registration(slug: str = "newproj", example: str = "full-dronefleet", today: dt.date = TODAY):
+def registration(slug: str = "newproj", example: str = "full-acmefleet", today: dt.date = TODAY):
     base = base_files()
     text = manifest_for(slug, example)
     effective = cm.validate_text(text.decode(), platform_domain="platform.example.test").effective

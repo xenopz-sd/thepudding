@@ -5,8 +5,8 @@ Feature: ci-offline-gate-hardening (design.md §Architecture 3.1, §Components 4
 
 WHY THIS EXISTS. The ``terraform:fmt-validate`` job in ``.gitlab-ci.yml`` used to
 ``terraform validate`` a HAND-MAINTAINED hardcoded list of roots. That list rots:
-roots added later (``svc-17-18-observability`` in v0.10.0; ``dronefleet`` +
-``dronefleet/db`` in v0.11.0) were silently never ``validate``-checked. This helper
+roots added later (``svc-17-18-observability`` in v0.10.0; ``acmefleet`` +
+``acmefleet/db`` in v0.11.0) were silently never ``validate``-checked. This helper
 replaces the list — it ENUMERATES every Terraform_Root under ``infra/`` by the one
 marker that already distinguishes a root from a module in this repo, so a new root
 is validated automatically with NO ``.gitlab-ci.yml`` edit.
@@ -29,7 +29,7 @@ The gitignored ``local_backend_override.tf`` (``backend "local" {}``) is present
 a developer tree but ABSENT in CI; classification keys off the committed
 ``versions.tf`` marker only, so the root set is identical in both.
 
-NESTING. ``infra/projects/dronefleet`` and ``infra/projects/dronefleet/db`` are
+NESTING. ``infra/projects/acmefleet`` and ``infra/projects/acmefleet/db`` are
 BOTH roots; the walk classifies every directory independently and never prunes a
 subtree on finding a root.
 

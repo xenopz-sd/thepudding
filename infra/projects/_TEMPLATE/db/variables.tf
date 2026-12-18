@@ -61,7 +61,7 @@ variable "svc01_vmid" {
   description = <<-EOT
     OPERATOR OVERRIDE for the DB LXC's Proxmox VMID, threaded into the reused
     SVC-01 module (ADR-0022 grandfather posture). Non-zero wins verbatim
-    (grandfathers an already-provisioned consumer DB — e.g. dronefleet's live
+    (grandfathers an already-provisioned consumer DB — e.g. acmefleet's live
     1101 — so the stateful prevent_destroy guest is never force-replaced); 0 (the
     "use computed" sentinel default) lets the module compute the deterministic
     VMID (vlan_id * 1000 + host_index). The consumer orchestrator passes the live
@@ -102,4 +102,15 @@ variable "operator_ssh_public_keys" {
   description = "Operator SSH PUBLIC key(s) injected into the DB LXC root account so Ansible can reach it. PUBLIC keys only; sourced from TF_VAR_operator_ssh_public_keys / gitignored .env, never committed. Default [] = SSH-unreachable until supplied."
   type        = list(string)
   default     = []
+}
+
+variable "platform_index" {
+  description = "The platform index N: the second octet of every platform address 10.<N>.<vlan_id>.<host> (NET-00, platform-address-plan R1, R2). 0 is the address plan of earlier releases. Fed by TF_VAR_platform_index."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.platform_index >= 0 && var.platform_index <= 255 && floor(var.platform_index) == var.platform_index
+    error_message = "platform_index must be an integer from 0 to 255 (the second octet of 10.<N>.<vlan_id>.<host>)."
+  }
 }

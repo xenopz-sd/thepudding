@@ -30,10 +30,15 @@
 - name: "Bootstrap | DB install (postgres.yml child run against the generated inventory)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - "{{ svc01_generated_inventory }}"
       - ansible/playbooks/postgres.yml
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - "db_engine={{ db_engine | default('postgres') }}"
       - -e
@@ -63,25 +68,14 @@
       - "postgres_client_nontls_subnet={{ postgres_client_nontls_subnet | default(false) }}"
       - -e
       - "openbao_addr={{ openbao_addr | default('') }}"
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (svc01_openbao_admin_token
+            | default(openbao_admin_token, true)
+            | default(lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN'), true)
+            | default('', true)) | default('', true) }}
   args:
     chdir: "{{ svc01_repo_root }}"
-  environment:
-    # The OpenBao admin token for the bao-CLI credential write (postgres-server).
-    # In the child ENV, never argv. Empty when OpenBao storage is not wired for a
-    # given run (the role's write task is gated on an address being present).
-    #
-    # BRIDGE the PREFLIGHT-RESOLVED svc01_openbao_admin_token fact (resolved from
-    # the process env OR the cluster env file — the single source of truth), so the
-    # token in the cluster env file reaches the child without a manual export. Falls
-    # back to the direct process-env lookup so the historical exported-token
-    # convention still works, then to '' for a dev/offline (unwired) run. The
-    # fail-closed wired-but-empty gate lives in svc01_preflight (runs before Phase 3).
-    # See .kiro/specs/fix-svc01-db-install-first-run-transient/.
-    OPENBAO_ADMIN_TOKEN: >-
-      {{ svc01_openbao_admin_token
-         | default(openbao_admin_token, true)
-         | default(lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN'), true)
-         | default('', true) }}
   register: svc01_db_run
   changed_when: "(svc01_db_run.stdout | default('')) is search('changed=[1-9]')"
   no_log: true

@@ -25,15 +25,35 @@
 # before ZITADEL starts. The agent-live interlock (AGENT_LIVE_AUTHORIZED) and the
 # OpenBao admin token are inherited via the child process ENV. no_log — the child
 # run output may carry secrets.
+# apply strips OPENBAO_ADMIN_TOKEN from an install's environment (a stale export would shadow the file), so the token
+# is resolved here like svc06_bootstrap does: the process env first, else the cluster env file (WS-C45). Before this,
+# the child's svc01_handoff probe ran with an empty token (AC-12 run 5 hung on it; earlier runs reported the
+# credential "not written").
+- name: "Provisioning | Resolve the OpenBao admin token for the backing-DB child (env, else the env file) (no_log)"
+  ansible.builtin.set_fact:
+    svc06_openbao_admin_token: >-
+      {{ (lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true) | trim)
+         or (lookup('ansible.builtin.file',
+                    (cluster_env_file if (cluster_env_file is match('^/'))
+                     else svc06_repo_root ~ '/' ~ cluster_env_file),
+                    errors='ignore') | default('', true)
+             | regex_findall('(?m)^[ \t]*OPENBAO_ADMIN_TOKEN[ \t]*=[ \t]*[\"\']?([^\"\'\r\n]*?)[\"\']?[ \t]*$')
+             | first | default('') | trim) }}
+  no_log: true
 - name: "Provisioning | Stand up the ZITADEL backing DB via a child svc-01-bootstrap (no_log)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - ansible/inventory/localhost.yml
       - ansible/playbooks/svc-01-bootstrap.yml
       - -e
       - "cluster_env_file={{ cluster_env_file }}"
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - "project_slug={{ svc06_db_project_slug }}"
       - -e
@@ -67,13 +87,15 @@
       - "postgres_client_nontls_subnet={{ svc06_db_client_nontls_subnet | default(true) }}"
       - -e
       - "openbao_addr={{ svc06_openbao_addr | default('') }}"
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (svc06_openbao_admin_token) | default('', true) }}
   args:
     chdir: "{{ svc06_repo_root }}"
   environment:
     # The agent-live interlock must propagate so the child's svc01_preflight
     # throwaway-guard consult runs under the same authorization.
     AGENT_LIVE_AUTHORIZED: "{{ lookup('ansible.builtin.env', 'AGENT_LIVE_AUTHORIZED') | default('', true) }}"
-    OPENBAO_ADMIN_TOKEN: "{{ lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true) }}"
   register: svc06_db_bootstrap
   changed_when: "(svc06_db_bootstrap.stdout | default('')) is search('changed=[1-9]')"
   no_log: true
@@ -160,7 +182,19 @@
 
 - name: "Provisioning | terraform init (local backend)"
   ansible.builtin.command:
-    argv: [terraform, init, -input=false, -reconfigure]
+    argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
+      - terraform
+      - init
+      - -input=false
+      - -reconfigure
+    stdin: |-
+      {{ (svc06_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ svc06_tf_root }}"
   environment: "{{ svc06_tf_env }}"
@@ -172,6 +206,11 @@
 - name: "Provisioning | terraform init (GitLab HTTP backend)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - init
       - -input=false
@@ -180,10 +219,14 @@
       - "-backend-config=lock_address={{ svc06_env_gitlab_state_address }}/lock"
       - "-backend-config=unlock_address={{ svc06_env_gitlab_state_address }}/lock"
       - -backend-config=username=gitlab-ci-token
-      - "-backend-config=password={{ svc06_env_ci_job_token }}"
+      - -backend-config=/dev/stdin
       - -backend-config=lock_method=POST
       - -backend-config=unlock_method=DELETE
       - -backend-config=retry_wait_min=5
+    stdin: |-
+      {{ (svc06_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
+      password = {{ svc06_env_ci_job_token | to_json }}
   args:
     chdir: "{{ svc06_tf_root }}"
   environment: "{{ svc06_tf_env }}"
@@ -213,6 +256,11 @@
 - name: "Provisioning | terraform apply (ZITADEL LXC, non-interactive, auto-approve)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r TF_VAR_proxmox_api_token; export TF_VAR_proxmox_api_token;
+        exec "$0" "$@"
       - terraform
       - apply
       - -input=false
@@ -223,6 +271,9 @@
       - "-var=zitadel_template_file_id={{ svc06_template_file_id }}"
       - "-var=zitadel_datastore_id={{ svc06_datastore_id }}"
       - "-var=platform_domain={{ svc06_platform_domain }}"
+    stdin: |-
+      {{ (svc06_tf_proxmox_api_token)
+         | default(undef('secret_missing: TF_VAR_proxmox_api_token is empty'), true) }}
   args:
     chdir: "{{ svc06_tf_root }}"
   environment: "{{ svc06_tf_env }}"
@@ -262,7 +313,7 @@
     name: "svc06-20-01"
     groups:
       - zitadel
-    ansible_host: "10.0.20.{{ 10 + (svc06_zitadel_host_index | int) }}"
+    ansible_host: "{{ platform_net_prefix }}.20.{{ 10 + (svc06_zitadel_host_index | int) }}"
     ansible_user: root
     ansible_connection: ssh
   changed_when: false
@@ -278,5 +329,5 @@
     name: known_hosts_refresh
   vars:
     khr_hosts:
-      - ip: "10.0.20.{{ 10 + (svc06_zitadel_host_index | int) }}"
+      - ip: "{{ platform_net_prefix }}.20.{{ 10 + (svc06_zitadel_host_index | int) }}"
         marker: "# {mark} ANSIBLE MANAGED svc06-20-01"

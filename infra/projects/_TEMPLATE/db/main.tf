@@ -1,7 +1,7 @@
 # infra/projects/<slug>/db/main.tf  —  SVC01_Consumer_Root (per-project SVC-01
 # consumer database root).  TEMPLATE/EXAMPLE instance for the test slug
 # the per-project COPY SOURCE (project-consumer-onboarding Task 6.1; ADR-0019;
-# WS-C9: `infra/projects/dronefleet/db` is the instance scaffolded from this).
+# WS-C9: `infra/projects/acmefleet/db` is the instance scaffolded from this).
 #
 # ===========================================================================
 # What this root is (ADR-0019 — reuse, do NOT fork a DB module)
@@ -23,10 +23,10 @@
 # The network slice (`<slug>-infra`) stays the `infra/projects/<slug>/` root
 # (the _TEMPLATE); the DB is this `db/` subdirectory root.
 #
-# WHY `dronefleet` AS THE SCAFFOLD SLUG: the repo scaffolds per-project roots by
+# WHY `acmefleet` AS THE SCAFFOLD SLUG: the repo scaffolds per-project roots by
 # COPYING a representative example (the `_TEMPLATE` convention). This directory
-# IS that example, instantiated for the registered test slug `dronefleet`
-# (projects.yaml: dronefleet -> vlan_id 100). Copy this `db/` directory to
+# IS that example, instantiated for the registered test slug `acmefleet`
+# (projects.yaml: acmefleet -> vlan_id 100). Copy this `db/` directory to
 # `infra/projects/<your-slug>/db/` and change `var.project_slug`'s default (or
 # pass `-var project_slug=<slug>`); everything else — vlan_id, host_index, host
 # IP — is DERIVED, never hand-edited (Req 2.3, 3.8).
@@ -140,4 +140,6 @@ module "db" {
   proxmox_endpoint  = var.proxmox_endpoint
   proxmox_api_token = var.proxmox_api_token
   proxmox_insecure  = var.proxmox_insecure
+
+  platform_index = var.platform_index # 10.<N> (platform-address-plan R2)
 }

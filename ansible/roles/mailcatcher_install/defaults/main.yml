@@ -21,7 +21,7 @@ mailcatcher_container_name: "mailcatcher-mailpit-1"
 
 # --- Ports: published ONLY on the guest's own VLAN-20 IP (never 0.0.0.0) ------
 # cidrhost("10.0.20.0/24", 10 + 11) per the Host_Index_Authority ledger.
-mailcatcher_bind_ip: "10.0.20.21"
+mailcatcher_bind_ip: "{{ platform_net_prefix }}.20.21"
 mailcatcher_smtp_port: 1025   # Mailpit's default SMTP port (container and host side)
 mailcatcher_ui_port: 8025     # Mailpit's default UI/API port (container and host side)
 
@@ -33,7 +33,7 @@ mailcatcher_max_age: "7d"
 mailcatcher_platform_domain: "platform.example.test"
 mailcatcher_ui_host: "mail.{{ mailcatcher_platform_domain }}"
 mailcatcher_traefik_route_enabled: true
-mailcatcher_traefik_guest_host: "10.0.20.12"
+mailcatcher_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 mailcatcher_traefik_guest_user: "root"
 mailcatcher_traefik_guest_python: "/usr/bin/python3"
 mailcatcher_traefik_dynamic_config_dir: "/etc/traefik/dynamic"

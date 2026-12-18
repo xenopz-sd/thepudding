@@ -190,6 +190,9 @@
 - name: "Teardown | Empty each bucket over S3 (s3_smoke.py purge, credentials in env only)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r S3_SECRET_ACCESS_KEY; export S3_SECRET_ACCESS_KEY; exec "$0" "$@"'
       - "{{ lookup('ansible.builtin.env', 'HOME') }}/venv/devinfra/bin/python"
       - scripts/installer/s3_smoke.py
       - --endpoint
@@ -197,11 +200,13 @@
       - --bucket
       - "{{ (item.stdout | from_json).globalAliases | first }}"
       - purge
+    stdin: |-
+      {{ (garage_bp_td_secret)
+         | default(undef('secret_missing: S3_SECRET_ACCESS_KEY is empty'), true) }}
   args:
     chdir: "{{ playbook_dir | dirname | dirname }}"
   environment:
     S3_ACCESS_KEY_ID: "{{ garage_bp_td_access }}"
-    S3_SECRET_ACCESS_KEY: "{{ garage_bp_td_secret }}"
   loop: "{{ garage_bp_td_info.results }}"
   loop_control:
     label: "{{ (item.stdout | from_json).globalAliases | first | default(item.item) }}"
@@ -265,17 +270,19 @@
 - name: "Teardown | Probe the OpenBao entry (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ garage_bp_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ garage_bp_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           garage_bp_openbao_primary_container_name, garage_bp_openbao_bao_bin, 'kv', 'get', '-field=access_key_id']
          + (['-tls-skip-verify'] if (garage_bp_openbao_tls_skip_verify | bool) else [])
-         + [garage_bp_secret_path] }}
+         + [garage_bp_secret_path]) }}
+    stdin: |-
+      {{ (garage_bp_openbao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ garage_bp_openbao_cli_host }}"
   vars:
     ansible_connection: ssh
     ansible_user: "{{ garage_bp_openbao_cli_user }}"
     ansible_python_interpreter: "{{ garage_bp_openbao_cli_python }}"
-  environment:
-    BAO_TOKEN: "{{ garage_bp_openbao_token }}"
   register: garage_bp_td_bao_probe
   run_once: true
   changed_when: false
@@ -285,17 +292,19 @@
 - name: "Teardown | Delete the OpenBao entry, all versions (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ garage_bp_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ garage_bp_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           garage_bp_openbao_primary_container_name, garage_bp_openbao_bao_bin, 'kv', 'metadata', 'delete']
          + (['-tls-skip-verify'] if (garage_bp_openbao_tls_skip_verify | bool) else [])
-         + [garage_bp_secret_path] }}
+         + [garage_bp_secret_path]) }}
+    stdin: |-
+      {{ (garage_bp_openbao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ garage_bp_openbao_cli_host }}"
   vars:
     ansible_connection: ssh
     ansible_user: "{{ garage_bp_openbao_cli_user }}"
     ansible_python_interpreter: "{{ garage_bp_openbao_cli_python }}"
-  environment:
-    BAO_TOKEN: "{{ garage_bp_openbao_token }}"
   run_once: true
   changed_when: true
   no_log: true
@@ -330,17 +339,19 @@
 - name: "Teardown | VERIFY — probe the OpenBao entry again (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ garage_bp_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
+      {{ ['sh', '-c', '[ -t 0 ] && exec </dev/null; IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ garage_bp_openbao_cli_bao_addr, '-e', 'BAO_TOKEN',
           garage_bp_openbao_primary_container_name, garage_bp_openbao_bao_bin, 'kv', 'get', '-field=access_key_id']
          + (['-tls-skip-verify'] if (garage_bp_openbao_tls_skip_verify | bool) else [])
-         + [garage_bp_secret_path] }}
+         + [garage_bp_secret_path]) }}
+    stdin: |-
+      {{ (garage_bp_openbao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ garage_bp_openbao_cli_host }}"
   vars:
     ansible_connection: ssh
     ansible_user: "{{ garage_bp_openbao_cli_user }}"
     ansible_python_interpreter: "{{ garage_bp_openbao_cli_python }}"
-  environment:
-    BAO_TOKEN: "{{ garage_bp_openbao_token }}"
   register: garage_bp_td_bao_after
   run_once: true
   changed_when: false

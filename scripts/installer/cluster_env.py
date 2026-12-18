@@ -486,6 +486,26 @@ def resolve_registration_mode(env: dict[str, str]) -> str:
     return value
 
 
+# --- Platform index (platform-address-plan R1) -----------------------------------
+# ONE optional cluster env key, PLATFORM_INDEX, is the second octet of every platform address: 10.<N>.<vlan_id>.<host>
+# (NET-00 §3). Absent means 0, today's plan. Like PLATFORM_DOMAIN it is deliberately NOT a SCHEMA row, so the TF_VAR
+# mapping of every existing env file is unchanged; the consumers that need it call this resolver.
+PLATFORM_INDEX_KEY = "PLATFORM_INDEX"
+_INDEX_RE = re.compile(r"^[0-9]{1,3}$")
+
+
+def resolve_platform_index(env: dict[str, str]) -> int:
+    """Return PLATFORM_INDEX as an integer from 0 to 255, or 0 when the key is absent.
+
+    Any other value raises :class:`ValidationError` naming the key and the range, never the value."""
+    value = _present(env, PLATFORM_INDEX_KEY)
+    if value is None:
+        return 0
+    if not _INDEX_RE.match(value) or int(value) > 255:
+        raise ValidationError(f"{PLATFORM_INDEX_KEY} must be an integer from 0 to 255")
+    return int(value)
+
+
 def resolve_env_file(path: str) -> dict[str, str]:
     """End-to-end: load ``path``, parse, resolve, and validate.
 
@@ -535,7 +555,23 @@ def main(argv: list[str] | None = None) -> int:
         help="Print only the validated PLATFORM_DOMAIN (empty line when absent); "
         "no mandatory-variable validation.",
     )
+    parser.add_argument(
+        "--platform-index",
+        action="store_true",
+        help="Print only the validated PLATFORM_INDEX (0 when absent); no mandatory-variable validation.",
+    )
     args = parser.parse_args(argv)
+    if args.platform_index:
+        try:
+            index = resolve_platform_index(load_env_file(args.env_file))
+        except EnvFileNotFoundError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        except ValidationError as exc:
+            print(f"cluster env validation failed: {exc}", file=sys.stderr)
+            return 3
+        print(index)
+        return 0
     if args.platform_domain:
         try:
             domain = resolve_platform_domain(load_env_file(args.env_file))

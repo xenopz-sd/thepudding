@@ -37,19 +37,25 @@
 - name: "Seed (grafana-admin) | Probe the existing Break_Glass_Admin password in OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
-          '-e', 'BAO_TOKEN=' ~ observability_bao_token,
+      {{ ['sh', '-c',
+          '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; IFS= read -r BAO_TOKEN; ' ~
+          'export OPENBAO_ADMIN_TOKEN BAO_TOKEN; ' ~
+          'exec "$0" "$@"'] + (
+         ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
+          '-e', 'BAO_TOKEN',
           observability_openbao_primary_container_name, observability_openbao_bao_bin, 'kv', 'get']
          + (['-tls-skip-verify'] if (observability_openbao_tls_skip_verify | bool) else [])
          + ['-field=' ~ observability_grafana_admin_secret_field,
-            observability_grafana_admin_secret_path] }}
+            observability_grafana_admin_secret_path]) }}
+    stdin: |-
+      {# stdin-may-be-empty: exported for the call's environment only; bao authenticates with BAO_TOKEN -#}
+      {{ ((lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true))) | default('', true) }}
+      {{ (observability_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
   delegate_to: "{{ observability_openbao_cli_host }}"
   vars:
     ansible_user: "{{ observability_openbao_cli_user | default('root') }}"
     ansible_python_interpreter: "{{ observability_openbao_cli_python | default('/usr/bin/python3') }}"
-  environment:
-    # The platform-admin token for the delegated bao-CLI call — ENV, not argv.
-    OPENBAO_ADMIN_TOKEN: "{{ lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true) }}"
   register: obs_seed_admin_probe
   failed_when: false
   changed_when: false
@@ -81,18 +87,26 @@
 - name: "Seed (grafana-admin) | Write the generated password into OpenBao (no_log)"
   ansible.builtin.command:
     argv: >-
-      {{ ['docker', 'exec', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
-          '-e', 'BAO_TOKEN=' ~ observability_bao_token,
+      {{ ['sh', '-c',
+          '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; IFS= read -r BAO_TOKEN; ' ~
+          'export OPENBAO_ADMIN_TOKEN BAO_TOKEN; ' ~
+          'exec "$0" "$@"'] + (
+         ['docker', 'exec', '-i', '-e', 'BAO_ADDR=' ~ observability_openbao_cli_bao_addr,
+          '-e', 'BAO_TOKEN',
           observability_openbao_primary_container_name, observability_openbao_bao_bin, 'kv', 'put']
          + (['-tls-skip-verify'] if (observability_openbao_tls_skip_verify | bool) else [])
-         + [observability_grafana_admin_secret_path,
-            observability_grafana_admin_secret_field ~ '=' ~ obs_seed_admin_password] }}
+         + [observability_grafana_admin_secret_path, '-']) }}
+    # The two token lines, then the record as JSON (`kv put <path> -`): the password is not on the argv.
+    stdin: |-
+      {# stdin-may-be-empty: exported for the call's environment only; bao authenticates with BAO_TOKEN -#}
+      {{ ((lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true))) | default('', true) }}
+      {{ (observability_bao_token)
+         | default(undef('secret_missing: BAO_TOKEN is empty'), true) }}
+      {{ ({observability_grafana_admin_secret_field: obs_seed_admin_password} | to_json) }}
   delegate_to: "{{ observability_openbao_cli_host }}"
   vars:
     ansible_user: "{{ observability_openbao_cli_user | default('root') }}"
     ansible_python_interpreter: "{{ observability_openbao_cli_python | default('/usr/bin/python3') }}"
-  environment:
-    OPENBAO_ADMIN_TOKEN: "{{ lookup('ansible.builtin.env', 'OPENBAO_ADMIN_TOKEN') | default('', true) }}"
   register: obs_seed_admin_put
   changed_when: true
   no_log: true

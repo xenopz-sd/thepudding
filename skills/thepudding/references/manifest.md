@@ -111,7 +111,7 @@ secrets:
   workload_token_max_ttl: 14400
 ```
 
-More: `minimal`, `database-only`, `database-only-explicit`, `object-storage`, `dev-flags` and `full-dronefleet` (all six blocks) are in the examples directory.
+More: `minimal`, `database-only`, `database-only-explicit`, `object-storage`, `dev-flags` and `full-acmefleet` (all six blocks) are in the examples directory.
 
 ### Limits you can hit
 

@@ -12,18 +12,14 @@
 # NO throwaway guard here — this bucket mutates only the workstation, never the
 # shared/throwaway/production cluster (Req 7.4).
 #
-# Two modes:
-#   * EMIT (DEFAULT, mutates nothing): compose from the resolved cluster.env the
+# One mode since workstation-networking (owner decision 2026-12-14: APPLY removed;
+# scripts/installer/workstation_network.py writes the route and the pin):
+#   * EMIT (mutates nothing): compose from the resolved cluster.env the
 #     exact `sudo ip route add 10.0.<vlan>.0/24 via <proxmox-lan-ip>` command(s)
 #     for the served VLAN subnet(s), the ifupdown persistence snippet, and the
 #     `~/.ssh/config` identity-pin block, then print them ALL via a single
 #     `ansible.builtin.debug` with every placeholder RESOLVED — directly
 #     runnable / shareable (Req 5.1, 5.4).
-#   * APPLY (opt-in, `when: devmachine_apply | default(false) | bool`): add the
-#     route(s) (idempotent — an already-present route is not an error), write
-#     the persistence file, and ensure the ssh_config block via blockinfile
-#     (Req 5.2, 5.3). A step failing (e.g. no sudo) surfaces the OS error and
-#     leaves the rest documented (Req 5.5).
 
 # ------------------------------------------------------------------ #
 # Resolve cluster.env INDEPENDENTLY (the devmachine bucket runs         #
@@ -68,7 +64,7 @@
     msg: >-
       PROXMOX_HOST_LAN_IP is not set in {{ cluster_env_file }} — the devmachine
       bucket needs it as the `via` gateway for the static route
-      (`ip route add 10.0.<vlan>.0/24 via <proxmox-lan-ip>`). Add
+      (`ip route add {{ platform_net_prefix }}.<vlan>.0/24 via <proxmox-lan-ip>`). Add
       PROXMOX_HOST_LAN_IP=<your Proxmox host LAN IP> to {{ cluster_env_file }}
       (see cluster.env.example) and re-run.
   when: (platform_devmachine_lan_ip | trim) | length == 0
@@ -88,20 +84,26 @@
     platform_devmachine_artefacts: >-
       {{ platform_devmachine_artefacts | default([]) + [{
            'vlan': item,
-           'subnet': ('10.0.0.0/16' if item == 'platform' else '10.0.' ~ item ~ '.0/24'),
-           'route_cmd': 'sudo ip route add ' ~ ('10.0.0.0/16' if item == 'platform' else '10.0.' ~ item ~ '.0/24')
-                        ~ ' via ' ~ platform_devmachine_lan_ip,
+           'subnet': platform_devmachine_subnet,
+           'route_cmd': 'sudo ip route add ' ~ platform_devmachine_subnet ~ ' via ' ~ platform_devmachine_lan_ip,
            'persist_file': platform_devmachine_persist_dir
-                           ~ '/sdn-route-' ~ item ~ '.cfg',
+                           ~ '/sdn-route-' ~ platform_devmachine_file_tag ~ item ~ '.cfg',
            'persist_lines': [
              'iface ' ~ platform_devmachine_iface ~ ' inet manual',
-             '    up   ip route add ' ~ ('10.0.0.0/16' if item == 'platform' else '10.0.' ~ item ~ '.0/24')
-               ~ ' via ' ~ platform_devmachine_lan_ip,
-             '    down ip route del ' ~ ('10.0.0.0/16' if item == 'platform' else '10.0.' ~ item ~ '.0/24')
-               ~ ' via ' ~ platform_devmachine_lan_ip
+             '    up   ip route add ' ~ platform_devmachine_subnet ~ ' via ' ~ platform_devmachine_lan_ip,
+             '    down ip route del ' ~ platform_devmachine_subnet ~ ' via ' ~ platform_devmachine_lan_ip
            ]
          }] }}
-  # D-1 (consumer-local-mode): `platform_range` is one 10.0.0.0/16 route; `per_vlan` one /24 per served VLAN.
+  # D-1 (consumer-local-mode): `platform_range` is one 10.<N>.0.0/16 route; `per_vlan` one /24 per served VLAN.
+  # 10.<N> is the platform prefix (platform-address-plan R12).
+  vars:
+    platform_devmachine_prefix: "{{ platform_net_prefix }}"
+    # Index 0 keeps today's file names; another index gets its own files, so two platforms keep two routes (R12).
+    platform_devmachine_file_tag: >-
+      {{ '' if (platform_index | int) == 0 else (platform_index | string) ~ '-' }}
+    platform_devmachine_subnet: >-
+      {{ (platform_devmachine_prefix ~ '.0.0/16') if item == 'platform'
+         else (platform_devmachine_prefix ~ '.' ~ item ~ '.0/24') }}
   loop: >-
     {{ ['platform'] if platform_devmachine_route_scope == 'platform_range'
        else platform_devmachine_served_vlans }}
@@ -110,17 +112,29 @@
 # wildcard Host 10.0.* block (covers VLAN 20 + every project VLAN per NET-00)
 # and a Host <proxmox-lan-ip> block for the host over the LAN. Composed once and
 # reused by both modes.
+#
+# IdentityFile is the PUBLIC key on purpose (platform_devmachine_ssh_identity is
+# the env file's PROXMOX_SSH_PUBLIC_KEY_FILE, a .pub path). With IdentitiesOnly,
+# ssh then offers only the agent key that matches that public key, and needs no
+# private key file on disk (for example a 1Password or other agent-held key).
+# Without the pin, ssh offers every agent key in turn, and an agent with more
+# keys than the guest's MaxAuthTries (6) fails with "Too many authentication
+# failures" before it reaches the right one (seen in the AC-11 live run).
 - name: "DevMachine | Compose the ~/.ssh/config identity-pin block"
+  vars:
+    platform_devmachine_prefix: "{{ platform_net_prefix }}"
   ansible.builtin.set_fact:
     platform_devmachine_ssh_block: |
       # All SDN guests (VLAN 20 shared services + every project VLAN 100+):
-      # 10.0.<vlan>.0/24 per NET-00, so 10.0.0.0/16 covers them all in one block.
-      Host 10.0.*
+      # {{ platform_devmachine_prefix }}.<vlan>.0/24 per NET-00, so {{ platform_devmachine_prefix
+      }}.0.0/16 covers them all in one block.
+      Host {{ platform_devmachine_prefix }}.*
           User root
           IdentitiesOnly yes
           IdentityFile {{ platform_devmachine_ssh_identity }}
+          UserKnownHostsFile ~/.ssh/known_hosts.d/thepudding-{{ platform_index }}
 
-      # The Proxmox host itself (reached over the LAN, not via 10.0.*):
+      # The Proxmox host itself (reached over the LAN, not via {{ platform_devmachine_prefix }}.*):
       Host {{ platform_devmachine_lan_ip }}
           User root
           IdentitiesOnly yes
@@ -164,61 +178,11 @@
       }}
 
 # ------------------------------------------------------------------ #
-# APPLY mode — OPT-IN. Every mutating task below is gated              #
-# `when: devmachine_apply | default(false) | bool`. A failing step     #
-# (e.g. no sudo) surfaces the OS error; the emitted commands above     #
-# remain the documented fallback (Req 5.2, 5.3, 5.5).                  #
+# No APPLY mode (workstation-networking, owner decision 2026-12-14).   #
+# The workstation's route and SSH pin are written by                   #
+# scripts/installer/workstation_network.py (NetworkManager, else the   #
+# root-owned helper, else the one announced setup step); apply runs it #
+# with --install-missing, and an operator runs                         #
+#   workstation_network.py apply --cluster-env <file>                  #
+# This role only prints the commands above. It mutates nothing.        #
 # ------------------------------------------------------------------ #
-
-- name: "DevMachine | APPLY — add the static route(s) (idempotent)"
-  ansible.builtin.command:
-    argv:
-      - ip
-      - route
-      - add
-      - "{{ item.subnet }}"
-      - via
-      - "{{ platform_devmachine_lan_ip }}"
-  become: true
-  loop: "{{ platform_devmachine_artefacts }}"
-  loop_control:
-    label: "{{ item.subnet }} via {{ platform_devmachine_lan_ip }}"
-  register: platform_devmachine_route_add
-  # An already-present route is NOT an error (idempotent): the kernel returns
-  # "RTNETLINK answers: File exists". Any OTHER non-zero rc (e.g. no sudo) still
-  # fails, surfacing the real OS error (Req 5.5).
-  failed_when:
-    - platform_devmachine_route_add.rc != 0
-    - "'File exists' not in (platform_devmachine_route_add.stderr | default(''))"
-  # Changed only when the route was actually added (rc 0), not on the
-  # already-present no-op.
-  changed_when: platform_devmachine_route_add.rc == 0
-  when: devmachine_apply | default(false) | bool
-
-- name: "DevMachine | APPLY — ensure the persistence drop-in directory"
-  ansible.builtin.file:
-    path: "{{ platform_devmachine_persist_dir }}"
-    state: directory
-    mode: "0755"
-  become: true
-  when: devmachine_apply | default(false) | bool
-
-- name: "DevMachine | APPLY — write the ifupdown persistence stanza(s) (idempotent)"
-  ansible.builtin.copy:
-    dest: "{{ item.persist_file }}"
-    content: "{{ (item.persist_lines | join(platform_devmachine_nl)) ~ platform_devmachine_nl }}"
-    mode: "0644"
-  become: true
-  loop: "{{ platform_devmachine_artefacts }}"
-  loop_control:
-    label: "{{ item.persist_file }}"
-  when: devmachine_apply | default(false) | bool
-
-- name: "DevMachine | APPLY — ensure the ~/.ssh/config identity-pin block (idempotent)"
-  ansible.builtin.blockinfile:
-    path: "{{ platform_devmachine_ssh_config_path }}"
-    block: "{{ platform_devmachine_ssh_block }}"
-    marker: "{{ platform_devmachine_ssh_config_marker }}"
-    create: true
-    mode: "0600"
-  when: devmachine_apply | default(false) | bool

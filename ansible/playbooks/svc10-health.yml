@@ -19,8 +19,8 @@
   vars:
     svc10_health_retries: 24
     svc10_health_delay: 5
-    svc10_bind_ip: "10.0.20.25"
-    svc10_traefik_ip: "10.0.20.12"
+    svc10_bind_ip: "{{ platform_net_prefix }}.20.25"
+    svc10_traefik_ip: "{{ platform_net_prefix }}.20.12"
     svc10_platform_domain: "platform.example.test"
     svc10_guest_name: "svc10-20-01"
     svc10_public_name: "debian.org"
@@ -30,6 +30,11 @@
     svc10_recursor_web_port: 8082
     svc10_api_base: "http://{{ svc10_bind_ip }}:{{ svc10_auth_web_port }}/api/v1"
   tasks:
+    # The platform index (-e platform_index=N from the orchestrator) sets the address
+    # prefix 10.<N> (platform-address-plan R5).
+    - name: Resolve the platform index
+      ansible.builtin.import_role:
+        name: platform_address
     - name: "Health | Stage 1 — both PowerDNS containers are running"
       ansible.builtin.command:
         argv: [docker, inspect, -f, "{{ '{{' }}.State.Running{{ '}}' }}", "{{ item }}"]

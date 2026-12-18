@@ -17,7 +17,7 @@ output "workload_enabled" {
 }
 
 output "workload_ipv4_address" {
-  description = "The workload guest's computed static IPv4 (bare address) = cidrhost(\"10.0.<vlan_id>.0/24\", 10 + ledger_index) (NET-00 §3). NULL when the guest is disabled."
+  description = "The workload guest's computed static IPv4 (bare address) = cidrhost(\"10.<platform_index>.<vlan_id>.0/24\", 10 + ledger_index) (NET-00 §3). NULL when the guest is disabled."
   value       = one(module.workload[*].ipv4_address)
 }
 

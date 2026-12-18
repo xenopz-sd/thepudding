@@ -9,4 +9,7 @@ galaxy_info:
     reconcile known_hosts.
   license: Apache-2.0
   min_ansible_version: "2.15"
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: svc06_provision

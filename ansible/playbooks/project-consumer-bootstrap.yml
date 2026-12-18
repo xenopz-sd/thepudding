@@ -42,14 +42,14 @@
 #     -i ansible/inventory/localhost.yml \
 #     ansible/playbooks/project-consumer-bootstrap.yml \
 #     -e cluster_env_file=cluster.dev.env \
-#     -e project_slug=dronefleet
+#     -e project_slug=acmefleet
 #
 # Clean-slate reset (Req 7):
 #   ~/venv/devinfra/bin/ansible-playbook \
 #     -i ansible/inventory/localhost.yml \
 #     ansible/playbooks/project-consumer-bootstrap.yml \
 #     -e clean_slate=true -e clean_slate_confirm=force \
-#     -e project_slug=dronefleet
+#     -e project_slug=acmefleet
 - name: Project consumer onboarding — Day-0 orchestrator (composes onboarders)
   hosts: localhost
   connection: local
@@ -100,7 +100,7 @@
     # The SAME literal default SVC-06 uses (svc06_openbao_addr: "10.0.20.10"), the
     # authoritative precedent this mirrors. Override to "" ONLY for a deliberate
     # dev/offline run (an explicit -e openbao_addr= still disables the write).
-    openbao_addr: "10.0.20.10"
+    openbao_addr: "{{ platform_net_prefix }}.20.10"
 
     # --- Bounded degraded-mode dependency-probe timeout (Req 9.1). ---
     dependency_probe_timeout: 30
@@ -123,6 +123,9 @@
     # consumer_facts_out: where the facts file is written (a temporary file the launcher reads and deletes).
     # Empty means no facts file (an ordinary operator run).
     consumer_facts_out: ""
+    # consumer_handoff_failure_out: where the handoff writer leaves a marker when the file cannot be
+    # written (the launcher reads and deletes it).
+    consumer_handoff_failure_out: ""
     # consumer_observed_out: where plan and status write what the readers observed (the launcher reads and deletes it).
     consumer_observed_out: ""
     # consumer_via_launcher: set by scripts/installer/consumer_apply.py, which holds the apply lock for the whole run.
@@ -139,6 +142,12 @@
         name: platform_domain
       vars:
         platform_domain_var: consumer_platform_domain
+    # PLATFORM_INDEX in the cluster env file sets platform_index and the address
+    # prefix 10.<N> (platform-address-plan R5); an explicit -e still wins. Before
+    # any role that builds an address or runs Terraform.
+    - name: Resolve PLATFORM_INDEX from the cluster env file
+      ansible.builtin.import_role:
+        name: platform_address
     - name: Assert the requested action is supported
       ansible.builtin.assert:
         that:

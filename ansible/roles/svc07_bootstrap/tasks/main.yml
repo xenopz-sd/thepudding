@@ -100,6 +100,8 @@
       - -i
       - "{{ svc07_generated_inventory }}"
       - ansible/playbooks/openbao.yml
+      - -e
+      - "platform_index={{ platform_index }}"
       - --tags
       - install,init
       - --limit
@@ -304,10 +306,17 @@
 - name: "Bootstrap | Task 8.4 — primary bootstrap (openbao.yml install,init + mint, no_log)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_BOOTSTRAP_TRANSIT_TOKEN;
+        export OPENBAO_BOOTSTRAP_TRANSIT_TOKEN; exec "$0" "$@"
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - "{{ svc07_generated_inventory }}"
       - ansible/playbooks/openbao.yml
+      - -e
+      - "platform_index={{ platform_index }}"
       - --tags
       - install,init
       - --limit
@@ -334,6 +343,9 @@
       - "openbao_bootstrap_external_copy_expected={{ not svc07_seal_token_handoff_stat.stat.exists }}"
       - -e
       - "openbao_bootstrap_dotenv_path={{ svc07_bootstrap_dotenv_abspath }}"
+    stdin: |-
+      {{ (svc07_primary_transit_token)
+         | default(undef('secret_missing: OPENBAO_BOOTSTRAP_TRANSIT_TOKEN is empty'), true) }}
   args:
     chdir: "{{ svc07_repo_root }}"
   vars:
@@ -344,8 +356,6 @@
       {{ (svc07_repo_root ~ '/' ~ cluster_env_file)
          if not (cluster_env_file is match('^/'))
          else cluster_env_file }}
-  environment:
-    OPENBAO_BOOTSTRAP_TRANSIT_TOKEN: "{{ svc07_primary_transit_token }}"
   register: svc07_primary_bootstrap
   changed_when: "(svc07_primary_bootstrap.stdout | default('')) is search('changed=[1-9]')"
   # A failing child normally fails here (-> the Phase-3 rescue). With the dev-only

@@ -32,15 +32,20 @@ import yaml
 import cluster_env
 import consumer_apply_lock as lock_mod
 import consumer_apply_result as res
+import consumer_closure as cc
 import consumer_handoff as ch
 import consumer_handoff_facts as chf
 import consumer_install as ci
+import workstation_network as wn
 import consumer_local as cl
 import consumer_manifest as cm
 import consumer_manifest_location as mloc
 import consumer_plan as cp
 import consumer_policy
 import consumer_register as creg
+import address_plan_check as apc
+import service_adopt as sa
+import platform_isolation as pisol
 import proxmox_read as pr
 __all__ = ["main", "run_apply", "run_read", "run_register", "run_refresh", "playbook_argv", "REPO_ROOT"]  # deploy: consumer_deploy.py
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -104,9 +109,10 @@ def _registered(repo_root: Path, slug: str) -> bool:
 
 
 def playbook_argv(slug: str, manifest_rel: str, cluster_env: str, facts_out: str, retry: str, action: str = "apply",
-                  observed_out: str = "", extra_vars: Mapping[str, str] | None = None) -> list[str]:
+                  observed_out: str = "", extra_vars: Mapping[str, str] | None = None, handoff_failure_out: str = "") -> list[str]:
     """The fixed playbook argument list (AP-IN-01). Paths and names only. `clean_slate=false` is explicit (AP-CS-01)."""
     extra = ["-e", f"consumer_observed_out={observed_out}"] if observed_out else []
+    extra += ["-e", f"consumer_handoff_failure_out={handoff_failure_out}"] if handoff_failure_out else []
     for key, value in (extra_vars or {}).items():
         extra += ["-e", f"{key}={value}"]
     return [
@@ -177,6 +183,15 @@ def _cannot_run(code: str, message: str, fmt: str, out, slug: str | None = None,
                                     handoff_written=False, handoff_result=None, errors=[err]), fmt, out)
 
 
+def _read_handoff_failure(path: Path) -> dict[str, str] | None:
+    """The marker the handoff writer leaves when it cannot write the file (``reason`` schema or io, the schema ``path``), or None."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("reason") not in ("schema", "io", "platform_index_missing"):
+        return None
+    return {"reason": str(data["reason"]), "path": str(data.get("path") or "")[:200]}
 def _read_facts(path: Path) -> dict[str, Any] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -187,7 +202,7 @@ def _read_facts(path: Path) -> dict[str, Any] | None:
 
 def _write_preflight_handoff(*, slug: str, effective: Mapping[str, Any], facts: Mapping[str, Any], exit_code: int, environment: str,
                              domain: str, manifest_rel: str, manifest_abs: Path, handoff_path: Path, retry: str, cluster_env_rel: str,
-                             probe: Callable[..., Any]) -> bool:
+                             probe: Callable[..., Any], platform_index: int) -> bool:
     """Write the handoff of a run that stopped before the playbook mutated anything: exit 4 or 8 (HO-ERR-06, AP-DEG-03)."""
     try:
         sha = hashlib.sha256(manifest_abs.read_bytes()).hexdigest()
@@ -196,7 +211,8 @@ def _write_preflight_handoff(*, slug: str, effective: Mapping[str, Any], facts: 
             "manifest": {"path": manifest_rel, "schema_version": effective.get("schema_version", 1), "sha256": sha},
             "effective": dict(effective), "preflight_errors": facts.get("preflight_errors") or {}, "exit_code": exit_code,
             "retry_command": retry, "cluster_env_file": cluster_env_rel, "recorded": {}, "failed_phase": "preflight",
-            "platform_probes": probe(environment, (REPO_ROOT / ".pki" / "platform-root-ca.pem").exists()),
+            "platform_probes": probe(environment, (REPO_ROOT / ".pki" / "platform-root-ca.pem").exists(), platform_index=platform_index),
+            "platform_index": platform_index,
             "root_published": (REPO_ROOT / ".pki" / "platform-root-ca.pem").exists(),
         }
         document = ch.build(chf.assemble(record), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -237,12 +253,115 @@ def _local_error(exc: "cl.LocalError", slug: str, register_cmd: str, retry: str,
                                 description="The VLAN this clone's registry gives the project already holds another project's guests on the "
                                             "cluster, so this clone's projects.yaml is behind the cluster (for example a fresh clone). Restore "
                                             "projects.yaml from the clone that created those guests. Nothing was changed.")
+    if exc.code == "registry_unreadable":
+        path = exc.context.get("path", "infra/platform-foundation/projects.yaml")
+        return res.error_object("registry_unreadable", str(exc), retryable=False, remedy_kind="operator", context=exc.context,
+                                description=f"Repair {path}: it must be valid YAML that the registry tools can read (for the project "
+                                            "registry, a mapping with a projects list; `projects: []` is the empty form). Restore it "
+                                            "from git if unsure, then run this command again. Nothing was changed.")
     if exc.code == "platform_service_unreachable":
         return res.error_object("platform_service_unreachable", str(exc), retryable=True, remedy_kind="retry", command=retry,
                                 context=exc.context, description="Check that the Proxmox API answers with the token of the cluster env "
                                                                  "file, then run this command again. Nothing was changed.")
     return res.error_object(exc.code, str(exc), retryable=False, remedy_kind="operator", context=exc.context,
                             description="No VLAN id is left for a new project. Ask the platform operator.")
+
+
+def _adopt_legacy(repo_root: Path, effective: Mapping[str, Any], environment: str, env: Mapping[str, str],
+                  run: Callable[..., Any] | None) -> dict[str, Any]:
+    """Adopt every legacy service (``service_adopt``). ``blocking``: the unadoptable ones this manifest needs (apply stops on them);
+    ``report``: the ``adoption`` object of the result, or ``None`` when there was nothing to adopt."""
+    import service_adopt as sa
+
+    graph = cc.load_graph()
+    legacy = cl.legacy_nodes(graph, repo_root)
+    if not legacy:
+        return {"blocking": [], "report": None}
+    result = sa.adopt(graph, repo_root, env, legacy, **({"run": run} if run is not None else {}))
+    root_ca = (repo_root / ".pki" / "platform-root-ca.pem").exists()
+    needed = set(cl.install_plan(effective, graph, environment=environment, present=set(), root_ca_present=root_ca))
+    blocking = [u for u in result["unadoptable"] if u["service"] in needed]
+    return {"blocking": blocking, "report": {"adopted": result["adopted"], "unadoptable": result["unadoptable"]}}
+
+
+def _adoption_preview(repo_root: Path, effective: Mapping[str, Any], environment: str, env: Mapping[str, str],
+                      run: Callable[..., Any]) -> dict[str, Any] | None:
+    """``plan``'s adoption preview (before an upgrade): per unfinished service, what apply would do, from the same health checks
+    (``service_adopt.preview``). Writes nothing. ``None`` when every service is installed or absent."""
+    import service_adopt as sa
+
+    graph = cc.load_graph()
+    services = sa.preview(graph, repo_root, env, run=run)
+    if not services:
+        return None
+    root_ca = (repo_root / ".pki" / "platform-root-ca.pem").exists()
+    needed = set(cl.install_plan(effective, graph, environment=environment, present=set(), root_ca_present=root_ca))
+    for entry in services:
+        entry["needed"] = entry["service"] in needed
+        entry["blocks_apply"] = entry["decision"] == "unadoptable" and entry["needed"]
+    return {"services": services}
+
+
+def _unadoptable_warning(entry: Mapping[str, Any], cluster_env_rel: str) -> dict[str, Any]:
+    """plan: the warning for a needed service the preview finds unadoptable (apply would stop on it with exit 8)."""
+    graph = cc.load_graph()
+    install = cc.install_command(graph, entry["service"], cluster_env_rel) if (graph["nodes"].get(entry["service"]) or {}).get("install") else None
+    return {"code": "platform_service_unadoptable",
+            "message": (f"{entry['service']} fails its health check, so apply stops on it (exit 8); apply never reinstalls it itself. "
+                        "Fix the service, or reinstall it knowingly with the command in context.")[:300],
+            "context": {"service": entry["service"], "inventory": entry["inventory"], "check": str(entry["reason"])[:200], "command": install}}
+
+
+def _unadoptable_error(entry: Mapping[str, Any], retry: str, cluster_env_rel: str) -> dict[str, Any]:
+    """exit 8: a service of an earlier release fails its health check, so it is not adopted, and apply never reinstalls it itself."""
+    graph = cc.load_graph()
+    install = cc.install_command(graph, entry["service"], cluster_env_rel) if (graph["nodes"].get(entry["service"]) or {}).get("install") else None
+    return res.error_object("platform_service_unadoptable",
+                            f"{entry['service']} was installed without a completion marker and fails its health check ({entry['reason']}).",
+                            retryable=True, remedy_kind="operator", command=install,
+                            description=("It is not adopted and not reinstalled automatically. Fix the service (it may only be down), then run "
+                                         "apply again; to reinstall it knowingly, run its bootstrap (the command) on its existing guests."),
+                            context={"service": entry["service"], "path": entry["inventory"], "check": str(entry["reason"])[:200]})
+
+
+def _workstation_steps(workstation: Mapping[str, Any] | None) -> list[dict[str, Any]] | None:
+    """The workstation step this run left announced: the DNS step when the workstation could not set up this platform's DNS itself
+    (workstation-networking R18; the one-time setup). ``None`` when there is none."""
+    dns = (workstation or {}).get("dns") or {}
+    if dns.get("path") != "announced" or not dns.get("command"):
+        return None
+    return [{"step": "dns", "command": dns["command"], "path": dns["files"][-1], "description": str(dns["reason"])[:300]}]
+
+
+def _workstation_dns_error(domain: str, platform_index: int, plan: Mapping[str, Any], retry: str) -> dict[str, Any]:
+    """exit 2: the platform answers through its ingress but this workstation does not resolve its domain (AC-11). The remedy is the
+    workstation's own DNS step (workstation-networking): apply --install-missing when the helper and the forwarder are set up, else
+    the one-time workstation setup."""
+    path = f"/etc/systemd/resolved.conf.d/thepudding-{platform_index}.conf"
+    command = plan.get("command") or (f"{retry} --install-missing" if plan.get("path") == "helper" else None)
+    return res.error_object("workstation_dns_missing", f"This workstation does not resolve auth.{domain}, but the platform answers through its ingress.",
+                            retryable=False, remedy_kind="operator", command=command,
+                            description=(f"{plan.get('reason', '')}. Run the command, then run apply again: this platform's DNS goes through the "
+                                         f"local forwarder ({path} and /etc/thepudding/dnsmasq.d/thepudding-{platform_index}.conf)."
+                                         )[:300],
+                            context={"workstation_steps": "dns", "check": f"auth.{domain}", "path": path})
+
+
+def _error_from_facts(facts: Mapping[str, Any] | None, exit_code: int, retry: str) -> dict[str, Any]:
+    """The error of a non-zero exit that no specific branch named: the first preflight error the playbook recorded (exit 4 or 8 carry
+    them per block), else the exit's own outcome."""
+    for block_errors in ((facts or {}).get("preflight_errors") or {}).values():
+        for err in block_errors or []:
+            if isinstance(err, dict) and err.get("code") and isinstance(err.get("remedy"), dict):
+                remedy = err["remedy"]
+                return res.error_object(err["code"], str(err.get("message") or err["code"])[:300], retryable=bool(err.get("retryable")),
+                                        remedy_kind=remedy.get("kind") or "retry", command=remedy.get("command"),
+                                        description=str(remedy.get("description") or "")[:300],
+                                        context={k: str(v)[:200] for k, v in (err.get("context") or {}).items()
+                                                 if k in ("service", "required_by", "check", "step", "path", "reason")})
+    code = {4: "missing_platform_service", 8: "platform_service_unreachable", 7: "slug_not_registered"}.get(exit_code, "run_failed")
+    return res.error_object(code, f"The run ended with exit {exit_code} ({res.EXIT_OUTCOMES[exit_code]}).", retryable=exit_code in (5, 8),
+                            remedy_kind="retry", command=retry, description="See the playbook output above for the step that stopped.")
 
 
 def _ledger_rows_missing_error(register_cmd: str) -> dict[str, Any]:
@@ -367,11 +486,17 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
               probe: Callable[..., Any] = chf.probe_platform, environ: Mapping[str, str] | None = None,
               proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead, today=None, install_missing: bool = False,
               install_timeout: float = ci.DEFAULT_INSTALL_TIMEOUT, installer: Any = ci.default_installer, route_probe: Any = ci.default_route_probe,
-              sudo_ok: Any = ci.default_sudo_ok, interactive: bool | None = None) -> int:
-    """The whole ``apply`` action. Returns the process exit code. Every collaborator is injectable for the offline tests."""
+              workstation: Any = None, no_prompt: bool = False, adopt_run: Callable[..., Any] | None = None) -> int:
+    """The whole ``apply`` action. Returns the process exit code. Every collaborator is injectable for the offline tests.
+
+    Apply never asks for a password (fix-launcher-no-sudo-prompt; workstation-networking AC-6): the workstation's route and SSH pin go
+    through ``workstation`` (``workstation_network.Workstation``: NetworkManager, else the root-owned helper, else the one announced
+    setup step). ``no_prompt`` (``--no-prompt``, ``PUDDING_NONINTERACTIVE=1``) is accepted and changes nothing any more."""
+    del no_prompt
     mode: str | None = None
     out = out or sys.stdout
     environ = dict(os.environ if environ is None else environ)
+    workstation = workstation if workstation is not None else wn.Workstation()
     manifest = mloc.resolve_arg(manifest_arg, repo_root)
     cluster_env_path = mloc.resolve_arg(cluster_env_arg, repo_root)
     if not manifest.is_file():
@@ -385,12 +510,28 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         cluster_env.validate({**env, "PROXMOX_API_TOKEN": "minted-by-the-prerequisites"} if first_run else env)
         domain = cluster_env.resolve_platform_domain(env)
         environment = cluster_env.resolve_platform_environment(env)
+        platform_index = cluster_env.resolve_platform_index(env)
     except cluster_env.EnvFileNotFoundError:
         return _cannot_run("cluster_env_invalid", "The cluster env file cannot be read.", fmt, out)
     except cluster_env.ValidationError as exc:
         text = str(exc)
         code = "platform_domain_invalid" if "PLATFORM_DOMAIN" in text else "cluster_env_invalid"
         return _cannot_run(code, text.splitlines()[0][:200] if code == "platform_domain_invalid" else "The cluster env file is not valid.", fmt, out)
+    if platform_index not in SUPPORTED_PLATFORM_INDEXES:
+        return _cannot_run("cluster_env_invalid", "This PLATFORM_INDEX is not supported by this release: the infrastructure cannot build its addresses.", fmt, out, mode=mode)
+    check = index_check(env, proxmox, platform_index)
+    if check is not None:
+        if check["state"] == "mismatch":
+            message, remedy = _mismatch_text(check)
+            error = res.error_object("platform_index_mismatch", message, retryable=False, remedy_kind="operator", description=remedy,
+                                     context={"installed_subnet": check["installed_subnet"], "expected_subnet": check["expected_subnet"]})
+            exit_code = 2
+        else:
+            error = res.error_object("platform_index_unverified", _UNVERIFIED.format(reason=check["reason"]), retryable=True,
+                                     remedy_kind="retry", description=_UNVERIFIED_REMEDY, context={"reason": check["reason"]})
+            exit_code = 8
+        return _finish(res.build_result(registration_mode=mode, slug=None, environment=environment, exit_code=exit_code, validation=None,
+                                        facts=None, handoff_path=None, handoff_written=False, handoff_result=None, errors=[error]), fmt, out)
     if domain is None:
         return _cannot_run("platform_domain_missing", "PLATFORM_DOMAIN is not set in the cluster env file.", fmt, out, mode=mode)
     if install_missing and mode != "local":
@@ -437,26 +578,40 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
                 return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=7, validation=validation,
                                                 facts=None, handoff_path=None, handoff_written=False, handoff_result=None,
                                                 errors=[_not_registered_error(slug, where.register(), repo_root)]), fmt, out)
+        # Services of an earlier release (an inventory, no marker): adopt the healthy ones, never reinstall (fix MR !264).
+        adoption = _adopt_legacy(repo_root, effective, environment, env, adopt_run)
+        if adoption.get("blocking"):
+            return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=8, validation=validation,
+                                            facts=None, handoff_path=None, handoff_written=False, handoff_result=None,
+                                            errors=[_unadoptable_error(adoption["blocking"][0], retry, cluster_env_rel)],
+                                            adoption=adoption["report"]), fmt, out)
         if mode == "local":  # consumer-local-mode: prerequisites, route, registration, installs; under the lock, before the playbook
             try:
                 prepared = ci.prepare(repo_root=repo_root, effective=effective, cluster_env_path=cluster_env_path,
                                       cluster_env_rel=cluster_env_rel, environment=environment, install_missing=install_missing, retry=retry,
                                       environ=environ, pass_fds=[lock.fileno()], proxmox=proxmox, installer=installer,
-                                      route_probe=route_probe, sudo_ok=sudo_ok, interactive=interactive, timeout=install_timeout, today=today)
+                                      route_probe=route_probe, workstation=workstation, timeout=install_timeout, today=today)
                 registration, installs = prepared["registration"], prepared["installs"]
             except cl.LocalError as exc:
                 return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=exc.exit_code,
                                                 validation=validation, facts=None, handoff_path=None, handoff_written=False,
                                                 handoff_result=None, errors=[_local_error(exc, slug, where.register(), retry,
-                                                                                          repo_root)]), fmt, out)
+                                                                                          repo_root)],
+                                                registration=getattr(exc, "registration", None),
+                                                installs=getattr(exc, "installs", None) or None,
+                                                workstation=workstation.report(),
+                                                workstation_steps=_workstation_steps(workstation.report())), fmt, out)
             except ci.InstallStop as exc:
                 err = res.error_object(exc.code, str(exc), retryable=exc.retryable,
                                        remedy_kind="retry" if exc.code in ("run_failed", "missing_platform_service") and exc.command
                                        and "--install-missing" in exc.command else "operator",
                                        command=exc.command, description=exc.description, context=exc.context)
                 return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=exc.exit_code,
-                                                validation=validation, facts={"mutated": bool(exc.installs)}, handoff_path=None,
-                                                handoff_written=False, handoff_result=None, errors=[err], installs=exc.installs), fmt, out)
+                                                validation=validation, facts=None, handoff_path=None,
+                                                handoff_written=False, handoff_result=None, errors=[err], installs=exc.installs,
+                                                registration=getattr(exc, "registration", None),
+                                                workstation=workstation.report(),
+                                                workstation_steps=_workstation_steps(workstation.report())), fmt, out)
         if where.loc.external:  # AS-MAN-02: after the local registration (its _TEMPLATE/ copy needs the slug directory absent)
             mloc.write_clone_copy(where.loc, repo_root)
         facts_dir = state_dir / "facts"
@@ -465,16 +620,27 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         os.close(fd)
         os.unlink(facts_name)  # the playbook creates it (mode 0600, atomic); an absent file at the end means no readable result
         facts_path = Path(facts_name)
+        failure_path = facts_path.with_suffix(".handoff-failure.json")
         default_runner.interrupted = False  # type: ignore[attr-defined]
-        rc = runner(playbook_argv(slug, manifest_rel, cluster_env_rel, str(facts_path), retry), environ, [lock.fileno()], repo_root)
+        rc = runner(playbook_argv(slug, manifest_rel, cluster_env_rel, str(facts_path), retry, handoff_failure_out=str(failure_path)),
+                    environ, [lock.fileno()], repo_root)
         interrupted = bool(getattr(default_runner, "interrupted", False))
         facts = _read_facts(facts_path)
+        handoff_failure = _read_handoff_failure(failure_path)
         with contextlib.suppress(OSError):
             facts_path.unlink()  # the facts file is deleted after the launcher reads it
+        with contextlib.suppress(OSError):
+            failure_path.unlink()
         exit_code = res.map_exit(facts=facts, ansible_rc=rc, interrupted=interrupted)
         errors: list[dict[str, Any]] = []
         written = False
         handoff_summary = None
+        if exit_code == 2 and facts and facts.get("outcome_hint") == "workstation_dns_missing":
+            try:
+                dns_plan = workstation.dns_plan(cluster_env.load_env_file(str(cluster_env_path)))
+            except ValueError:
+                dns_plan = {"path": "announced", "reason": "the cluster env file names no Proxmox host", "command": None}
+            errors.append(_workstation_dns_error(domain, platform_index, dns_plan, retry))
         if exit_code == 4 and mode == "local":  # LM-INS-08: the per-service commands stay in `closure`; one remedy for all of them
             errors.append(res.error_object("missing_platform_service", "The manifest needs platform services that are not installed.",
                                            retryable=False, remedy_kind="retry", command=f"{retry} --install-missing",
@@ -483,7 +649,7 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         if exit_code in (4, 8) and facts is not None:
             written = _write_preflight_handoff(slug=slug, effective=effective, facts=facts, exit_code=exit_code, environment=environment, domain=domain,
                                                manifest_rel=manifest_rel, manifest_abs=manifest, handoff_path=handoff_path, retry=retry,
-                                               cluster_env_rel=cluster_env_rel, probe=probe)
+                                               cluster_env_rel=cluster_env_rel, probe=probe, platform_index=platform_index)
             if not written:
                 errors.append(res.error_object("handoff_write_failed", "The handoff file could not be written.", retryable=True, remedy_kind="retry",
                                                command=retry, description="Run this command again.", context={"reason": "io"}))
@@ -497,6 +663,24 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
                                            description="A guest or the control node's SSH access was unavailable. Run this command again; "
                                                        "apply completes the rest. If it fails the same way, report it to the operator.",
                                            context={"reason": "host_unreachable"}))
+        elif exit_code == 5 and handoff_failure is not None:
+            # The run finished but the handoff could not be written. A schema failure repeats on every retry (F-TP-25): not retryable.
+            if handoff_failure["reason"] == "schema":
+                errors.append(res.error_object("handoff_write_failed", "The run finished but the handoff does not match its schema.", retryable=False,
+                                               remedy_kind="operator",
+                                               description="The platform produced a handoff its own schema rejects. Running apply again fails the same way. "
+                                                           "Report the schema path to the platform maintainers.",
+                                               context={"reason": "schema", "path": handoff_failure["path"]}))
+            elif handoff_failure["reason"] == "platform_index_missing":
+                errors.append(res.error_object("handoff_write_failed", "The handoff was not written: the run record has no platform index.",
+                                               retryable=False, remedy_kind="operator",
+                                               description="The handoff names the platform's services at 10.<N>.x.x and has no default "
+                                                           "index. The playbook must import platform_address and pass platform_index; "
+                                                           "report this to the platform maintainers. Running apply again fails the same way.",
+                                               context={"reason": "platform_index_missing", "path": ""}))
+            else:
+                errors.append(res.error_object("handoff_write_failed", "The handoff file could not be written.", retryable=True, remedy_kind="retry",
+                                               command=retry, description="Run this command again.", context={"reason": "io", "path": ""}))
         elif exit_code in (5, 9):
             errors.append(res.error_object("run_failed" if exit_code == 5 else "internal_error",
                                            "The run did not finish." if exit_code == 5 else "The playbook ended without a readable result.",
@@ -518,9 +702,13 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         if written and where.loc.external and not _copy_handoff(where.loc, repo_root):  # AS-MAN-03
             errors.append(res.error_object("handoff_write_failed", "The handoff copy beside the manifest could not be written.", retryable=True,
                                            remedy_kind="retry", command=retry, description="Run this command again.", context={"reason": "io"}))
+        if exit_code != 0 and not errors:  # every non-zero exit names its cause (AC-11: exit 8 came with `errors: []`)
+            errors.append(_error_from_facts(facts, exit_code, retry))
         result = res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=exit_code, validation=validation, facts=facts,
                                   handoff_path=handoff_rel if written else None, handoff_written=written, handoff_result=handoff_summary,
-                                  errors=errors, closure=_closure_from(facts, exit_code), registration=registration, installs=installs)
+                                  errors=errors, closure=_closure_from(facts, exit_code), registration=registration, installs=installs,
+                                  workstation=workstation.report(), workstation_steps=_workstation_steps(workstation.report()),
+                                  adoption=adoption["report"])
         return _finish(result, fmt, out)
     finally:
         lock.release()
@@ -531,6 +719,85 @@ def _plan_result(operation: str, slug: str | None, environment: str | None, exit
     return {"result_schema_version": 1, "operation": operation, "slug": slug, "environment": environment, "exit_code": exit_code,
             "validation": validation, "changes": list((computed or {}).get("changes") or []), "orphaned": list((computed or {}).get("orphaned") or []),
             "blocks": list((computed or {}).get("blocks") or []), "applied": False, "warnings": warnings, "errors": errors}
+
+
+#: The platform indexes apply and plan accept: every index the cluster env parser accepts (0 to 255). Every layer builds 10.<N> addresses
+#: (platform-address-plan phases 1b to 4), and an installed platform's index is checked against the env file first (platform_index_mismatch,
+#: R7). Owner decision: the gate is open only together with that check.
+SUPPORTED_PLATFORM_INDEXES = tuple(range(256))
+
+
+def index_check(env: Mapping[str, str], proxmox: Callable[[Mapping[str, str]], Any], platform_index: int) -> dict[str, Any] | None:
+    """The installed platform's index against the env file's (platform-address-plan R7). The cluster is the authority: ``p20``'s subnet is
+    ``10.<N>.20.0/24`` for the index it was installed with.
+
+    ``None``: they agree, or a fresh platform (no API token yet, or no ``p20``). ``{"state": "mismatch", ...}``: the two subnets and the
+    installed index. ``{"state": "unverified", "reason": ...}``: a token is there but the subnet cannot be read and the VNet list does not
+    show the host to be bare; fail closed (AGENTS.md, owner decision): ``apply`` stops, ``plan`` and ``status`` warn."""
+    if not (env.get("PROXMOX_API_TOKEN") or "").strip():
+        return None
+    try:
+        reader = proxmox(env)
+    except Exception as exc:  # noqa: BLE001 (a reader that cannot even be built cannot verify the index)
+        return {"state": "unverified", "reason": f"the Proxmox API reader could not be built ({type(exc).__name__})"}
+    read = getattr(reader, "vnet_subnets", None)
+    if read is None:
+        return None
+    try:
+        installed = read("p20")
+    except pr.ProxmoxReadError as exc:
+        try:
+            if "p20" not in reader.vnets():
+                return None  # a bare host: no shared-services VNet yet, a fresh platform
+        except pr.ProxmoxReadError:
+            pass
+        return {"state": "unverified", "reason": str(exc)[:200]}
+    expected = chf.derivation.subnet_cidr(20, platform_index)
+    if not installed or expected in installed:
+        return None
+    first = installed[0]
+    octets = first.split(".")
+    index = int(octets[1]) if len(octets) == 4 and octets[0] == "10" and octets[2] == "20" and octets[1].isdigit() else None
+    return {"state": "mismatch", "installed_subnet": first, "expected_subnet": expected, "installed_index": index, "index": platform_index}
+
+
+_UNVERIFIED = ("The installed platform's index cannot be checked: the shared-services subnet (p20) could not be read from the Proxmox API "
+               "({reason}).")
+_UNVERIFIED_REMEDY = ("Check that the Proxmox API answers with the token in the cluster env file, then run again; apply does not change an "
+                      "installed platform whose index it cannot check.")
+
+
+def _mismatch_text(m: dict[str, Any]) -> tuple[str, str]:
+    """The message and the operator remedy of ``platform_index_mismatch``."""
+    message = (f"The installed platform's shared-services subnet is {m['installed_subnet']}, but PLATFORM_INDEX in the cluster env file "
+               f"({m['index']}) gives {m['expected_subnet']}. An installed platform keeps its index.")
+    remedy = (f"Set PLATFORM_INDEX={m['installed_index']} in the cluster env file (changing the index is a reinstall)."
+              if m["installed_index"] is not None else
+              "Set PLATFORM_INDEX in the cluster env file to the installed platform's index (changing the index is a reinstall).")
+    return message, remedy
+
+
+def _platform_view(env: Mapping[str, str], proxmox: Callable[[Mapping[str, str]], Any]) -> dict[str, Any] | None:
+    """The platform's cross-project isolation rule as ``plan`` and ``status`` report it (platform-address-plan R9a), or None when there is no API
+    token yet (a bare host) or the reader cannot read firewall rules. A failed read is ``unknown``, never ``absent``."""
+    if not (env.get("PROXMOX_API_TOKEN") or "").strip():
+        return None
+    try:
+        reader = proxmox(env)
+    except Exception:  # noqa: BLE001 (the reader's own errors come later, from the calls that need it)
+        return None
+    read = getattr(reader, "firewall_rules", None)
+    if read is None:
+        return None
+    try:
+        rules = read()
+    except pr.ProxmoxReadError:
+        rules = None
+    try:
+        index = cluster_env.resolve_platform_index(dict(env))
+    except cluster_env.ValidationError:
+        return None
+    return {"isolation": pisol.isolation_state(rules, prefix=f"10.{index}")}
 
 
 def _finish_plan(result: dict[str, Any], fmt: str, out) -> int:
@@ -544,6 +811,11 @@ def _finish_plan(result: dict[str, Any], fmt: str, out) -> int:
         lines = [f"{c['action'].upper()} {c['block']} {c['resource']}" + (" (destructive)" if c["destructive"] else "") for c in result["changes"]]
         lines += [f"ORPHANED {o['block']} {o['resource']}" for o in result["orphaned"]]
         lines += [f"BLOCK {b['block']} {b['state']}: {b['detail']}" for b in result["blocks"]]
+        lines += [f"ADOPTION {s['service']} {s['decision']}" + (f": {s['reason']}" if s["reason"] else "")
+                  + (" (apply stops on it)" if s["blocks_apply"] else "") for s in (result.get("adoption_preview") or {}).get("services", [])]
+        iso = (result.get("platform") or {}).get("isolation")
+        if iso:
+            lines.append(f"PLATFORM isolation {iso['state']}: " + (",".join(iso["current"] or []) or "-") + " -> " + ",".join(iso["desired"]))
         lines += [f"WARNING {w['code']}: {w['message']}" for w in result["warnings"]]
         lines += [f"ERROR {e['code']}: {e['message']}" for e in result["errors"]]
         lines.append(f"OUTCOME: {res.EXIT_OUTCOMES[result['exit_code']]} (exit {result['exit_code']}, applied: false)")
@@ -554,8 +826,21 @@ def _finish_plan(result: dict[str, Any], fmt: str, out) -> int:
 def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str = "text", update_handoff: bool = False,
              lock_timeout: float = DEFAULT_LOCK_TIMEOUT, *, out=None, runner: Runner = default_runner, state_dir: Path = STATE_DIR,
              repo_root: Path = REPO_ROOT, environ: Mapping[str, str] | None = None, clock=None,
-             proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead, today=None) -> int:
-    """``plan`` and ``status`` (MC-LIFE-04, MC-LIFE-05). Read-only; ``status --update-handoff`` rewrites only the expose status."""
+             proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead, today=None,
+             address_check: Callable[[Mapping[str, str], int], dict[str, Any]] | None = None,
+             adopt_check: Callable[..., Any] | None = None,
+             workstation_check: Callable[[Mapping[str, str]], dict[str, Any]] | None = None) -> int:
+    """``plan`` and ``status`` (MC-LIFE-04, MC-LIFE-05). Read-only; ``status --update-handoff`` rewrites only the expose status.
+
+    ``address_check`` (``status`` only, platform-address-plan R14): the duplicate-gateway check over root SSH; the CLI passes
+    :func:`address_plan_check.check`, a library call without it runs none. It never changes the exit code.
+
+    ``adopt_check`` (``plan`` only): the runner of the adoption health checks (``service_adopt.default_run`` from the CLI; a library call
+    without it runs none). With it, ``plan`` adds ``adoption_preview``: adopt / reinstall / unadoptable per unfinished service, the same
+    decision apply makes, and writes nothing. It never changes the exit code.
+
+    ``workstation_check`` (``status`` only, workstation-networking R19): this workstation's state for the platform, read-only
+    (``workstation_network.Workstation.status``; the CLI passes it, a library call runs none). It never changes the exit code."""
     out = out or sys.stdout
     environ = dict(os.environ if environ is None else environ)
     manifest = mloc.resolve_arg(manifest_arg, repo_root)
@@ -574,10 +859,19 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
         cluster_env.validate({**env, "PROXMOX_API_TOKEN": "minted-by-the-prerequisites"} if first_run else env)
         domain = cluster_env.resolve_platform_domain(env)
         environment = cluster_env.resolve_platform_environment(env)
+        platform_index = cluster_env.resolve_platform_index(env)
     except cluster_env.EnvFileNotFoundError:
         return fail("cluster_env_invalid", "The cluster env file cannot be read.")
     except cluster_env.ValidationError as exc:
         return fail("platform_domain_invalid" if "PLATFORM_DOMAIN" in str(exc) else "cluster_env_invalid", "The cluster env file is not valid.")
+    if platform_index not in SUPPORTED_PLATFORM_INDEXES:
+        return fail("cluster_env_invalid", "This PLATFORM_INDEX is not supported by this release: the infrastructure cannot build its addresses.")
+    check = index_check(env, proxmox, platform_index)
+    if check is not None and check["state"] == "mismatch":
+        message, remedy = _mismatch_text(check)
+        return fail("platform_index_mismatch", f"{message} {remedy}")
+    unverified = ([{"code": "platform_index_unverified", "message": _UNVERIFIED.format(reason=check["reason"])}]
+                  if check is not None else [])
     if domain is None:
         return fail("platform_domain_missing", "PLATFORM_DOMAIN is not set in the cluster env file.")
     code, validation = _validate(manifest, cluster_env_path)
@@ -591,6 +885,63 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
         return fail(exc.code, str(exc), 2, slug, environment, validation)
     manifest_rel, cluster_env_rel = where.playbook_manifest, where.cluster_env_arg
     warnings: list[dict[str, Any]] = []
+    platform = _platform_view(env, proxmox)
+    adoption = (_adoption_preview(repo_root, effective, environment, env, adopt_check)
+                if operation == "plan" and adopt_check is not None else None)
+    # apply adopts a legacy service or stops on it; it never installs it, so the local preview does not list it as an install
+    decided = {s["service"] for s in (adoption or {}).get("services", []) if s["decision"] in ("adopt", "unadoptable")}
+
+    def finish(result: dict[str, Any]) -> int:
+        if adoption is not None:
+            result["adoption_preview"] = adoption
+            for entry in adoption["services"]:
+                if entry["blocks_apply"] and not any(w.get("code") == "platform_service_unadoptable"
+                                                     and (w.get("context") or {}).get("service") == entry["service"] for w in result["warnings"]):
+                    result["warnings"] = [*result["warnings"], _unadoptable_warning(entry, cluster_env_rel)]
+        for warning in unverified:
+            if not any(w.get("code") == warning["code"] for w in result["warnings"]):
+                result["warnings"] = [*result["warnings"], warning]
+        for node, inventory in cl.partial_nodes(cc.load_graph(), repo_root):  # an install that started and did not finish
+            if not any(w.get("code") == "platform_service_partial" and (w.get("context") or {}).get("service") == node
+                       for w in result["warnings"]):
+                result["warnings"] = [*result["warnings"], {
+                    "code": "platform_service_partial",
+                    "message": (f"{node} is partly installed: {inventory} exists but its completion marker does not, so its install did "
+                                "not finish. apply --install-missing finishes it on its existing guests."),
+                    "context": {"service": node, "inventory": inventory}}]
+        for node, inventory in cl.legacy_nodes(cc.load_graph(), repo_root):  # an earlier release's install: apply adopts it if healthy
+            if not any(w.get("code") == "platform_service_legacy" and (w.get("context") or {}).get("service") == node
+                       for w in result["warnings"]):
+                result["warnings"] = [*result["warnings"], {
+                    "code": "platform_service_legacy",
+                    "message": (f"{node} was installed without a completion marker ({inventory}; an earlier release, or by hand). apply "
+                                "adopts it after its health checks, without reinstalling it."),
+                    "context": {"service": node, "inventory": inventory}}]
+        if platform is not None:
+            result["platform"] = platform
+            iso = platform["isolation"]
+            if iso["state"] == "update" and not any(w.get("code") == "isolation_rule_update" for w in result["warnings"]):
+                result["warnings"] = [*result["warnings"], {
+                    "code": "isolation_rule_update",
+                    "message": ("The cross-project isolation rule covers less than every project VLAN (100 to 254); apply updates it in place "
+                                "(security fix: VLANs 128 to 254 were not isolated)."),
+                    "context": {"current": ",".join(iso["current"] or [])[:150]}}]
+        if operation == "status" and workstation_check is not None:
+            try:
+                view = workstation_check(env)
+                result["workstation"] = {"route": view["route"], "ssh_pin": view["ssh_pin"], "dns": view["dns"], "helper": view["helper"]}
+            except ValueError as exc:  # no Proxmox host address in the env file
+                result["workstation"] = {"error": str(exc)[:300]}
+        if operation == "status" and address_check is not None:
+            plan_view = address_check(env, platform_index)
+            result["platform"] = {**(result.get("platform") or {}), "address_plan": plan_view}
+            if plan_view.get("duplicate_gateway") == "found":
+                result["warnings"] = [*result["warnings"], {
+                    "code": "address_plan_collision",
+                    "message": (f"Another device answers for this platform's gateway {chf.derivation.gateway_ip(20, platform_index)} on VLAN 20 "
+                                f"({', '.join(plan_view.get('macs') or [])[:120]}): most likely another platform with the same PLATFORM_INDEX on a "
+                                "shared VLAN 20. Give each platform its own index (and domain).")}]
+        return _finish_plan(result, fmt, out)
     held = lock_mod.probe(state_dir)
     lock = None
     if operation == "status" and update_handoff:
@@ -598,9 +949,9 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
         try:
             lock.acquire(lock_timeout)
         except lock_mod.LockError as exc:
-            return _finish_plan(_plan_result(operation, slug, environment, 2, validation, None, [],
+            return finish(_plan_result(operation, slug, environment, 2, validation, None, [],
                                              [{"code": "usage_error", "message": f"{exc.code}: another apply holds the lock; --update-handoff needs it.",
-                                               "context": {k: str(v) for k, v in exc.context.items()}}]), fmt, out)
+                                               "context": {k: str(v) for k, v in exc.context.items()}}]))
     elif held is not None:
         warnings.append({"code": "apply_in_progress", "message": "An apply holds the lock; what this reads may be changing.",
                          "context": {k: str(v) for k, v in held.items()}})
@@ -611,14 +962,14 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
         if operation == "plan" and mode == "local":  # LM-PLAN-01: what apply --install-missing would do first, read-only
             try:
                 local = ci.preview(repo_root=repo_root, effective=effective, cluster_env_path=cluster_env_path, cluster_env_rel=cluster_env_rel,
-                                   environment=environment, proxmox=proxmox, today=today)
+                                   environment=environment, proxmox=proxmox, today=today, assume_present=decided)
             except cl.LocalError as exc:
-                return _finish_plan(_plan_result(operation, slug, environment, exc.exit_code, validation, None, warnings,
-                                                 [{"code": exc.code, "message": str(exc)[:300], "context": dict(exc.context)}]), fmt, out)
+                return finish(_plan_result(operation, slug, environment, exc.exit_code, validation, None, warnings,
+                                                 [{"code": exc.code, "message": str(exc)[:300], "context": dict(exc.context)}]))
             if local["installs"] or local["registration"]["would_register"]:
                 observed = ci.absent_observation(effective, local["registration"]["vlan_id"])
                 result = _plan_result(operation, slug, environment, 0, validation, cp.compute(effective, observed, slug, operation), warnings, [])
-                return _finish_plan({**result, "local": local, "registration_mode": mode}, fmt, out)
+                return finish({**result, "local": local, "registration_mode": mode})
         if update_handoff:
             try:
                 existing = yaml.safe_load(handoff_path.read_text(encoding="utf-8"))
@@ -659,8 +1010,8 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
                 computed = cp.compute(effective, {}, slug, operation)
                 for b in computed["blocks"]:
                     b["state"], b["detail"] = "unknown", f"{errors[0]['code']}: {errors[0]['context']['service']}" if errors else "unknown"
-                return _finish_plan(_plan_result(operation, slug, environment, 0, validation, computed, warnings, errors), fmt, out)
-            return _finish_plan(_plan_result(operation, slug, environment, exit_code, validation, None, warnings, errors), fmt, out)
+                return finish(_plan_result(operation, slug, environment, 0, validation, computed, warnings, errors))
+            return finish(_plan_result(operation, slug, environment, exit_code, validation, None, warnings, errors))
         if exit_code != 0 or observed is None:
             return fail("internal_error", "The readers ended without a readable result.", 9, slug, environment, validation)
         computed = cp.compute(effective, observed, slug, operation)
@@ -677,7 +1028,7 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
             if where.loc.external and not _copy_handoff(where.loc, repo_root):  # AS-MAN-03
                 return fail("handoff_unreadable", "The handoff copy beside the manifest could not be written.", 2, slug, environment, validation)
         result = _plan_result(operation, slug, environment, 0, validation, computed, warnings, errors)
-        return _finish_plan({**result, "local": local, "registration_mode": mode} if local is not None else result, fmt, out)
+        return finish({**result, "local": local, "registration_mode": mode} if local is not None else result)
     finally:
         mloc.discard(snapshot, repo_root)
         if lock is not None:
@@ -771,6 +1122,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install-missing", action="store_true",
                         help="apply (local mode): install the platform services the manifest needs first, the prerequisites included.")
     parser.add_argument("--install-timeout", type=float, default=ci.DEFAULT_INSTALL_TIMEOUT, help="apply: seconds per install (default 2700).")
+    parser.add_argument("--no-prompt", action="store_true",
+                        help="apply: never ask for the sudo password, also in text mode (as PUDDING_NONINTERACTIVE=1). --format json never asks.")
     import consumer_deploy as cdep  # noqa: PLC0415 (agent-skill AS-DEP: deploy imports the launcher, so the launcher imports it late)
     cdep.add_arguments(parser)
     try:
@@ -790,12 +1143,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "register":
         return run_register(args.manifest, args.cluster_env, args.format, args.wait, args.lock_timeout)
     if args.action in ("plan", "status"):
-        return run_read(args.action, args.manifest, args.cluster_env, args.format, args.update_handoff, args.lock_timeout)
+        return run_read(args.action, args.manifest, args.cluster_env, args.format, args.update_handoff, args.lock_timeout,
+                        address_check=apc.check if args.action == "status" else None,
+                        adopt_check=sa.default_run if args.action == "plan" else None,
+                        workstation_check=wn.Workstation().status if args.action == "status" else None)
     if args.install_missing and args.action != "apply":
         print("--install-missing is an apply option", file=sys.stderr)
         return 2
+    if args.no_prompt and args.action != "apply":
+        print("--no-prompt is an apply option", file=sys.stderr)
+        return 2
     return run_apply(args.manifest, args.cluster_env, args.format, args.lock_timeout, install_missing=args.install_missing,
-                     install_timeout=args.install_timeout)
+                     install_timeout=args.install_timeout, no_prompt=args.no_prompt)
 
 
 if __name__ == "__main__":

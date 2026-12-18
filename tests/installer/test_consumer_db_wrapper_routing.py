@@ -32,6 +32,7 @@ import yaml
 pytest.importorskip("ansible")
 from ansible.parsing.dataloader import DataLoader  # noqa: E402
 from ansible.template import Templar, trust_as_template  # noqa: E402
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO = Path(__file__).resolve().parents[2]
 _R = _REPO / "ansible/roles"
@@ -176,7 +177,9 @@ def test_wrapper_apply_never_passes_registry_or_ledger_resolved_inputs():
 
 def test_wrapper_host_index_is_adopted_from_the_wrapper_output():
     read = _task(_PROVISION, "Read the wrapper's ledger-resolved host_index")
-    assert read["ansible.builtin.command"]["argv"][:3] == ["terraform", "output", "-raw"]
+    # The Proxmox token reaches terraform on stdin (token-not-on-argv), so look past the `sh -c` prefix.
+    assert secret_stdin.inner_argv(read)[:3] == ["terraform", "output", "-raw"]
+    assert secret_stdin.stdin_names(read) == ["TF_VAR_proxmox_api_token"]
     adopt = _task(_PROVISION, "Adopt the ledger-resolved host_index")
     assert "host_index" in adopt["ansible.builtin.set_fact"]
     names = [str(t.get("name")) for t in _tasks(_PROVISION)]

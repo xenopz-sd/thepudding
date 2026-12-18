@@ -45,7 +45,7 @@
 # Primary instance addressing (the Agent authenticates + reads over VLAN 20)
 # =============================================================================
 # The Primary API address the Agent auto-auths to and reads KV from (Req 4.4).
-openbao_primary_addr: "https://10.0.20.10:8200"
+openbao_primary_addr: "https://{{ platform_net_prefix }}.20.10:8200"
 
 # Render `tls_skip_verify = true` in agent.hcl when the Primary's TLS listener
 # uses the self-signed MOCK cert (Req 4.5). SAME expression as the sibling
@@ -246,7 +246,7 @@ openbao_agent_traefik_route_enabled: true
 # The Traefik_Guest the real-path Route_Fragment is delegated onto (ADR-0015
 # SVC-09 Traefik host_index 2 -> 10.0.20.12). Mirrors zitadel_traefik_guest_host /
 # the traefik_route role's own default.
-openbao_agent_traefik_guest_host: "10.0.20.12"
+openbao_agent_traefik_guest_host: "{{ platform_net_prefix }}.20.12"
 
 # =============================================================================
 # DEV-ONLY secret exposure opt-in (security-standards.md) — same as control role

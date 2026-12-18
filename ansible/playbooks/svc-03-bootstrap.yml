@@ -32,9 +32,9 @@
     svc03_vmids: [20012, 20013, 20014]
     # cidrhost("10.0.20.0/24", 10 + 12/13/14), in node order.
     svc03_guest_ips:
-      - "10.0.20.22"
-      - "10.0.20.23"
-      - "10.0.20.24"
+      - "{{ platform_net_prefix }}.20.22"
+      - "{{ platform_net_prefix }}.20.23"
+      - "{{ platform_net_prefix }}.20.24"
     # Size in GB of each node's dedicated data volume (Terraform garage_data_disk_gb);
     # the layout assigns 80 % of it as node capacity.
     svc03_data_disk_gb: 20
@@ -58,6 +58,12 @@
         name: platform_domain
       vars:
         platform_domain_var: svc03_platform_domain
+    # PLATFORM_INDEX in the cluster env file sets platform_index and the address
+    # prefix 10.<N> (platform-address-plan R5); an explicit -e still wins. Before
+    # any role that builds an address or runs Terraform.
+    - name: Resolve PLATFORM_INDEX from the cluster env file
+      ansible.builtin.import_role:
+        name: platform_address
     # === Clean-Slate branch — runs ONLY when clean_slate is truthy. ===
     - name: Clean-Slate reset
       when: clean_slate | default(false) | bool
@@ -129,3 +135,11 @@
               SVC-03 Garage installer FAILED in Phase 4 (Health sanity & handoff):
               {{ ansible_failed_task.name | default('unknown step') }}
               — {{ ansible_failed_result.msg | default('see the failing task above') }}
+    # ---- Completion marker: the last step of a successful install (only this marker means "installed") ----
+    - name: "Record that SVC-03 finished installing (completion marker)"
+      when: not (clean_slate | default(false) | bool)
+      ansible.builtin.import_role:
+        name: install_marker
+      vars:
+        install_marker_service: SVC-03
+        install_marker_inventory: ansible/inventory/svc-03-object-storage.generated.yml

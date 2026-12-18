@@ -1,0 +1,4 @@
+---
+# install_marker defaults. install_marker_service and install_marker_inventory are required (set by
+# the importing playbook). The repository root: a bootstrap playbook lives in ansible/playbooks/.
+install_marker_repo_root: "{{ playbook_dir | dirname | dirname }}"

@@ -239,7 +239,7 @@ class TestObsPlanJsonShape:
             f"{name} computed IP must be {exp['ipv4']}/24 "
             f"(cidrhost 10.0.20.0/24, 10+host_index — NET-00 §3); got {ipv4.get('address')}"
         )
-        assert after.get("tags") == [exp["tag"]], (
+        assert after.get("tags") == [exp["tag"], "thepudding-n0"], (
             f"{name} tag must be [{exp['tag']!r}]; got {after.get('tags')}"
         )
 

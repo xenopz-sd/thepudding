@@ -24,6 +24,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "installer"))
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ROLES = _REPO_ROOT / "ansible" / "roles"
@@ -161,7 +164,12 @@ class TestZitadelServerMintBlock:
         assert "provision_token=-" in body or "=-" in body, (
             "persist must pass the token over stdin (`field=-`), not inline on argv"
         )
-        assert "ZITADEL_PROVISION_TOKEN_VALUE" in body, "the token value must travel in the task environment"
+        # The OpenBao token is the first stdin line, the provision token the rest (no newline added, so the stored
+        # field is exactly the token); neither is in the task environment (token-not-on-argv).
+        assert secret_stdin.stdin_value(t, "BAO_TOKEN") == "{{ zitadel_bao_token }}"
+        assert secret_stdin.stdin_lines(t)[1:] == ["{{ zitadel_provision_token }}"]
+        assert t["ansible.builtin.command"].get("stdin_add_newline") is False
+        assert "environment" not in t, "the token value must not travel in the task environment"
 
     def test_scrub_task_exists_after_persist(self):
         t = _find(self.tasks, "scrub the first-init pat emit file")
@@ -238,10 +246,12 @@ class TestOrgProvisionResolutionOrder:
         # to the per-app-loop "Provision each app via the helper".
         t = _find(self.tasks, "provision each app via the helper")
         assert t is not None
-        env = t.get("environment") or {}
-        assert "ZITADEL_PROVISION_TOKEN" in env, "token must travel to the helper in the child ENV"
+        # The helper gets the token in its ENV from stdin, never from `environment:` (token-not-on-argv).
+        assert secret_stdin.reads_from_stdin(t, "ZITADEL_PROVISION_TOKEN", "zop_provision_token"), (
+            "token must travel to the helper's ENV on stdin"
+        )
         # The command argv must not carry a --token flag or the token value.
-        body = str(t.get("ansible.builtin.command") or t.get("command") or {})
+        body = str(secret_stdin.inner_argv(t))
         assert "--token" not in body and "zop_provision_token" not in body, (
             "the token must never appear on the helper argv"
         )

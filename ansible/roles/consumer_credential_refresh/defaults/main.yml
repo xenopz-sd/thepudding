@@ -10,7 +10,7 @@ consumer_cr_guest_secret_id: "/etc/openbao-workload/{{ project_slug }}/{{ projec
 consumer_cr_stack_dir: "/opt/compose/{{ project_slug }}-openbao-agent"
 consumer_cr_project: "{{ project_slug }}-openbao-agent"
 # The OpenBao primary, reached the same way as consumer_bootstrap.
-consumer_cr_primary_host: "10.0.20.10"
+consumer_cr_primary_host: "{{ platform_net_prefix }}.20.10"
 consumer_cr_container: openbao-openbao-1
 consumer_cr_connection: ssh
 consumer_cr_guest_connection: ssh

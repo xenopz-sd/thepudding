@@ -14,6 +14,9 @@ import pytest
 import yaml
 from fake_bao import TOKEN, make_fake_docker
 import consumer_apply_resources as car
+import secret_stdin  # noqa: E402  token-not-on-argv: the secret-on-stdin prefix
+import ansible_bin  # noqa: E402  finds ansible-playbook (env, next to python, PATH, venv)
+import sys  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 ROLES = REPO / "ansible" / "roles"
 PLAYBOOK = REPO / "ansible" / "playbooks" / "project-consumer-bootstrap.yml"
@@ -21,9 +24,9 @@ BOOTSTRAP = ROLES / "consumer_bootstrap" / "tasks" / "main.yml"
 BRIDGE = ROLES / "consumer_bootstrap" / "tasks" / "bridge.yml"
 PROVISION = ROLES / "consumer_provision" / "tasks" / "main.yml"
 FACTS_ROLE = ROLES / "consumer_facts"
-ANSIBLE = Path.home() / "venv" / "devinfra" / "bin" / "ansible-playbook"
-PYTHON = Path.home() / "venv" / "devinfra" / "bin" / "python"
-needs_ansible = pytest.mark.skipif(not ANSIBLE.exists(), reason="ansible-playbook is not in the venv")
+ANSIBLE = ansible_bin.path()
+PYTHON = Path(sys.executable)
+needs_ansible = ansible_bin.needs_ansible
 
 
 def load(path: Path):
@@ -109,7 +112,9 @@ def test_no_token_value_on_any_bridge_argv():  # HT-95
     assert "'BAO_TOKEN='" not in text and "BAO_TOKEN=" not in re.sub(r"BAO_ADDR=[^']*", "", text).replace("BAO_TOKEN: ", "")
     for task in walk_tasks(load(BRIDGE)):
         if "ansible.builtin.command" in task:
-            assert task["environment"]["BAO_TOKEN"] == "{{ consumer_openbao_admin_token }}"
+            # The token reaches `docker exec` by name, its value on stdin; never in `environment:` (token-not-on-argv).
+            assert secret_stdin.stdin_value(task, "BAO_TOKEN") == "{{ consumer_openbao_admin_token }}"
+            assert "environment" not in task
             assert task["no_log"] is True
 
 

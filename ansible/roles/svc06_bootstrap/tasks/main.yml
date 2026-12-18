@@ -42,10 +42,15 @@
 - name: "Bootstrap | ZITADEL install (zitadel.yml child run against the generated inventory)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - '[ -t 0 ] && exec </dev/null; IFS= read -r OPENBAO_ADMIN_TOKEN; export OPENBAO_ADMIN_TOKEN; exec "$0" "$@"'
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - "{{ svc06_generated_inventory }}"
       - ansible/playbooks/zitadel.yml
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - "zitadel_platform_domain={{ svc06_platform_domain }}"
       - -e
@@ -54,10 +59,11 @@
       - "zitadel_tls_self_signed={{ zitadel_tls_self_signed | default(false) | string | lower }}"
       - -e
       - "zitadel_mock_edge_network={{ zitadel_mock_edge_network | default(false) | string | lower }}"
+    stdin: |-
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (svc06_openbao_admin_token) | default('', true) }}
   args:
     chdir: "{{ svc06_repo_root }}"
-  environment:
-    OPENBAO_ADMIN_TOKEN: "{{ svc06_openbao_admin_token }}"
   register: svc06_zitadel_run
   changed_when: "(svc06_zitadel_run.stdout | default('')) is search('changed=[1-9]')"
   no_log: true
@@ -69,10 +75,17 @@
 - name: "Bootstrap | Onboard a first org + OIDC app (zitadel-org-provision, opt-in)"
   ansible.builtin.command:
     argv:
+      - sh
+      - -c
+      - >-
+        [ -t 0 ] && exec </dev/null; IFS= read -r ZITADEL_PROVISION_TOKEN; IFS= read -r OPENBAO_ADMIN_TOKEN;
+        export ZITADEL_PROVISION_TOKEN OPENBAO_ADMIN_TOKEN; exec "$0" "$@"
       - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"
       - -i
       - ansible/inventory/localhost.yml
       - ansible/playbooks/zitadel-org-provision.yml
+      - -e
+      - "platform_index={{ platform_index }}"
       - -e
       - "zop_project_slug={{ svc06_bootstrap_org_slug }}"
       - -e
@@ -85,11 +98,13 @@
       # Traefik path so the helper runs on the control node via https://auth.<d>.
       - -e
       - "zop_zitadel_guest_host={{ svc06_zitadel_dev_guest_host | default('') }}"
+    stdin: |-
+      {# stdin-may-be-empty: an optional override; the role reads the token from OpenBao when empty -#}
+      {{ ((lookup('ansible.builtin.env', 'ZITADEL_PROVISION_TOKEN') | default('', true))) | default('', true) }}
+      {# stdin-may-be-empty: passed to a child run; the child's own uses of it are fail-closed -#}
+      {{ (svc06_openbao_admin_token) | default('', true) }}
   args:
     chdir: "{{ svc06_repo_root }}"
-  environment:
-    ZITADEL_PROVISION_TOKEN: "{{ lookup('ansible.builtin.env', 'ZITADEL_PROVISION_TOKEN') | default('', true) }}"
-    OPENBAO_ADMIN_TOKEN: "{{ svc06_openbao_admin_token }}"
   register: svc06_org_provision_run
   changed_when: "(svc06_org_provision_run.stdout | default('')) is search('changed=[1-9]')"
   no_log: true

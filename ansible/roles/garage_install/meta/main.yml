@@ -24,4 +24,7 @@ galaxy_info:
     - storage
 # No hard cross-role dependencies; docker-compose-app and traefik_route are
 # consumed via include_role.
-dependencies: []
+dependencies:
+  - role: platform_address_required  # the platform index is set, or stop (fail closed)
+    vars:
+      platform_address_required_by: garage_install

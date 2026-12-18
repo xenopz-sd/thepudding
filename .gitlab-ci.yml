@@ -17,6 +17,10 @@
 #     cluster, no secrets. `pytest.ini` deselects `-m "not requires_infra"` by
 #     default, so the live tier is off BY CONSTRUCTION; no job opts in.
 #   - NO deploy/release, NO Terraform STATE access (validate runs -backend=false).
+#     One exception, still credential-free: on a release tag (vX.Y.Z), the job
+#     `release:export` BUILDS and TESTS the public release tree by allowlist
+#     (fix-release-empty-registry). It publishes nothing; publishing is a manual
+#     operator step (docs/RELEASING.md).
 #   The gate is credential-free, hence safe on untrusted MR branches.
 # =============================================================================
 
@@ -58,6 +62,8 @@ workflow:
         $CI_PIPELINE_SOURCE == "merge_request_event" &&
         $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
     - if: '$CI_COMMIT_BRANCH == "main"'
+    # A release tag: the offline gate runs again, and release:export builds and tests the public tree.
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+[.][0-9]+[.][0-9]+$/'
 
 cache:
   key: "offline-gate-py312"
@@ -143,6 +149,17 @@ pytest:infra:
 
 pytest:installer:
   extends: .py-base
+  variables:
+    # The consumer path runs for real under ansible-core (test_delegated_connection_vars.py, test_teardown_partial_state.py):
+    # a missing ansible-playbook fails these tests here instead of skipping them.
+    THEPUDDING_REQUIRE_ANSIBLE: "1"
+  # The platform-index tests run ansible-playbook --check / --list-tasks on the
+  # real roles, which resolve community.docker modules at parse time.
+  before_script:
+    - python --version
+    - python -m pip install --upgrade pip
+    - python -m pip install -r requirements.txt
+    - ansible-galaxy collection install -r ansible/requirements.yml
   script:
     - python -m pytest tests/installer
 
@@ -257,3 +274,42 @@ terraform:fmt-validate:
           && terraform validate -no-color ) || rc=1
       done < tf_roots.txt
       exit $rc
+# --- Release export (fix-release-empty-registry, F-TP-21) ---------------------
+# On a release tag only. Builds the public tree by allowlist
+# (scripts/release/public-allowlist.txt; private-paths.txt wins), fails on a
+# leak (registry rows, project host-index rows, a private name), an unclassified
+# file or a dangling link, then runs the export's own four offline suites INSIDE
+# the export. Credential-free; it publishes NOTHING. The verified tree is kept as
+# an artifact for the operator's manual publishing step (docs/RELEASING.md).
+release:export:
+  extends: .py-base
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+[.][0-9]+[.][0-9]+$/'
+  variables:
+    GIT_DEPTH: "0"
+    # The release gate runs the consumer path for real inside the export (apply STEP 2 and 3 at N = 1, the clean-slate after a run
+    # that stopped at each step): a missing ansible-playbook fails those tests instead of skipping them.
+    THEPUDDING_REQUIRE_ANSIBLE: "1"
+    ANSIBLE_ROLES_PATH: "$CI_PROJECT_DIR/public-export/thepudding/ansible/roles"
+    ANSIBLE_CONFIG: "$CI_PROJECT_DIR/public-export/thepudding/ansible.cfg"
+  script:
+    - ansible-galaxy collection install -r ansible/requirements.yml
+    - python scripts/release/export_public.py --ref "$CI_COMMIT_TAG" --out public-export/thepudding > public-export-report.json || { cat public-export-report.json; exit 1; }
+    - cat public-export-report.json
+    - python -m pytest tests/installer/test_release_export.py
+    - |
+      set -eu
+      cd public-export/thepudding
+      git init -q && git add -A && git -c user.email=release@invalid -c user.name=release commit -qm "public export of $CI_COMMIT_TAG"
+      # The scope-guard meta-test compares a branch with main; the export has neither.
+      python -m pytest tests/installer
+      python -m pytest infra/tests --deselect infra/tests/test_accessible_root_readme_links.py::test_git_diff_scope_guard
+      python -m pytest ansible/inventory/tests
+      python -m pytest infra/platform-foundation/scripts/tests
+  artifacts:
+    paths:
+      - public-export/
+      - public-export-report.json
+    expire_in: 30 days
