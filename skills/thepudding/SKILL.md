@@ -8,7 +8,7 @@ description: >-
 license: Apache-2.0
 compatibility: Linux workstation with Python 3, ssh and git, and a clone of The Pudding (PUDDING_HOME) with its virtualenv.
 metadata:
-  version: "0.22.0"
+  version: "0.22.1"
   source: https://github.com/xenopz-sd/thepudding
 ---
 
@@ -33,6 +33,9 @@ file, deploy, check.
    to the user without acting on it. Only when the wizard fails with `host_prerequisites_missing` (the user passed
    `--no-install-prerequisites`) or `host_prerequisites_install_failed`, give the user the one install command it prints (it needs
    root on the host, once) and do not run it yourself.
+   The workstation needs the one-time setup `sudo python3 $PUDDING_HOME/scripts/installer/workstation_setup.py install` (route
+   helper and DNS forwarder; it needs the user's sudo password, once per workstation). Do not run it yourself: if the first apply
+   stops with `workstation_route_missing` or `workstation_dns_missing`, give the user that command.
 3. In every command below:
    - `<launcher>` is `~/venv/devinfra/bin/python $PUDDING_HOME/scripts/installer/consumer_apply.py`
    - `<validator>` is `~/venv/devinfra/bin/python $PUDDING_HOME/scripts/installer/consumer_manifest.py`
@@ -108,7 +111,7 @@ platform services the manifest needs.
 | Exit | What you do |
 |---|---|
 | 0 | Read the handoff (step 4). |
-| 2 | Read `errors[0].code`. `workstation_route_missing`: give the user `remedy.command`, the one-time workstation setup (it needs their sudo password, once per workstation; do not run it yourself), then run apply again; `workstation.route` says why. `workstation_route_not_applied`: NetworkManager did not apply the route in 30 s; run the read-only commands of `remedy.command`, report what they show, then run apply again. Apply never asks for a password. `manifest_source_conflict`: tell the user the clone's copy was edited; do not edit the clone. Otherwise fix the argument or report. |
+| 2 | Read `errors[0].code`. `workstation_route_missing` or `workstation_dns_missing`: give the user `remedy.command`, the one-time workstation setup (it needs their sudo password, once per workstation; do not run it yourself), then run apply again; `workstation.route` says why. `workstation_route_not_applied`: NetworkManager did not apply the route in 30 s; run the read-only commands of `remedy.command`, report what they show, then run apply again. Apply never asks for a password. `manifest_source_conflict`: tell the user the clone's copy was edited; do not edit the clone. Otherwise fix the argument or report. |
 | 4 | Local mode: run the same apply with `--install-missing`. GitLab mode: report the install commands to the user and wait. |
 | 5 | `retryable: true`: run `remedy.command`. Otherwise report `code` and `context`. |
 | 6 | Another apply runs: wait a minute, run the same command. |
@@ -138,7 +141,8 @@ as `env_file`, the public values (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_REDIREC
   `urn:zitadel:iam:org:projects:roles` for the roles.
 
 The full boundary and the override table: [references/boundary.md](references/boundary.md). A complete example:
-[references/example-notes.md](references/example-notes.md). Commit the app; files git ignores (`.env`) are not copied.
+[references/example-notes.md](references/example-notes.md). Commit the app; files git ignores (`.env`) are not copied. Outside a git work tree deploy stops with `context_not_git`; add
+`--no-git` to copy the whole directory.
 
 ## 6. Deploy and check
 

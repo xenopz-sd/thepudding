@@ -91,14 +91,14 @@ graph TD
     end
     subgraph DevBucket["devmachine bucket (workstation)"]
         Emit["EMIT route + ssh_config<br/>(default, mutates nothing)"]
-        Apply["APPLY after GO<br/>(devmachine_apply=true)"]
+        Apply["APPLY: workstation_network.py apply<br/>(or apply --install-missing)"]
     end
 
     Scope -->|host| Guard1 --> PveId --> Tmpl
     Scope -->|api| Guard2 --> TF
     Scope -->|"host (gateway phase, after api)"| Guard3 --> Gw
     Scope -->|devmachine| Emit
-    Emit -.->|"devmachine_apply=true"| Apply
+    Emit -.->|"to apply it"| Apply
     PveId -.->|"mints terraform@pve token -> cluster.env 0600"| Env
     Env -.->|"token consumed by"| TF
     TF -.->|"creates p&lt;vlan&gt; bridge the gateway binds to"| Gw
@@ -135,7 +135,6 @@ opposite directions, both fail closed at preflight before any mutation:
 | `-e bootstrap_scope=all\|host\|api\|devmachine` | `all` | which buckets run; accepts a comma-list (`host,api`) |
 | `-e bootstrap_pve_identity=true` | `false` | opt in to minting the `terraform@pve` role + token (needs an Admin_Bootstrap_Credential) |
 | `-e bootstrap_pve_token_force=true` | `false` | rotate the token: re-mint under a fresh secret (PVE never re-emits an existing token's secret) |
-| `-e devmachine_apply=true` | `false` | apply the devmachine route + ssh_config instead of only emitting them |
 | `-e cluster_env_file=cluster.dev.env` | `cluster.env` | the gitignored env file the orchestrator reads |
 
 `AGENT_LIVE_AUTHORIZED` is an **environment variable**, never a `-e` play var and
@@ -153,8 +152,8 @@ never a committed default — see [section 1b](#1b--agent-driven-live-runs-throw
    the gateway converged against the freshly-created bridge).
 4. **[section 3]** Prove it: a real service (SVC-07) applies successfully against
    the freshly-built prerequisites.
-5. **[section 4]** (optional) devmachine — emit (offline) or apply (throwaway
-   workstation) the static route + ssh_config pin.
+5. **[section 4]** (optional) devmachine — emit (offline) the static route + ssh_config pin, or apply them with
+   `workstation_network.py` (the same step `apply --install-missing` runs).
 
 ---
 
@@ -449,13 +448,12 @@ platform-prerequisites feature (Req 8.3).
 
 The `devmachine` bucket composes, from your resolved `cluster.env`, the exact
 static-route command(s) for the served VLAN subnet(s)
-(`ip route add 10.0.<vlan>.0/24 via <proxmox-lan-ip>`), an ifupdown persistence
+(`ip route add 10.<N>.<vlan>.0/24 via <proxmox-lan-ip>`, N = `PLATFORM_INDEX`), an ifupdown persistence
 stanza, and the `~/.ssh/config` identity-pin block. It **defaults to emit** (prints
 them for review/sharing, mutates nothing) and carries no throwaway guard (Req 7.4).
 
 **Emit mode (default, offline).** This contacts no cluster — it only renders the
-commands from `cluster.env` and prints them, mutating nothing (all APPLY tasks are
-skipped because `devmachine_apply` defaults false). It needs `PROXMOX_HOST_LAN_IP`
+commands from `cluster.env` and prints them, mutating nothing (the role has no apply mode any more). It needs `PROXMOX_HOST_LAN_IP`
 set in the env file (the via-gateway); `PLATFORM_SERVED_VLAN_IDS` defaults to `20`:
 
 <!-- doctest: offline -->
@@ -471,28 +469,19 @@ set in the env file (the via-gateway); `PLATFORM_SERVED_VLAN_IDS` defaults to `2
 Review the printed commands (or hand them to a colleague on the same Proxmox host).
 Nothing on your workstation changed.
 
-**Apply mode (opt-in, throwaway workstation).** After you review the emitted
-commands, apply them on your own workstation with an explicit GO. This adds the
-route (tolerating "File exists"), writes the persistence stanza, and ensures the
-`~/.ssh/config` block idempotently; it needs local `sudo` for the route. It mutates
-the developer's own machine, so it is `requires-infra` (it needs the real
-workstation networking to act on):
-
+**Apply it.** The bucket only prints. The route `10.<N>.0.0/16` via the Proxmox host, the `Host 10.<N>.*` SSH pin and (once
+SVC-10 runs) the platform's DNS files are written by `scripts/installer/workstation_network.py`, the step
+`consumer_apply.py apply --install-missing` runs itself. On its own (the one-time setup
+`sudo python3 scripts/installer/workstation_setup.py install` first when NetworkManager does not manage the LAN connection, and
+for DNS):
 <!-- doctest: requires-infra -->
 <!-- cwd: . -->
 ```bash
-~/venv/devinfra/bin/ansible-playbook \
-  -i ansible/inventory/localhost.yml \
-  ansible/playbooks/platform-bootstrap.yml \
-  -e cluster_env_file=cluster.dev.env \
-  -e bootstrap_scope=devmachine \
-  -e devmachine_apply=true
+~/venv/devinfra/bin/python scripts/installer/workstation_network.py --cluster-env cluster.dev.env --no-dns apply
+~/venv/devinfra/bin/python scripts/installer/workstation_network.py --cluster-env cluster.dev.env status
 ```
-
-A second apply run is idempotent (`changed=0`): an already-present route / ssh
-block is not duplicated (Req 5.3). If a step fails (e.g. `ip route` without sudo),
-the OS error is surfaced and the remaining setup is left documented for manual
-completion (Req 5.5).
+It never asks for a password, is idempotent, and `undo` removes only this platform's route, pin and DNS files. (`-e
+devmachine_apply=true` was removed in v0.22.0.)
 
 ---
 
@@ -534,8 +523,8 @@ scoped strictly to what the platform layer owns:
 
 1. **Service clean-slates first.** It discovers which services have a guest on the
    shared fabric (file-mediated — it `stat`s each catalog service's generated
-   inventory, per `integration-boundaries.md` §4; it never parses `.tfstate` and
-   never `pct list`s to enumerate services), then invokes **each service's OWN
+   inventory and its install start marker, so a service whose install stopped halfway is torn down too; per
+   `integration-boundaries.md` §4 it never parses `.tfstate` and never `pct list`s to enumerate services), then invokes **each service's OWN
    clean-slate** as a child run (e.g. `svc-07-bootstrap.yml -e clean_slate=true`).
    The platform role NEVER `pct destroy`s a service guest and NEVER
    `terraform destroy`s a service's per-service state — that stays authoritative
@@ -556,10 +545,14 @@ scoped strictly to what the platform layer owns:
    throwaway cluster) so the clean-slate reaches an empty baseline in one pass
    instead of halting for a second run.
 4. **Three-way verification gate.** It proves an empty baseline before reporting
-   success: `pct list` (no discovered-service VMIDs survive) **and**
+   success: the host's guests (`pvesh`, read-only: no guest with the platform tag `thepudding-n<N>` and no guest with a
+   VMID of a platform service survives, so a guest created before the tag existed counts too) **and**
    `terraform state list` (empty for each service TF root AND `platform-foundation`)
    **and** SDN absence (`p20` gone from `ip link` AND `pvesh get /cluster/sdn/vnets`).
    Any survivor exits non-zero naming every survivor.
+5. **Workstation undo.** It removes `~/.ssh/known_hosts.d/thepudding-<N>`, and last runs `workstation_network.py undo` for this
+   platform on the control node: the route, the SSH pin and the DNS files (never another platform's). A failure there is a
+   warning.
 
 **Expected residue after a full clean-slate (WS-C14, operator decision 2026-11-07).** The two standing cluster firewall DENY rules written by the `sdn_gateway` role are platform-owned baseline and are NOT removed: `sdn_gateway: DENY any -> management VLAN 10 (managed)` and `sdn_gateway: DENY cross-project VLAN -> VLAN (managed)`. The final gate tolerates exactly those two comments and fails on any other `sdn_gateway:`-prefixed cluster rule (for example a per-VLAN ALLOW rule that was not removed), and on a surviving SDN zone (WS-C33). Your own firewall rules without that prefix are never judged. Guest-scoped unsealer scoping rules (ADR-0008) are removed through the existing teardown path when they were enabled.
 
@@ -573,6 +566,7 @@ scoped strictly to what the platform layer owns:
 | `-e clean_slate_scope=all\|fabric-only` | `all` | `all` orchestrates service clean-slates then the fabric; `fabric-only` still fails closed if a service guest is attached (never orphan-destroys) |
 | `-e platform_clean_slate_remove_zone_occupants=true` | `false` (fail closed) | the SDN zone cannot be destroyed while a VNet it holds is not tracked by the platform-foundation state (a project's network slice, or an untracked / orphan VNet). By default the clean-slate **halts before changing anything**, naming each such VNet and its owning project (or `untracked`). This opt-in removes them through the Proxmox SDN API (subnets, then the VNet, then an SDN apply), refuses any VNet that still has a guest attached, and clears the project slice's dangling local state; the host gateway stanzas of every registry VLAN are decommissioned too Also removes an SDN zone that exists in Proxmox but is not tracked by the foundation state (WS-C33); without the flag that case halts, naming the zone. |
 | `-e platform_clean_slate_proxmox_host=<proxmox-lan-ip>` | `""` (fail closed) | the real Proxmox LAN IP for the host-scoped `pct`/`ip link`/reboot child runs — **required**; a host-scoped step fails closed naming this var if unset |
+| `-e platform_clean_slate_revoke_host_access=true` | `false` | also remove the installer's Proxmox API token on the host (`pveum user token remove`) and `PROXMOX_API_TOKEN` from the cluster env file. By default the token keeps working (another clone may use it); the next `apply --install-missing` from a clone without a token replaces it |
 | `AGENT_LIVE_AUTHORIZED=1` (env) | unset | arms an **agent-driven** run; consulted by the throwaway guard at the HEAD of the role before ANY destruction (see [section 1b](#1b--agent-driven-live-runs-throwaway-guard)) |
 
 **Offline preflight (no cluster needed).** Compile-check the play carrying the

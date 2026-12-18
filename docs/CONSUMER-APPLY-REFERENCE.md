@@ -400,7 +400,7 @@ secret variable (`app_secret_refs[].env`) is dropped from the result.
 | `compose_invalid`, `compose_outside_context`, `compose_service_missing` | 2 | The Compose file cannot be used; `context.candidates` lists the services. |
 | `context_not_git`, `context_too_large` | 2 | The context is not a git work tree (use `--no-git`), or above the size limit. |
 | `secrets_not_rendered` | 2 | The sidecar has not rendered `secrets.env` yet. `retryable: true`. |
-| `ingress_unreachable` | 2 | No HTTP answer from the ingress during the whole wait: the workstation does not reach `10.0.0.0/16` through the Proxmox host. |
+| `ingress_unreachable` | 2 | No HTTP answer from the ingress during the whole wait: the workstation does not reach `10.<N>.0.0/16` (the platform's block) through the Proxmox host. |
 | `deploy_failed` | 5 | Copying, building or starting failed; `context.output` has the last lines. |
 | `health_timeout` | 5 | The app answered but never 200; `context.output` has `docker compose ps` and the service's last log lines. |
 | `status_update_failed` | 5 | The app answers; the handoff update failed. `commands.status` repeats it. |

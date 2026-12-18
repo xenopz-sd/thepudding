@@ -2,8 +2,10 @@
 
 Internal: this document is not part of the public release (it is listed in `scripts/release/private-paths.txt`).
 
-A release is a tag `vX.Y.Z` on `main` of this primary repository. The public repository receives one snapshot commit per release ("Release vX.Y.Z"),
-built from an **allowlist export** of the tagged tree. CI builds and tests the export; **publishing is a manual operator step**.
+A release is a tag `vX.Y.Z` on `main` of this primary repository. CI builds and tests an **allowlist export** of the tagged tree
+(`release:export`). **Publishing is automatic:** creating the GitLab release of the tag publishes one snapshot commit per release
+("Release vX.Y.Z") to the public repository `github.com/xenopz-sd/thepudding` (see "Publication" below). Today the published tree is
+the tagged tree minus `.kiro/` and `kiro-prompts/`, not the export (backlog WS-C89).
 
 ## What the export contains
 
@@ -64,16 +66,33 @@ and `test_teardown_partial_state.py` (the project clean-slate, strict, after a r
 1. `main` is green; `CHANGELOG.md` has the version's section (move `[Unreleased]`), including upgrade notes.
 2. `export_public.py --check` passes on `main`.
 3. Tag `vX.Y.Z` on `main` and push the tag. Wait for the tag pipeline, including `release:export`, to be green.
-4. Download the `release:export` artifact (`public-export/thepudding/`) of that pipeline. Do not build the public tree by hand.
-5. Publish manually: in a clone of the public repository, replace the working tree with the artifact's tree (keep the public `.git/`), commit as
-   `Release vX.Y.Z`, tag `vX.Y.Z`, push the branch and the tag.
-6. Check the public tag: the registry is `projects: []`, the ledger holds VLAN 20 only, and `export_public.py`'s leak check on the published tree
-   (with this repository's lists) finds nothing.
+4. Create the GitLab release of the tag (`glab release create vX.Y.Z --notes-file <notes>`), with the release notes and a link to the
+   `release:export` artifact of the tag pipeline. Create it only after step 3 is green: the release event is what publishes.
+5. Publication is automatic, nobody needs to do anything. The release event triggers the webhook "Execute when new release is available",
+   which runs the `publish-github-release` pipeline of `publication/releasepublication` on git.xenopz.com. That pipeline pushes one
+   snapshot commit `Release vX.Y.Z` with the tag `vX.Y.Z` to `github.com/xenopz-sd/thepudding` (fast-forward on the default branch) and
+   creates the GitHub release with the notes. It publishes the tagged tree minus `.kiro/` and `kiro-prompts/` (its
+   `MIRROR_EXCLUDE_PATHS`), **not** the `release:export` tree: the other private paths and the maintainer's registry rows in
+   `projects.yaml` are published as they are. Aligning the two is backlog item WS-C89 (`PLANNING.md`).
+6. Check that the publication succeeded:
+   - the publisher's pipeline for the release is green: `https://git.xenopz.com/publication/releasepublication/-/pipelines` (source
+     `trigger`, started a few seconds after the release);
+   - the public tag exists and is the release snapshot: `git ls-remote --tags https://github.com/xenopz-sd/thepudding.git vX.Y.Z`,
+     and its commit's subject is `Release vX.Y.Z`;
+   - the GitHub release `vX.Y.Z` is listed at `https://github.com/xenopz-sd/thepudding/releases` with the notes;
+   - the published tree is the tagged one: `CHANGELOG.md` has the `[X.Y.Z]` section and `skills/thepudding/SKILL.md` the version
+     `X.Y.Z`.
 
 A fresh-agent run on a throwaway cluster, for every release that changes `skills/thepudding/` or the bootstrap, is added to this checklist by the spec
 `agent-bootstrap-path`.
 
-Follow-up `release-publish-job`: a manual, protected-tag-only CI publish job with a protected, masked token, once the export has proven itself.
+## Publication
+The publisher lives in its own project, `publication/releasepublication` (`ci/publish-github-release.sh`), triggered by this project's
+release webhook; its GitHub token and its GitLab read token are CI/CD variables of that project, never in its repository. It reads the release from the
+GitLab API, clones this repository, builds the snapshot from the tag's tree without the excluded paths, and pushes it without
+`--force`; a tag that already exists on GitHub is not pushed again. Backlog WS-C89: publish the `release:export` tree instead (its
+exclusions and the `projects.yaml` → `projects: []` transformation), so that a fresh public clone no longer inherits the maintainer's
+project rows.
 
 ## Earlier tags
 

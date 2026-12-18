@@ -23,6 +23,9 @@ This runbook is the consumer's story across all the services a project consumes 
 >   [handoff file](CONSUMER-HANDOFF-REFERENCE.md), and a ready workload guest. The v2 commands below need a cluster, so the documentation checks do not run them.
 >
 > Each step shows the v2 form first and keeps the v0.18.0 form underneath.
+>
+> **Local mode (one developer, one workstation):** the [README quick start](../README.md#quick-start) covers Steps 0 to 5 with the
+> one-time workstation setup and one `apply --install-missing`; this journey explains each step and the team (GitLab) flow.
 
 > **Placeholders only.** No example contains a real credential or hostname. The DB password, the S3 secret key and the OIDC client secret are
 > **OpenBao-mediated**: generated at provision, written to OpenBao under the project's path, and **never echoed** to stdout, written to the
@@ -113,14 +116,21 @@ cluster with this repository, you are both.
 | Reserve a project slug and VLAN | a merge request appending the slug to [`infra/platform-foundation/projects.yaml`](../infra/platform-foundation/projects.yaml), created by `onboard_project.py` (see the [foundation README](../infra/platform-foundation/README.md#onboarding-a-new-project)); the operator merges. The VLAN ID is assigned sequentially and never reused. | `register --wait`: one merge request, checked by the `registry:gate` CI job; merged with no human when the operator has set up the scheduled `registry:merge` job, otherwise by a person. |
 | Reserve host indices on the project VLAN | operator: a row per guest in [`infra/platform-foundation/host-indices.yaml`](../infra/platform-foundation/host-indices.yaml) (ADR-0015): the DB is index 0, the workload guest index 1 | derived and part of the same merge request |
 | Create the project directory | copy `infra/projects/_TEMPLATE/` to `infra/projects/<slug>/` and write `consumer-manifest.yml` there | the `_TEMPLATE/` copy is part of the same merge request |
-| Install the platform services the manifest needs | operator, once, each by its own runbook | operator, once. Apply checks and names what is missing. |
+| Install the platform services the manifest needs | operator, once, each by its own runbook | local mode: `apply --install-missing` installs them in order; GitLab mode: the operator, once, and apply names what is missing (exit 4) |
 | Run the orchestrator | operator: the playbook with `-e` flags (Step 5) | `apply`, with two arguments |
 | Consume the result | consumer: Steps 6 and 7, plus the SSO notes below | consumer: the handoff file |
 
-**Services that must already be running** (each installed by its own runbook, see the
+**Services that must already be running in GitLab mode, or without `--install-missing`** (each installed by its own runbook, see the
 [README index](../README.md#whats-in-the-box)): the platform prerequisites, SVC-07 OpenBao, SVC-09 Traefik, SVC-06
 ZITADEL (with its backing SVC-01 database), and, for self-registration in dev, the mail catcher. The orchestrator's
 preflight probes OpenBao and ZITADEL and stops, naming the missing one, before it changes anything.
+
+**The workstation, once.** It needs systemd-resolved, NetworkManager managing its LAN connection (recommended) and the one-time
+setup `sudo python3 scripts/installer/workstation_setup.py install` (a root-owned helper, one sudoers rule for it and the DNS
+forwarder `thepudding-dns.service` on `127.0.0.153`). Apply then writes the route `10.<N>.0.0/16`, the SSH pin `Host 10.<N>.*` and
+the platform's DNS files without a password; without the setup it stops with `workstation_route_missing` or
+`workstation_dns_missing` (exit 2) and gives the setup command. Details: the
+[apply reference](CONSUMER-APPLY-REFERENCE.md#local-mode-and-gitlab-mode).
 
 **Cluster env file keys the orchestrator reads** (the gitignored file passed as `cluster_env_file`; template:
 [`cluster.env.example`](../cluster.env.example)):
@@ -134,6 +144,8 @@ preflight probes OpenBao and ZITADEL and stops, naming the missing one, before i
 | `OPENBAO_TLS_SELF_SIGNED` | dev clusters whose OpenBao serves the self-signed mock certificate |
 | `PLATFORM_ENVIRONMENT` | **From v0.19.0:** `dev`, `ci`, `acc` or `prod`. Absent means `prod`, the strictest. It decides whether `dev_mode` and `allow_register` are accepted and which limits apply. Set `dev` on a dev cluster. |
 | `PLATFORM_DOMAIN` | the platform domain for the ZITADEL issuer and the `expose` hosts (`-e consumer_platform_domain=…` overrides it); the zone SVC-10 serves |
+| `PLATFORM_INDEX` | the platform index N of every address `10.<N>.<vlan_id>.<host>` (0 to 255, absent = 0); written by `cluster_env_wizard.py --discover`. An installed platform keeps its index (`platform_index_mismatch`). |
+| `REGISTRATION_MODE` | `local` (apply registers projects in the clone and may install platform services) or `gitlab` (registration by merge request) |
 
 **Guest VMIDs** are computed as `vlan_id * 1000 + host_index` (ADR-0022): on VLAN 101 the DB (index 0) is
 `101000` and the workload guest (index 1) `101001`. A standing DB keeps the VMID recorded in the project's generated
@@ -306,13 +318,13 @@ roles it leaves out, and an explicit `expose.enabled: false`. `orphaned[]` lists
 ```
 
 It validates, takes the lock, checks the slug is registered, computes the **dependency closure** and probes it, then runs the orchestrator, registers the `expose` route, delivers the ready workload guest and writes the
-[handoff file](CONSUMER-HANDOFF-REFERENCE.md). The exit code tells you what happened. 0 means go to Step 6. 1, 2 and 3 mean fix the manifest or input and go back to Step 2. 4 and 8 mean a platform service is missing or silent, so the operator must act (apply never installs one) and you apply again. 5 is a failed step that is safe to retry. 6 and 7 mean wait for the lock or register the slug (Step 3). The full table, the result document and the lock rules are in the [apply reference](CONSUMER-APPLY-REFERENCE.md#exit-codes). Apply **converges up**: it creates and updates, and never deletes what you removed from the manifest. Run it again after any edit; an unchanged manifest reports every section `reused`.
+[handoff file](CONSUMER-HANDOFF-REFERENCE.md). The exit code tells you what happened. 0 means go to Step 6. 1, 2 and 3 mean fix the manifest or input and go back to Step 2. 4 and 8 mean a platform service is missing or silent: in local mode `--install-missing` installs a missing one; otherwise the operator acts, and you apply again. 5 is a failed step that is safe to retry. 6 and 7 mean wait for the lock or register the slug (Step 3). The full table, the result document and the lock rules are in the [apply reference](CONSUMER-APPLY-REFERENCE.md#exit-codes). Apply **converges up**: it creates and updates, and never deletes what you removed from the manifest. Run it again after any edit; an unchanged manifest reports every section `reused`.
 
 **Today, a missing platform service stops the playbook before anything changes.** Preflight computes the platform services the declared blocks need
 (the graph is `scripts/installer/consumer-dependency-graph.yaml`) and checks each one. A service that is **not installed** is reported as
 `missing_platform_service` with the exact install command, and **every** missing service is listed in install order, so you can run the commands in
 sequence. A service that is installed and **does not answer** (for example a sealed OpenBao) is `platform_service_unreachable`. A missing service wins over
-an unreachable one. Run the printed command, which uses your own cluster env file path, then run the playbook again. Apply never installs a service for you.
+an unreachable one. Run the printed command, which uses your own cluster env file path, then run the playbook again. Without `--install-missing` (and always in GitLab mode) apply never installs a service for you.
 
 **Today.** The orchestrator playbook, run by the operator:
 
@@ -843,4 +855,23 @@ inventory files once the teardown is verified (WS-C42):
 
 `consumer_workload_vmid` is required when the manifest declares a workload guest (it is the confirmation token
 for destroying it); `consumer_proxmox_host` lets the teardown run `pct` on the node. The DB VMID is read from the
-project's generated inventory; if that file is gone, the teardown stops and asks for `-e consumer_svc01_vmid=<n>`.
+project's generated inventory; if that file is gone, the teardown stops and asks for `-e consumer_svc01_vmid=<n>`. The
+project teardown also removes the project's OpenBao tree `secret/proj-<slug>/` (all versions; never `secret/proj-shared-*`), its
+ZITADEL organisation and its buckets, and gates on no residue in OpenBao.
+
+**The whole platform.** After every project is torn down, the platform clean-slate removes every platform guest, the SDN zone
+and VNets, and this platform's workstation route, SSH pin, DNS files and `~/.ssh/known_hosts.d/thepudding-<N>` (never another
+platform's):
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml \
+  ansible/playbooks/platform-bootstrap.yml \
+  -e cluster_env_file=cluster.dev.env \
+  -e clean_slate=true -e clean_slate_confirm=force \
+  -e platform_clean_slate_proxmox_host=<proxmox-lan-ip> -e platform_clean_slate_reboot=true \
+  -e platform_clean_slate_remove_zone_occupants=true
+```
+It leaves the Proxmox API token working on the host (another clone may use it); add
+`-e platform_clean_slate_revoke_host_access=true` to remove it on the host and from the cluster env file. The next
+`apply --install-missing` from a clone without a token mints a new one (it replaces a token of the same name).

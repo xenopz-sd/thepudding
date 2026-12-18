@@ -95,7 +95,7 @@ Things a service installs for itself (the project's database guest, its network 
 | 2 | `compose_invalid`, `compose_outside_context`, `compose_service_missing` | The Compose file does not parse, is outside `--context`, or no single service publishes the port (`context.candidates`). | Fix the file, or pass `--context` or `--service`. |
 | 2 | `context_not_git`, `context_too_large` | The directory is not a git work tree, or is above the size limit. | Deploy from your repository (or `--no-git`); ignore build output in `.gitignore`. |
 | 2 | `secrets_not_rendered` | The sidecar has not rendered `secrets.env` yet. `retryable: true`. | Wait a minute and run the same deploy. If it stays, run apply; if the credential expired, `refresh-credential`. |
-| 2 | `ingress_unreachable` | Your workstation does not reach the platform ingress. | Tell the user: the workstation must reach `10.0.0.0/16` through the Proxmox host, with no VPN over that range. |
+| 2 | `ingress_unreachable` | Your workstation does not reach the platform ingress. | Tell the user: the workstation must reach `10.<N>.0.0/16` (the platform's block, `PLATFORM_INDEX` N) through the Proxmox host, with no VPN over that range. |
 | 5 | `deploy_failed` | Copying, building or starting failed. `context.output` holds the last lines. | Fix the cause (your `Dockerfile` or Compose file), then run `commands.retry`. |
 | 5 | `health_timeout` | The app never answered 200. `context.output` holds `docker compose ps` and the service's last log lines. | Fix the app: it must listen on `0.0.0.0:<port>` and answer the health path. Then deploy again. |
 | 5 | `status_update_failed` | The app answers, the handoff was not updated. | Run `commands.status`. |

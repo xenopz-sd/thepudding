@@ -9,6 +9,10 @@
 <p align="center">
   <b>The Pudding: lab infrastructure your coding agent sets up, on Proxmox.</b>
 </p>
+<p align="center">
+  <b>Using a coding agent?</b> Give it the skill <a href="./skills/thepudding/SKILL.md"><code>skills/thepudding/</code></a> to build and
+  deploy an app on The Pudding; an agent that works on The Pudding itself starts with <a href="./AGENTS.md"><code>AGENTS.md</code></a>.
+</p>
 
 <p align="center">
   <a href="./LICENSE.md"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
@@ -68,14 +72,22 @@ will actually run, from the very start of its development lifecycle.
 
 This takes a bare Proxmox VE host to a running example project, the [notes app](./examples/notes-app/README.md), with **one
 apply command** and one deploy command. The project uses a PostgreSQL database, OpenBao secrets, ZITADEL sign-in, an S3 bucket, a
-workload guest with Docker and an HTTPS route. On the throwaway test cluster, apply took 20 minutes from a bare host and deploy one
+workload guest with Docker and an HTTPS route. On the throwaway test cluster, apply took 20 to 25 minutes from a bare host and deploy one
 more minute.
 
 **You need:** a Proxmox VE host (one node is enough) whose `root` password you know or that already accepts your SSH key, and a
 Linux workstation on the same LAN with Python 3, git and [Terraform](https://developer.hashicorp.com/terraform/install) 1.6 or newer
-(below 2.0). The platform uses one address block, `10.<N>.0.0/16`: the wizard picks the lowest `N` your workstation does not route
+(below 2.0). The workstation also needs **systemd-resolved** (it resolves the platform domain), **NetworkManager** managing its
+LAN connection (recommended: apply then adds the platform route without sudo, and the route survives a reboot), and `sudo` once for
+the one-time setup in step 4, which installs the DNS forwarder (`dnsmasq-base` on Debian and Ubuntu, `dnsmasq` on Fedora). The
+platform uses one address block, `10.<N>.0.0/16`: the wizard picks the lowest `N` your workstation does not route
 yet (`10.0.0.0/16` on most workstations; a company VPN or a second platform takes it) and writes it as `PLATFORM_INDEX`. A second
 platform reachable from the same workstation gets the next index and needs its own domain.
+
+> [!NOTE]
+> **Already running a platform from v0.21?** Upgrade it with [docs/upgrading/v0.21-to-v0.22.md](./docs/upgrading/v0.21-to-v0.22.md)
+> before you add a second one. A workstation that reaches a v0.21.0 platform first moves that platform's DNS to the local forwarder
+> (the precondition in that guide). Then a new platform gets the next index and its own `PLATFORM_DOMAIN`.
 
 > [!IMPORTANT]
 > **Two Proxmox hosts on one switch:** the platform's VLANs leave the host tagged on `vmbr0`. If the switch between two platform hosts
@@ -128,7 +140,15 @@ mkdir -p infra/projects/notes
 cp examples/notes-app/consumer-manifest.yml infra/projects/notes/
 ```
 
-**4. Apply it** (about 20 minutes the first time):
+**4. Set up the workstation once, then apply** (about 20 to 25 minutes the first time). The one-time setup needs sudo; it
+installs a small root-owned helper, one sudoers rule for that helper alone and the local DNS forwarder (dnsmasq on `127.0.0.153`,
+its own unit `thepudding-dns.service`). Run it once per workstation, before the first apply:
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+sudo python3 scripts/installer/workstation_setup.py install
+```
+Then apply:
 
 <!-- doctest: requires-infra -->
 <!-- cwd: . -->
@@ -148,15 +168,13 @@ resources. The result lists every install.
 - If an install fails, the result names it (exit 5). Fix the cause and run the same command: what is installed is skipped.
 - Your workstation needs one route to the platform, `10.<N>.0.0/16` via the Proxmox host, and an SSH identity pin for its guests.
   Apply writes the pin itself, and adds the route itself when NetworkManager manages your network connection (no sudo; it stays
-  after a reboot). Otherwise it stops once with `workstation_route_missing` (exit 2) and the one-time workstation setup as the
-  command: `sudo python3 scripts/installer/workstation_setup.py install`. It installs a small root-owned helper and one sudoers rule
-  for that helper alone, so apply adds the platform routes from then on without a password (not persistent: after a reboot, apply adds
+  after a reboot). Otherwise the helper from the one-time setup adds it, without a password (not persistent: after a reboot, apply adds
   them again; the setup wizard warns about this). Trade-off: any process of your user can then add or remove the platform routes via
   a directly connected host or their DNS files, and nothing else. Undo: `sudo python3 scripts/installer/workstation_setup.py remove`.
-  Apply never asks for a password.
-- Your workstation resolves the platform's domain through a small local DNS forwarder (dnsmasq on `127.0.0.153`, its own unit `thepudding-dns.service`), which the same
-  one-time setup installs. After SVC-10, apply gives each platform its own two files (`thepudding-<N>.conf`), so two platforms on one
-  workstation each reach their own DNS server.
+  Apply never asks for a password. Without the setup, apply stops with `workstation_route_missing` or `workstation_dns_missing`
+  (exit 2) and gives the setup command; run it and the same apply again.
+- Your workstation resolves the platform's domain through the local DNS forwarder from the setup. After SVC-10, apply gives each
+  platform its own two files (`thepudding-<N>.conf`), so two platforms on one workstation each reach their own DNS server.
 - The other exit codes are in the [apply reference](./docs/CONSUMER-APPLY-REFERENCE.md#exit-codes).
 
 Apply writes [`infra/projects/notes/consumer-handoff.yml`](./docs/CONSUMER-HANDOFF-REFERENCE.md): the status of each block, the
@@ -176,9 +194,9 @@ directory instead of git's tracked files.
 ~/venv/devinfra/bin/python examples/notes-app/deploy.py --slug notes --cluster-env cluster.dev.env
 ```
 
-The tool prints the app URL and the address of the platform ingress. Your workstation must resolve `notes.<PLATFORM_DOMAIN>` and
-`auth.<PLATFORM_DOMAIN>` to that address, through the platform DNS (the handoff's `platform.dns.resolver`) or a line in
-`/etc/hosts`, for example `10.0.20.12 notes.lab.example.test auth.lab.example.test`. The platform's certificates are signed by its
+The tool prints the app URL and the address of the platform ingress (`10.<N>.20.12`). Your workstation resolves
+`notes.<PLATFORM_DOMAIN>` and `auth.<PLATFORM_DOMAIN>` to it through the forwarder from step 4; without it, a line in `/etc/hosts`
+works, for example `10.0.20.12 notes.lab.example.test auth.lab.example.test`. The platform's certificates are signed by its
 own CA, `.pki/platform-root-ca.pem`. Pass it to curl, and import it into your browser or accept the browser's warning on a test
 cluster.
 
@@ -192,11 +210,31 @@ curl --cacert .pki/platform-root-ca.pem https://notes.lab.example.test/bucket-ch
 `https://notes.lab.example.test/auth/login` in your browser and sign in as `demo`: ZITADEL sends you back to `/whoami`, which shows
 your user ID and the role `editor`.
 
-**6. Your own project, or a reset.** Copy the notes manifest to `infra/projects/<your-slug>/`, change the slug (lowercase letters,
+**6. Your own project.** Copy the notes manifest to `infra/projects/<your-slug>/`, change the slug (lowercase letters,
 digits and single hyphens, at most 20 characters), drop the blocks you do not need and run step 4 with it. Your app reads its
 configuration from the file `/opt/compose/<slug>-openbao-agent/rendered/secrets.env` on the workload guest, as
 [`deploy.py`](./examples/notes-app/deploy.py) shows; the [consumer journey, Step 7](./docs/CONSUMER-JOURNEY.md#step-7--deploy-the-application)
-describes the deployment. To remove a project or the whole platform, see [consumer journey, Reset](./docs/CONSUMER-JOURNEY.md#reset).
+describes the deployment.
+
+**7. Tear it down** (a throwaway platform, or before a fresh start). Remove the projects first, then the platform; both are
+destructive and ask for `clean_slate_confirm=force`. The project's workload VMID is `<vlan_id> * 1000 + 1` (`100001` for the first
+project, VLAN 100).
+<!-- doctest: requires-infra -->
+<!-- cwd: . -->
+```bash
+~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml ansible/playbooks/project-consumer-bootstrap.yml \
+  -e cluster_env_file=cluster.dev.env -e clean_slate=true -e clean_slate_confirm=force -e project_slug=notes \
+  -e consumer_proxmox_host=<proxmox-ip> -e consumer_workload_vmid=100001
+~/venv/devinfra/bin/ansible-playbook -i ansible/inventory/localhost.yml ansible/playbooks/platform-bootstrap.yml \
+  -e cluster_env_file=cluster.dev.env -e clean_slate=true -e clean_slate_confirm=force \
+  -e platform_clean_slate_proxmox_host=<proxmox-ip> -e platform_clean_slate_reboot=true \
+  -e platform_clean_slate_remove_zone_occupants=true
+```
+The project teardown removes the project's guests, its OpenBao tree `secret/proj-notes/`, its ZITADEL organisation and its
+buckets, and keeps its registry row (the VLAN is never reused). The platform teardown removes every platform guest, the SDN zone
+and this platform's workstation route, SSH pin and DNS files (never another platform's). It leaves the Proxmox API token working
+on the host; add `-e platform_clean_slate_revoke_host_access=true` to remove it there and in `cluster.dev.env`. Details:
+[consumer journey, Reset](./docs/CONSUMER-JOURNEY.md#reset) and the [install runbook](./infra/platform-foundation/INSTALL-RUNBOOK.md).
 
 **A team sharing one cluster?** Set `REGISTRATION_MODE=gitlab` in the cluster env file. Steps 1 to 3 stay the same; step 4 changes:
 
@@ -259,7 +297,7 @@ The binding rules are in [`project-constitution.md`](./.kiro/steering/project-co
 
 ## What's in the box
 
-The platform foundation and eight shared services are released, plus a dev-only mail catcher, all live-validated on a throwaway cluster: SVC-07 (secrets), SVC-10 (internal DNS), SVC-08 (internal PKI), SVC-09 (reverse proxy), SVC-01 (SQL database), SVC-06 (identity provider), SVC-03 (object storage) and SVC-17/18 (observability). Install them in the order given in [docs/TESTING.md](./docs/TESTING.md#dependency-order-the-spine). To consume them from a project, see the [quick start](#quick-start) and [Use the platform from your project](#use-the-platform-from-your-project).
+The platform foundation and eight shared services are released, plus a dev-only mail catcher, all live-validated on a throwaway cluster: SVC-07 (secrets), SVC-10 (internal DNS), SVC-08 (internal PKI), SVC-09 (reverse proxy), SVC-01 (SQL database), SVC-06 (identity provider), SVC-03 (object storage) and SVC-17/18 (observability). In local mode `apply --install-missing` installs the ones a manifest needs, in order (quick start, step 4); to install them by hand, use the order in [docs/TESTING.md](./docs/TESTING.md#dependency-order-the-spine). To consume them from a project, see the [quick start](#quick-start) and [Use the platform from your project](#use-the-platform-from-your-project).
 
 | Component | Status | What it does | Runbook | Spec |
 |---|---|---|---|---|

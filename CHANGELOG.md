@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [0.22.1] — 2026-12-18
+Documentation only; no code, role or playbook changes. The README and its quick start were reviewed against v0.22.0.
+### Changed
+- **README quick start:** the workstation prerequisites (systemd-resolved, NetworkManager, the DNS forwarder) and the one-time
+  setup `sudo python3 scripts/installer/workstation_setup.py install` as a step before the first apply; a pointer to the skill for
+  coding agents at the top; a link to the upgrade guide for a v0.21 platform; a new step 7 that tears the project and the platform
+  down (with the opt-in `platform_clean_slate_revoke_host_access`); the first apply takes 20 to 25 minutes.
+- **Upgrade guide** [docs/upgrading/v0.21-to-v0.22.md](docs/upgrading/v0.21-to-v0.22.md): the workstation precondition, the
+  adoption preview, a Terraform plan per root with 0 replacements (the platform tag is an in-place update, checked live), vzdump,
+  apply, status and the rollback.
+- **Consumer journey:** local mode installs the platform services with `--install-missing`; the workstation setup;
+  `PLATFORM_INDEX` and `REGISTRATION_MODE`; Reset now covers the platform teardown.
+- **Platform install runbook:** `-e devmachine_apply=true` (removed in v0.22.0) is replaced by `workstation_network.py`; the
+  clean-slate describes the start-marker discovery, the platform-tag gate, the revoke opt-in and the workstation undo.
+- **Agent Skill:** the one-time workstation setup, `workstation_dns_missing` and `--no-git` outside a git work tree.
+- `ingress_unreachable` names the platform's block `10.<N>.0.0/16` (apply reference, AI guide, skill errors).
+### Known issues
+- As in 0.22.0 (WS-C87, WS-C88, two platforms need different `PLATFORM_DOMAIN`s). The public publication copies the tagged tree
+  minus `.kiro/` and `kiro-prompts/`, so a fresh public clone still has the maintainer's registry rows (WS-C89).
 ## [0.22.0] — 2026-12-17
 Two platforms can now share one LAN and one workstation: the platform index `PLATFORM_INDEX` (N) puts each platform in its own
 `10.<N>.0.0/16`, and apply sets up the workstation's route, SSH pin and DNS per platform without asking for a password. No secret
@@ -13,6 +32,9 @@ reaches a command line any more (stdin only, fail-closed when empty), every gues
 teardown after a deploy or after an install that stopped halfway leaves nothing behind. Verified live by AC-12 run 7 (a test export
 of the release head on a throwaway host at N = 1 next to a v0.21.0 platform at N = 0): wizard, apply, deploy, checks, both
 teardowns, and 0 processes with a token on their argv throughout.
+
+**Upgrading a v0.21 platform:** follow [docs/upgrading/v0.21-to-v0.22.md](docs/upgrading/v0.21-to-v0.22.md) (the workstation
+precondition, the adoption preview, a Terraform plan per root with 0 replacements, vzdump, apply, status, and the rollback).
 ### Known issues
 - 17 CI tests still skip (busybox `httpd`, a Docker daemon, the `docker compose` CLI; WS-C87).
 - Two platforms on one workstation need different `PLATFORM_DOMAIN`s.
