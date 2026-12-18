@@ -275,12 +275,15 @@ def test_an_install_that_fails_after_its_inventory_is_finished_on_resume(repo): 
 
 
 def test_prerequisites_installed_before_a_route_stop_are_reported_as_mutated(repo):  # AC-11: mutated was false after an install
+    # The helper is set up, so the preflight passes; the route it adds after the prerequisites is still not used (another route
+    # wins), so apply stops after an install, and that run is mutated.
     (repo / "cluster.dev.env").write_text(FIRST_RUN_ENV)
     cluster = FakeCluster(vnets=[])
     installer = FakeInstaller(repo, cluster)
-    code, doc, _ = apply(repo, manifest_with(repo), cluster, installer, sudo=False,
+    code, doc, _ = apply(repo, manifest_with(repo), cluster, installer, sudo=True,
                          route=lambda _e, v: (False, f"no route to 10.0.{v}.1 (VLAN {v})"))
     assert code == 2 and doc["errors"][0]["code"] == "workstation_route_missing"
+    assert (doc["errors"][0]["context"] or {}).get("step") != "preflight"
     assert doc["installs"][0]["outcome"] == "succeeded" and doc["mutated"] is True
 
 
@@ -410,7 +413,8 @@ def test_without_the_setup_the_dns_step_is_the_announced_setup_and_a_stop(repo):
     assert code == 2 and err["code"] == "workstation_dns_missing" and err["remedy"]["command"].endswith("workstation_setup.py install")
     (step,) = doc["workstation_steps"]
     assert step["step"] == "dns" and step["path"] == str(Path(doc["workstation"]["dns"]["files"][-1]))
-    assert step["command"] == err["remedy"]["command"] and "svc-10-bootstrap.yml" in installer.order()
+    assert step["command"] == err["remedy"]["command"] and err["context"]["step"] == "preflight"
+    assert installer.calls == [] and doc["installs"] == [] and doc["mutated"] is False  # stopped before any install
 
 
 def test_no_workstation_step_without_an_svc10_install(repo):

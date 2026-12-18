@@ -59,6 +59,8 @@ __all__ = ["Platform", "platform_of", "Workstation", "default_run", "HELPER", "s
            "remove_pin", "persistence", "query_a", "dns_files", "legacy_dns_file", "main"]
 
 HELPER = wh.INSTALL_PATH
+FORWARDER_UNIT = f"{wh.FORWARDER_UNIT}.service"
+EXTERNAL_MANUAL = "route {block} to the Proxmox host {host} through your VPN or router (PLATFORM_ROUTE_MODE=external)"  # the forwarder's own unit, installed by workstation_setup.py
 #: How long apply waits for NetworkManager to apply a route it was given (``nmcli device reapply`` returns before that).
 ROUTE_APPLY_TIMEOUT = 30.0
 REPO = Path(__file__).resolve().parents[2]
@@ -210,6 +212,8 @@ def persistence(env: Mapping[str, str], run: Run | None = None) -> dict[str, Any
     """Read-only: whether this workstation keeps the platform route over a reboot (path a). For the setup wizard (R22)."""
     run = run or default_run
     platform = platform_of(env)
+    if cluster_env.resolve_route_mode(dict(env)) == "external":
+        return {"persistent": True, "reason": "PLATFORM_ROUTE_MODE=external: the route is managed outside thepudding"}
     nm = probe_nm(run, platform.host)
     if nm["available"]:
         return {"persistent": True, "reason": nm["reason"]}
@@ -477,7 +481,13 @@ class Workstation:
 
     # the route --------------------------------------------------------------------------------------------------------------------
     def route_plan(self, env: Mapping[str, str], vlan: int, overlap: bool) -> dict[str, Any]:
-        """Which path would add the route, read-only: ``{path, target, reason, persistent, command?}``."""
+        """Which path would add the route, read-only: ``{path, target, reason, persistent, command?}``. ``external`` with
+        PLATFORM_ROUTE_MODE=external: the route is managed outside thepudding and nothing is added."""
+        if cluster_env.resolve_route_mode(dict(env)) == "external":  # a route managed outside thepudding (a VPN, a router)
+            platform = platform_of(env)
+            return {"path": "external", "target": platform.block, "persistent": True, "manual": EXTERNAL_MANUAL.format(
+                        block=platform.block, host=platform.host),
+                    "reason": "PLATFORM_ROUTE_MODE=external: the route is managed outside thepudding; apply adds none"}
         platform = platform_of(env)
         target = f"10.{platform.index}.{vlan}.0/24" if overlap else platform.block
         nm = probe_nm(self.run, platform.host)
@@ -516,6 +526,8 @@ class Workstation:
             report.update(self._wait_applied(platform, plan["target"], device, vlan))
         elif plan["path"] == "helper":
             return self._helper_route(platform, plan, report)
+        elif plan["path"] == "external":
+            pass  # nothing to add or record: the route is not this module's
         else:
             report["command"] = plan["command"]
         self._report["route"] = report
@@ -593,6 +605,35 @@ class Workstation:
         return {"path": "helper", "reason": "the helper and the local forwarder are set up", "forwarder": True,
                 "current": current == _expected(platform)}
 
+    # preflight (read-only, before any install) -----------------------------------------------------------------------------------
+    def route_preflight(self, env: Mapping[str, str], vlan: int, overlap: bool) -> dict[str, Any]:
+        """Read-only: the path :meth:`ensure_route` would take. An ``announced`` one (neither NetworkManager nor the helper) is
+        recorded as the route report, the same object ensure_route records, so the result names the setup and the manual route."""
+        platform = platform_of(env)
+        plan = self.route_plan(env, vlan, overlap)
+        if plan["path"] == "announced":
+            self._report["route"] = {"path": "announced", "target": plan["target"], "via": platform.host, "changed": False,
+                                     "persistent": False, "reason": plan["reason"], "manual": plan["manual"], "command": plan["command"]}
+        return plan
+    def dns_preflight(self, env: Mapping[str, str]) -> dict[str, Any]:
+        """Read-only: can this workstation take the platform's DNS step? :meth:`dns_plan` (systemd-resolved, the helper, the
+        forwarder's files) plus whether the forwarder unit runs (``systemctl is-active``). ``path`` is ``announced`` when it cannot;
+        ``command`` is the one-time setup, or None when systemd-resolved is not the resolver (the setup cannot fix that). An
+        announced one is recorded as the DNS report, the same object :meth:`ensure_dns` records."""
+        platform = platform_of(env)
+        plan = self.dns_plan(env)
+        if plan["path"] != "announced":
+            rc, _ = self.run(["systemctl", "is-active", "--quiet", FORWARDER_UNIT])
+            if rc == 0:
+                return plan
+            plan = {"path": "announced", "reason": f"the local DNS forwarder {FORWARDER_UNIT} is not running", "command": setup_command(),
+                    "forwarder": True}
+        report: dict[str, Any] = {"path": "announced", "files": [str(p) for p in dns_files(platform, self.etc).values()], "changed": False,
+                                  "reason": plan["reason"], "forwarder": "present" if plan.get("forwarder") else "missing"}
+        if plan.get("command"):
+            report["command"] = plan["command"]
+        self._report["dns"] = report
+        return plan
     def ensure_dns(self, env: Mapping[str, str]) -> dict[str, Any]:
         """This platform's two DNS files through the helper (R12, R13); the drop-in only after the forwarder answers."""
         platform = platform_of(env)

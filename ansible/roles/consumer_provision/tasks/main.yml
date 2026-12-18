@@ -240,6 +240,10 @@
     platform_repo_root: "{{ consumer_repo_root }}"
     platform_host_lan_ip: "{{ consumer_gateway_host }}"
     platform_admin_source_cidr: "{{ consumer_gateway_admin_cidr }}"
+    platform_sdn_bridge: "{{ consumer_tfvars['TF_VAR_sdn_zone_bridge'] | default('vmbr0', true) }}"
+    platform_egress_interface: >-
+      {{ consumer_tfvars['TF_VAR_sdn_gateway_egress_interface']
+         | default(consumer_tfvars['TF_VAR_sdn_zone_bridge'] | default('vmbr0', true), true) }}
   when: consumer_network_slice_required | default(true) | bool
 - name: "Provisioning (gateway) | Record step gateway"
   ansible.builtin.include_role:

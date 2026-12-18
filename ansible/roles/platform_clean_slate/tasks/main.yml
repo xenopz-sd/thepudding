@@ -682,6 +682,14 @@
       # The platform index for the addresses the teardown removes, 10.<N> (platform-address-plan R5).
       - --extra-vars
       - "platform_index={{ platform_index }}"
+      # The same bridge and egress interface the bring-up used (the cluster env file; defaults vmbr0, the SDN
+      # bridge): the teardown removes the MASQUERADE rule by its exact `-o` interface.
+      - --extra-vars
+      - "sdn_gateway_bridge={{ platform_cs_tfvars['TF_VAR_sdn_zone_bridge'] | default('vmbr0', true) }}"
+      - --extra-vars
+      - >-
+        sdn_gateway_egress_interface={{ platform_cs_tfvars['TF_VAR_sdn_gateway_egress_interface']
+        | default(platform_cs_tfvars['TF_VAR_sdn_zone_bridge'] | default('vmbr0', true), true) }}
   args:
     chdir: "{{ platform_repo_root }}"
   register: platform_cs_gateway_teardown

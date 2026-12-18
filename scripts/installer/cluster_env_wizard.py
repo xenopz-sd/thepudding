@@ -599,6 +599,11 @@ def main(argv: list[str] | None = None) -> int:
     discover.add_argument("--ssh-option", action="append", default=[], help="An extra ssh -o option (repeatable).")
     discover.add_argument("--platform-index", type=int, default=None,
                           help="PLATFORM_INDEX to write (0 to 255). Default: an index already in the file, else the lowest free one.")
+    discover.add_argument("--route-mode", choices=("managed", "external"), default=None,
+                          help="PLATFORM_ROUTE_MODE to write: managed (apply adds the route to 10.<N>.0.0/16 via the Proxmox host) or "
+                               "external (a VPN or router routes it; apply adds none and checks the platform answers). Default: the "
+                               "mode already in the file, else detected (external when the host is reached through a router or a "
+                               "VPN tunnel).")
     discover.add_argument("--no-install-prerequisites", action="store_true",
                           help="Stop and print the install command instead of installing missing sudo / iputils-arping on the host "
                                "(iputils-arping replaces Debian's arping).")
@@ -616,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             pd.discover(host=args.host, domain=args.domain, env_file=Path(args.env_file), ssh_key=args.ssh_key,
                         environment=args.environment, mode=args.mode, download=not args.no_template_download,
-                        ssh_options=args.ssh_option, platform_index=args.platform_index, report=report,
+                        ssh_options=args.ssh_option, platform_index=args.platform_index, report=report, route_mode=args.route_mode,
                         install_prerequisites=not args.no_install_prerequisites)
         except (pd.DiscoverError, cluster_env.ValidationError) as exc:
             print(f"cluster_env_wizard: {exc}", file=sys.stderr)

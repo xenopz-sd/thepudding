@@ -1,13 +1,13 @@
 ---
 # defaults/main.yml — platform_devmachine (Platform Prerequisites Bootstrap —
-# devmachine bucket, emit by default / apply after GO).
+# devmachine bucket, emit only; workstation_network.py applies).
 #
 # Spec: .kiro/specs/platform-prerequisites-bootstrap/. Design ref:
 # "Component 6: platform_devmachine". Implemented in SPEC TASK 8.1.
 #
 # Phase-specific defaults for the devmachine bucket role. Cross-bucket constants
 # (cluster_env_file, platform_repo_root, platform_venv_python,
-# platform_selected_buckets, devmachine_apply, ...) stay as play-level vars on
+# platform_selected_buckets, ...) stay as play-level vars on
 # platform-bootstrap.yml (see design.md "Data Models") — the role reads them
 # from the play. NO secret value ever lives here (the devmachine bucket handles
 # no secret — only a public routing gateway and a PUBLIC ssh identity file

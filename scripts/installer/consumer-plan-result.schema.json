@@ -550,7 +550,7 @@
             "address_plan_collision",
             "platform_service_partial",
             "platform_service_legacy",
-            "platform_service_unadoptable"
+            "platform_service_unadoptable", "workstation_route_missing", "workstation_dns_missing"
           ]
         },
         "message": {

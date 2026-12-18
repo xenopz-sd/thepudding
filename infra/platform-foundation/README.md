@@ -297,7 +297,7 @@ Variable reference for this root:
 | `proxmox_endpoint` | **required** | Proxmox API base URL. Supplied via the exported `TF_VAR_proxmox_endpoint` (mirrors `.env`'s `PROXMOX_SDN_TEST_ENDPOINT`) — not as `-var`. |
 | `proxmox_api_token` | **required** | `terraform@pve` API token (`<user>@<realm>!<id>=<uuid>`) with the `SDN.Allocate` privilege. Supplied via the exported `TF_VAR_proxmox_api_token` (from `.env`) to keep it out of shell history — not as `-var`. |
 | `proxmox_insecure` | default `true` | Skip TLS verification for a self-signed test-cluster cert; set `false` to enforce. Supplied via the exported `TF_VAR_proxmox_insecure` — not as `-var`. |
-| `sdn_zone_bridge` | default `vmbr0` | The local Linux/OVS bridge the VLAN zone tags onto. **Confirm your node's bridge** (`ip -br link \| grep vmbr`) — change if it is not `vmbr0`. |
+| `sdn_zone_bridge` | default `vmbr0` | The local Linux/OVS bridge the VLAN zone tags onto. **Confirm your node's bridge** (`ip -br link \| grep vmbr`) — change if it is not `vmbr0`. The installer passes `PLATFORM_SDN_BRIDGE` from the cluster env file here (`TF_VAR_sdn_zone_bridge`). |
 | `sdn_zone_id` | default `vlanzone` | SDN zone id (≤8 alphanumeric). |
 | `sdn_zone_nodes` | default `[]` (all nodes) | Restrict the zone to specific nodes, e.g. `["<node>"]`; empty = cluster-wide. |
 | `sdn_zone_mtu` | default `null` | Zone MTU; `null` leaves the Proxmox default. **Cannot** be passed as a bare null via `-var` — a `-var="sdn_zone_mtu=<null>"` passes the *string* `"null"`, which fails the `number` type constraint. Omit the flag to keep the `null` default, or pass an integer (e.g. `-var="sdn_zone_mtu=1500"`) to set a specific MTU. |

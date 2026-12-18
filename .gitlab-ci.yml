@@ -275,7 +275,8 @@ terraform:fmt-validate:
       done < tf_roots.txt
       exit $rc
 # --- Release export (fix-release-empty-registry, F-TP-21) ---------------------
-# On a release tag only. Builds the public tree by allowlist
+# On a release tag, and on every main push pipeline (not on MRs; owner decision 2026-12-18), so an export
+# problem shows up right after a merge, not only on the tag. Builds the public tree by allowlist
 # (scripts/release/public-allowlist.txt; private-paths.txt wins), fails on a
 # leak (registry rows, project host-index rows, a private name), an unclassified
 # file or a dangling link, then runs the export's own four offline suites INSIDE
@@ -287,6 +288,8 @@ release:export:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
       when: never
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+[.][0-9]+[.][0-9]+$/'
+    # main: the same build and suites as the tag, exported as a test export of the pushed commit (nothing is published).
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
   variables:
     GIT_DEPTH: "0"
     # The release gate runs the consumer path for real inside the export (apply STEP 2 and 3 at N = 1, the clean-slate after a run
@@ -296,13 +299,17 @@ release:export:
     ANSIBLE_CONFIG: "$CI_PROJECT_DIR/public-export/thepudding/ansible.cfg"
   script:
     - ansible-galaxy collection install -r ansible/requirements.yml
-    - python scripts/release/export_public.py --ref "$CI_COMMIT_TAG" --out public-export/thepudding > public-export-report.json || { cat public-export-report.json; exit 1; }
+    - |
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then EXPORT_REF="$CI_COMMIT_TAG"; EXPORT_FLAGS=""; else EXPORT_REF="$CI_COMMIT_SHA"; EXPORT_FLAGS="--test-export"; fi
+      echo "EXPORT_REF=$EXPORT_REF" > export.env
+      python scripts/release/export_public.py --ref "$EXPORT_REF" $EXPORT_FLAGS --out public-export/thepudding > public-export-report.json || { cat public-export-report.json; exit 1; }
     - cat public-export-report.json
     - python -m pytest tests/installer/test_release_export.py
     - |
       set -eu
       cd public-export/thepudding
-      git init -q && git add -A && git -c user.email=release@invalid -c user.name=release commit -qm "public export of $CI_COMMIT_TAG"
+      . ../../export.env
+      git init -q && git add -A && git -c user.email=release@invalid -c user.name=release commit -qm "public export of $EXPORT_REF"
       # The scope-guard meta-test compares a branch with main; the export has neither.
       python -m pytest tests/installer
       python -m pytest infra/tests --deselect infra/tests/test_accessible_root_readme_links.py::test_git_diff_scope_guard

@@ -235,13 +235,13 @@
     "missing": {
       "code": "workstation_route_missing",
       "command": "sudo ip route add 10.0.0.0/16 via 192.0.2.1",
-      "description": "no route to the gateway The workstation cannot add the route itself: NetworkManager does not allow settings.modify.system without a password, and the workstation helper is not installed. Run the one-time workstation setup (it needs your sudo password, once), then run apply again.",
+      "description": "no route to the gateway. Run the one-time workstation setup (it needs your sudo password, once), then run apply again. Nothing was installed.",
       "exit": 2
     },
     "overlap": {
       "code": "workstation_route_missing",
       "command": "sudo ip route add 10.0.20.0/24 via 192.0.2.1",
-      "description": "VLAN 20: traffic goes via 10.8.0.1 on tun0. Another route overlaps the range The workstation cannot add the route itself: NetworkManager does not allow settings.modify.system without a password, and the workstation helper is not installed. Run the one-time workstation setup (it needs your sudo passw",
+      "description": "VLAN 20: traffic goes via 10.8.0.1 on tun0. Another route overlaps the range. Run the one-time workstation setup (it needs your sudo password, once), then run apply again. Nothing was installed.",
       "exit": 2
     }
   },

@@ -184,6 +184,23 @@ SCHEMA: tuple[LogicalVar, ...] = (
         "TF_VAR_sdn_gateway_admin_source_cidr",
         False,
     ),
+    # --- Host bridges (platform-bootstrap; absent => NOT emitted, the orchestrator defaults to vmbr0) ---
+    # The bridge the platform's SDN VLAN zone tags onto (and the gateway's bridge), and the interface through
+    # which guest traffic leaves the host, where the gateway masquerades it (default: the SDN bridge). A host whose provider-facing bridge
+    # is vmbr0 and whose internal, port-less bridge is vmbr1 sets PLATFORM_SDN_BRIDGE=vmbr1, so tagged
+    # platform traffic never reaches the provider network. Set before the platform's first install.
+    LogicalVar(
+        "SDN zone bridge",
+        "PLATFORM_SDN_BRIDGE",
+        "TF_VAR_sdn_zone_bridge",
+        False,
+    ),
+    LogicalVar(
+        "Gateway egress interface",
+        "PLATFORM_EGRESS_INTERFACE",
+        "TF_VAR_sdn_gateway_egress_interface",
+        False,
+    ),
     # --- Dev machine (platform-bootstrap) ---
     # Served VLAN ids: absent => NOT emitted; orchestrator defaults to 20. The
     # SSH identity file reuses the existing "SSH public key file" row above.
@@ -357,6 +374,11 @@ _DATASTORE_SPEC = next(v for v in SCHEMA if v.logical == "Datastore")
 assert not _DATASTORE_SPEC.mandatory and _DATASTORE_SPEC.logical == "Datastore"
 
 
+# The host interface keys (resolved TF_VAR name -> env key, for messages): validated as Linux interface names
+# (IFNAMSIZ 16, so at most 15 characters), because they reach `iptables -o` and the SDN zone's `bridge=`.
+INTERFACE_KEYS = {"TF_VAR_sdn_zone_bridge": "PLATFORM_SDN_BRIDGE", "TF_VAR_sdn_gateway_egress_interface": "PLATFORM_EGRESS_INTERFACE"}
+_IFNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,14}$")
+DEFAULT_SDN_BRIDGE = "vmbr0"
 def validate(env: dict[str, str], *, allow_missing_token: bool = False) -> dict[str, str]:
     """Validate a parsed env dict and return the resolved canonical mapping.
 
@@ -370,11 +392,12 @@ def validate(env: dict[str, str], *, allow_missing_token: bool = False) -> dict[
     sentinel.
     """
     resolved, missing, conflicts = resolve(env)
+    invalid = [key for key in INTERFACE_KEYS if key in resolved and not _IFNAME_RE.match(resolved[key])]
     if allow_missing_token:
         # The opt-in PVE-identity step mints the token in this run (quick-start-simplification, found live Q5): only it may be absent.
         missing = [m for m in missing if m != "API token"]
 
-    if missing or conflicts:
+    if missing or conflicts or invalid:
         parts: list[str] = []
         if missing:
             names = ", ".join(sorted(missing))
@@ -382,6 +405,9 @@ def validate(env: dict[str, str], *, allow_missing_token: bool = False) -> dict[
         if conflicts:
             pairs = ", ".join(sorted(conflicts))
             parts.append(f"conflicting alias value(s): {pairs}")
+        if invalid:
+            names = ", ".join(sorted(INTERFACE_KEYS[k] for k in invalid))
+            parts.append(f"not a network interface name (a letter, then letters, digits, '.', '_' or '-', at most 15): {names}")
         raise ValidationError("; ".join(parts))
 
     return resolved
@@ -504,6 +530,22 @@ def resolve_platform_index(env: dict[str, str]) -> int:
     if not _INDEX_RE.match(value) or int(value) > 255:
         raise ValidationError(f"{PLATFORM_INDEX_KEY} must be an integer from 0 to 255")
     return int(value)
+
+
+ROUTE_MODE_KEY = "PLATFORM_ROUTE_MODE"
+ROUTE_MODES = ("managed", "external")
+
+
+def resolve_route_mode(env: dict[str, str]) -> str:
+    """Return PLATFORM_ROUTE_MODE: ``managed`` (absent; thepudding adds the workstation's route to 10.<N>.0.0/16 via the Proxmox
+    host) or ``external`` (a route managed outside thepudding, through a VPN or a router: thepudding adds none and checks that the
+    platform answers once its first guest is up). Any other value raises :class:`ValidationError` naming the key, never the value."""
+    value = _present(env, ROUTE_MODE_KEY)
+    if value is None:
+        return "managed"
+    if value not in ROUTE_MODES:
+        raise ValidationError(f"{ROUTE_MODE_KEY} must be one of {', '.join(ROUTE_MODES)}")
+    return value
 
 
 def resolve_env_file(path: str) -> dict[str, str]:

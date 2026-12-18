@@ -141,7 +141,7 @@
           IdentityFile {{ platform_devmachine_ssh_identity }}
 
 # ------------------------------------------------------------------ #
-# EMIT mode — DEFAULT, mutates nothing. NOT gated on devmachine_apply. #
+# EMIT mode — the only mode, mutates nothing (no devmachine_apply).    #
 # One debug (msg list) with every placeholder RESOLVED so the operator #
 # can copy/paste or share the commands directly (Req 5.1, 5.4).        #
 # ------------------------------------------------------------------ #

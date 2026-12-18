@@ -77,6 +77,37 @@ def load_rules(release_dir: Path = HERE) -> Rules:
     return Rules(public=_read_list(release_dir / "public-allowlist.txt"), private=_read_list(release_dir / "private-paths.txt"))
 
 
+def _parse_list(text: str) -> tuple[str, ...]:
+    return tuple(line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#"))
+
+
+# The exporter and its lists: an export uses the copies of the commit it exports, never another checkout's (owner decision
+# 2026-12-18, after v0.23.0's export ran with another branch's lists).
+TOOLING = ("scripts/release/export_public.py", "scripts/release/public-allowlist.txt", "scripts/release/private-paths.txt",
+           "scripts/release/private-names.txt")
+
+
+def tooling_mismatch(repo: Path, ref: str | None) -> list[str]:
+    """The tooling files whose running copy (next to this script) differs from the exported commit's (``ref``, or the working
+    tree of ``repo``). An absent file on either side counts as a difference."""
+    differs = []
+    for rel in TOOLING:
+        mine = HERE.parents[1] / rel
+        try:
+            theirs = _content(repo, ref, rel)
+        except (ExportError, OSError):
+            theirs = None
+        if theirs is None or not mine.exists() or mine.read_bytes() != theirs:
+            differs.append(rel)
+    return differs
+
+
+def rules_of(repo: Path, ref: str | None) -> Rules:
+    """The public and private lists of the exported commit (``ref``), or of ``repo``'s working tree."""
+    return Rules(public=_parse_list(_content(repo, ref, "scripts/release/public-allowlist.txt").decode("utf-8")),
+                 private=_parse_list(_content(repo, ref, "scripts/release/private-paths.txt").decode("utf-8")))
+
+
 def _matches(path: str, entries: tuple[str, ...]) -> bool:
     return any(path == e or (e.endswith("/") and path.startswith(e)) for e in entries)
 
@@ -236,7 +267,7 @@ def _dangling_links(out: Path, source_paths: set[str]) -> list[str]:
 def export(repo: Path, out: Path, ref: str | None = None) -> dict:
     """Write the public tree to ``out`` (must not exist or be empty). Returns the report (counts and lists, no private name)."""
     repo = Path(repo).resolve()
-    rules = load_rules(repo / "scripts" / "release") if (repo / "scripts" / "release" / "public-allowlist.txt").exists() else load_rules()
+    rules = rules_of(repo, ref)
     files = _tracked(repo, ref)
     missing = [rel for rel, _ in files if classify(rel, rules) is None]
     out = Path(out)
@@ -313,9 +344,11 @@ def unwrap_private_links(text: str, md_rel: str, private_paths: set[str]) -> str
     return _FULL_LINK.sub(replace, text)
 
 
-def _names(repo: Path) -> list[str]:
-    path = repo / "scripts" / "release" / "private-names.txt"
-    return list(_read_list(path)) if path.exists() else []
+def _names(repo: Path, ref: str | None = None) -> list[str]:
+    try:
+        return list(_parse_list(_content(repo, ref, "scripts/release/private-names.txt").decode("utf-8")))
+    except (ExportError, OSError):
+        return []
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -340,10 +373,16 @@ def main(argv: list[str] | None = None) -> int:
         except (ExportError, subprocess.TimeoutExpired) as exc:
             print(json.dumps({"outcome": "cannot_export", "error": str(exc)}))
             return 2
+    differs = tooling_mismatch(repo, args.ref)
+    if differs:
+        print(json.dumps({"outcome": "refused_tooling", "differs": differs,
+                          "error": ("this exporter or its lists differ from the exported commit's copies; run the exporter of the commit you "
+                                    "export (for example from a checkout or worktree of that commit)")}))
+        return 3
     try:
         out = Path(args.out) if args.out else Path(tmp := tempfile.mkdtemp(prefix="pudding-export-")) / "thepudding"
         report = export(repo, out, args.ref)
-        report["leaks"] = find_leaks(report, out, _names(repo))
+        report["leaks"] = find_leaks(report, out, _names(repo, args.ref))
         report["out"] = None if args.check else str(out)
         report["source"] = source
     except ExportError as exc:

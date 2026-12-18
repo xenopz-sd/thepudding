@@ -179,6 +179,33 @@ def _route_text(route: Mapping[str, Any]) -> str:
     return f"route {route.get('dst')} {via}"
 
 
+ARPHRD_ETHER = "1"  # /sys/class/net/<dev>/type of an Ethernet device (a bridge, a NIC, a VLAN); a tunnel (wg, tun) is 65534 or other
+
+
+def choose_route_mode(route: list[Mapping[str, Any]], host: str, sys_root: Path = Path("/")) -> tuple[str, str]:
+    """``managed`` when the Proxmox host is on this workstation's LAN (no router between them, reached over an Ethernet device), so
+    apply can add the platform route via it; ``external`` when it is reached through a router or a VPN tunnel, where the route to
+    10.<N>.0.0/16 must be managed there (PLATFORM_ROUTE_MODE). Returns the mode and the reason. An unreadable device type: managed."""
+    first = route[0] if route and isinstance(route[0], Mapping) else {}
+    if first.get("gateway"):
+        return "external", f"the Proxmox host {host} is reached via {first['gateway']}, not on this workstation's LAN"
+    dev = str(first.get("dev") or "")
+    try:
+        kind = (sys_root / "sys" / "class" / "net" / dev / "type").read_text(encoding="utf-8").strip() if dev else ""
+    except OSError:
+        kind = ""
+    if kind and kind != ARPHRD_ETHER:
+        return "external", f"the Proxmox host {host} is reached over {dev}, not an Ethernet device (a VPN tunnel)"
+    return "managed", f"the Proxmox host {host} is on this workstation's LAN ({dev or 'its route'})"
+
+
+def _existing_route_mode(text: str) -> str | None:
+    for line in text.splitlines():
+        if "=" in line and not line.lstrip().startswith("#") and line.split("=", 1)[0].strip() == "PLATFORM_ROUTE_MODE":
+            return line.split("=", 1)[1].strip().strip('"').strip("'") or None
+    return None
+
+
 def choose_platform_index(routes: list[Mapping[str, Any]], host: str) -> tuple[int, str]:
     """The lowest platform index whose block ``10.<N>.0.0/16`` is free on this workstation, and why (platform-address-plan R13).
 
@@ -421,12 +448,16 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
              download: bool = True, ssh_options: Sequence[str] = (), runner: Runner = subprocess_runner,
              ask_password: Callable[[str], str] | None = None, ssh_dir: Path | None = None, out=None,
              platform_index: int | None = None, resolver_root: Path = Path("/"), report: dict | None = None,
-             install_prerequisites: bool = True, persistence: Callable[[Mapping[str, str]], dict] | None = None) -> dict[str, str]:
+             install_prerequisites: bool = True, persistence: Callable[[Mapping[str, str]], dict] | None = None,
+             route_mode: str | None = None, sys_root: Path = Path("/")) -> dict[str, str]:
     """Discover, write ``env_file`` (0600) and return the values written. Raises :class:`DiscoverError`.
 
     The platform index (platform-address-plan R13): ``platform_index`` wins, then a ``PLATFORM_INDEX`` already in ``env_file``, then the
     lowest index this workstation's routes leave free. It is always written, so a re-run keeps it; ``report`` gets ``platform_index``
     and ``platform_index_reason``. A ``domain`` this workstation resolves through another address is refused (R11).
+    The route mode (PLATFORM_ROUTE_MODE): ``route_mode`` wins, then one already in ``env_file``, then :func:`choose_route_mode` (the
+    Proxmox host on this workstation's LAN: managed; through a router or a VPN tunnel: external). It is always written; ``report``
+    gets ``route_mode`` and ``route_mode_reason``.
 
     The host prerequisites (host-prerequisites-auto-install): missing ones are installed in the root-access step
     (:func:`install_prerequisites_on`) unless ``install_prerequisites`` is false, which stops with ``host_prerequisites_missing`` and
@@ -491,11 +522,21 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
             raise DiscoverError(f"The template download failed.", command=f"ssh root@{host} {command}")
         template = f"{template_storage}:vztmpl/{name}"
     rc, route = runner(["ip", "-j", "route", "get", host], None)
-    cidr = admin_source_cidr(json.loads(route or "[]") if rc == 0 else [])
+    route_to_host = json.loads(route or "[]") if rc == 0 else []
+    cidr = admin_source_cidr(route_to_host)
+    if route_mode is not None:
+        chosen_mode, mode_reason = cluster_env.resolve_route_mode({"PLATFORM_ROUTE_MODE": route_mode}), "--route-mode"
+    else:
+        kept_mode = _existing_route_mode(env_file.read_text(encoding="utf-8")) if env_file.exists() else None
+        if kept_mode is not None:
+            chosen_mode, mode_reason = cluster_env.resolve_route_mode({"PLATFORM_ROUTE_MODE": kept_mode}), f"kept from {env_file}"
+        else:
+            chosen_mode, mode_reason = choose_route_mode(route_to_host, host, sys_root)
     values = {"PROXMOX_ENDPOINT": f"https://{host}:8006", "PROXMOX_HOST_LAN_IP": host, "PROXMOX_NODE_NAME": node,
               "PROXMOX_DATASTORE_ID": datastore, "PROXMOX_TEMPLATE_STORAGE": template_storage, "PROXMOX_LXC_TEMPLATE": template,
               "PROXMOX_SSH_PUBLIC_KEY_FILE": key, "ADMIN_SOURCE_CIDR": cidr, "PLATFORM_DOMAIN": domain,
-              "PLATFORM_ENVIRONMENT": environment, "REGISTRATION_MODE": mode, "PLATFORM_INDEX": str(index)}
+              "PLATFORM_ENVIRONMENT": environment, "REGISTRATION_MODE": mode, "PLATFORM_INDEX": str(index),
+              "PLATFORM_ROUTE_MODE": chosen_mode}
     cluster_env.resolve_platform_environment(values)
     cluster_env.resolve_registration_mode(values)
     existing = env_file.read_text(encoding="utf-8") if env_file.exists() else ""
@@ -503,6 +544,9 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
     for k, v in values.items():
         print(f"  {k}={v}", file=out)
     print(f"Platform index {index} ({index_reason}).", file=out)
+    print(f"Route mode {chosen_mode} ({mode_reason})." + ("" if chosen_mode == "managed" else
+          " Route the platform's block 10.<N>.0.0/16 to the Proxmox host through your VPN or router; apply adds no route and checks that "
+          "the platform answers once its first guest is up."), file=out)
     print(f"Wrote {env_file} (mode 0600). No API token yet: the first `apply --install-missing` creates it.", file=out)
     if persistence is None:
         import workstation_network
@@ -512,7 +556,8 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
     if not kept["persistent"]:
         print(f"warning: {kept['warning']['message']}", file=out)
     if report is not None:
-        report.update({"platform_index": index, "platform_index_reason": index_reason,
+        report.update({"platform_index": index, "platform_index_reason": index_reason, "route_mode": chosen_mode,
+                       "route_mode_reason": mode_reason,
                        "workstation": {"route_persistent": kept["persistent"], "reason": kept["reason"]}})
         if not kept["persistent"]:
             report["warnings"] = [*report.get("warnings", []), kept["warning"]]

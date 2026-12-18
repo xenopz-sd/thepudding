@@ -327,7 +327,8 @@
               "enum": [
                 "nm",
                 "helper",
-                "announced"
+                "announced",
+                "external"
               ]
             },
             "target": {
@@ -647,6 +648,7 @@
             "workstation_route_missing",
             "workstation_route_not_applied",
             "workstation_dns_missing",
+            "workstation_route_unreachable",
             "platform_index_mismatch",
             "platform_index_unverified",
             "platform_service_unadoptable"

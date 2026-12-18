@@ -137,6 +137,12 @@
       # Proxmox host, which has no cluster env file, so the index is passed explicitly.
       - --extra-vars
       - "platform_index={{ platform_index }}"
+      # PLATFORM_SDN_BRIDGE / PLATFORM_EGRESS_INTERFACE (defaults vmbr0, the SDN bridge): the egress interface is
+      # the `-o` of the guests' MASQUERADE rule.
+      - --extra-vars
+      - "sdn_gateway_bridge={{ platform_gateway_sdn_bridge }}"
+      - --extra-vars
+      - "sdn_gateway_egress_interface={{ platform_gateway_egress_interface }}"
   args:
     chdir: "{{ platform_repo_root }}"
   register: platform_gateway_run

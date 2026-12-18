@@ -30,6 +30,12 @@ PRESENT = {"host_prerequisites": {"checked": ["sudo", "iputils-arping"], "missin
            "workstation": {"route_persistent": True, "reason": "NetworkManager manages enp86s0"}}
 
 
+
+def _without_route_mode(report: dict) -> dict:
+    """The report minus the route mode (PLATFORM_ROUTE_MODE, test_route_mode_external.py); these hosts are on the LAN: managed."""
+    assert report.get("route_mode") == "managed", report.get("route_mode_reason")
+    return {k: v for k, v in report.items() if k not in ("route_mode", "route_mode_reason")}
+
 def _kept(_values):
     return {"persistent": True, "reason": "NetworkManager manages enp86s0"}
 
@@ -122,7 +128,7 @@ def test_discover_writes_the_chosen_index_and_reports_why(home):  # AC-8
     fake = RoutedHost([{"dst": "10.0.0.0/16", "gateway": "192.168.0.107"}])
     values, path, text, report = _run(home, fake)
     assert cluster_env.load_env_file(str(path))["PLATFORM_INDEX"] == "1"
-    assert report == {"platform_index": 1, "platform_index_reason": "10.0.0.0/16: route 10.0.0.0/16 via 192.168.0.107", **PRESENT}
+    assert _without_route_mode(report) == {"platform_index": 1, "platform_index_reason": "10.0.0.0/16: route 10.0.0.0/16 via 192.168.0.107", **PRESENT}
     assert "Platform index 1" in text
 
 
@@ -138,7 +144,7 @@ def test_an_existing_index_in_the_env_file_is_kept(home):  # AC-8
     _, path, _, report = _run(home, fake, env_file=path)
     text = path.read_text()
     assert text.count("PLATFORM_INDEX=") == 1 and "PLATFORM_INDEX=3" in text
-    assert report == {"platform_index": 3, "platform_index_reason": f"kept from {path}", **PRESENT}
+    assert _without_route_mode(report) == {"platform_index": 3, "platform_index_reason": f"kept from {path}", **PRESENT}
     assert not any(a[:4] == ["ip", "-j", "route", "show"] for a, _ in fake.calls), "a kept index reads no routes"
 
 
@@ -146,7 +152,7 @@ def test_the_option_wins_over_the_env_file_and_the_routes(home):  # AC-8
     path = home / "cluster.dev.env"
     path.write_text("PLATFORM_INDEX=3\n")
     _, path, _, report = _run(home, RoutedHost([{"dst": "10.5.0.0/16", "gateway": "192.168.0.107"}]), env_file=path, platform_index=5)
-    assert "PLATFORM_INDEX=5" in path.read_text() and report == {"platform_index": 5, "platform_index_reason": "--platform-index", **PRESENT}
+    assert "PLATFORM_INDEX=5" in path.read_text() and _without_route_mode(report) == {"platform_index": 5, "platform_index_reason": "--platform-index", **PRESENT}
 
 
 def test_an_invalid_option_is_refused(home):

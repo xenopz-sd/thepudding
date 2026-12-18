@@ -93,7 +93,10 @@ platform reachable from the same workstation gets the next index and needs its o
 > **Two Proxmox hosts on one switch:** the platform's VLANs leave the host tagged on `vmbr0`. If the switch between two platform hosts
 > passes those VLAN tags, their VLAN 20 is one layer-2 segment, and traffic between the platforms does not pass either host's firewall.
 > Put each host's `vmbr0` on an access port, or use a switch that does not forward the platform VLAN ids
-> ([NET-00 §5](./requirements/NET-00-vlan-ip-addressing-plan.md)).
+> ([NET-00 §5](./requirements/NET-00-vlan-ip-addressing-plan.md)). A host whose `vmbr0` faces a provider network sets
+> `PLATFORM_SDN_BRIDGE` (for example its internal `vmbr1`) and, when guest traffic leaves the host through another interface than
+> that bridge, `PLATFORM_EGRESS_INTERFACE` (the interface through which guest traffic leaves the host) in the cluster env file
+> before the first apply (`cluster.env.example`).
 
 **1. Get the code and the tooling** (once). Run every later command from the repository root.
 
@@ -167,12 +170,14 @@ resources. The result lists every install.
   on the host, so another clone that used that token must copy the new one.
 - If an install fails, the result names it (exit 5). Fix the cause and run the same command: what is installed is skipped.
 - Your workstation needs one route to the platform, `10.<N>.0.0/16` via the Proxmox host, and an SSH identity pin for its guests.
+  A host you reach through a VPN or a router (for example behind OPNsense) sets `PLATFORM_ROUTE_MODE=external` (the wizard detects
+  it): the VPN or router carries the route, apply adds none and checks that the platform answers once its first guest is up.
   Apply writes the pin itself, and adds the route itself when NetworkManager manages your network connection (no sudo; it stays
   after a reboot). Otherwise the helper from the one-time setup adds it, without a password (not persistent: after a reboot, apply adds
   them again; the setup wizard warns about this). Trade-off: any process of your user can then add or remove the platform routes via
   a directly connected host or their DNS files, and nothing else. Undo: `sudo python3 scripts/installer/workstation_setup.py remove`.
   Apply never asks for a password. Without the setup, apply stops with `workstation_route_missing` or `workstation_dns_missing`
-  (exit 2) and gives the setup command; run it and the same apply again.
+  (exit 2) before it installs anything, and gives the setup command; run it and the same apply again. `plan` warns about the same.
 - Your workstation resolves the platform's domain through the local DNS forwarder from the setup. After SVC-10, apply gives each
   platform its own two files (`thepudding-<N>.conf`), so two platforms on one workstation each reach their own DNS server.
 - The other exit codes are in the [apply reference](./docs/CONSUMER-APPLY-REFERENCE.md#exit-codes).

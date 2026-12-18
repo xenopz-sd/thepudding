@@ -7,6 +7,7 @@ the export allocates VLAN 100 first and serves no project VLAN.
 This test file is itself private (it reads the private-names list, which the export never carries). Offline: git and the file system only.
 """
 from __future__ import annotations
+import ast
 import json
 import re
 import shutil
@@ -367,4 +368,63 @@ def test_the_launcher_refuses_a_branch_export_with_exit_3_and_writes_nothing(tmp
 
 def test_the_release_job_exports_the_tag_by_name():
     ci = yaml.safe_load((REPO / ".gitlab-ci.yml").read_text(encoding="utf-8"))
-    assert any('export_public.py --ref "$CI_COMMIT_TAG" --out' in line for line in ci["release:export"]["script"])
+    script = "\n".join(ci["release:export"]["script"])
+    assert 'EXPORT_REF="$CI_COMMIT_TAG"' in script and 'export_public.py --ref "$EXPORT_REF" $EXPORT_FLAGS --out' in script, \
+        "a tag is exported by its name (without --test-export)"
+
+
+def test_every_exported_test_module_imports_only_exported_test_modules(exported):
+    """An exported test that imports a private test module (a shared fake or fixture helper) cannot be collected inside the export,
+    and the tag job runs the export's own suites there: v0.23.0's release:export failed on two such tests. Every exported module of
+    tests/installer may import only sibling modules that are exported too (imports inside functions included)."""
+    out, _ = exported
+    siblings = {p.stem for p in (REPO / "tests" / "installer").glob("*.py")}
+    shipped = {p.stem for p in (out / "tests" / "installer").glob("*.py")}
+    missing = {}
+    for path in sorted((out / "tests" / "installer").glob("*.py")):
+        names = set()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names |= {alias.name.split(".")[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                names.add(node.module.split(".")[0])
+        bad = sorted(n for n in names if n in siblings and n not in shipped)
+        if bad:
+            missing[path.name] = bad
+    assert not missing, f"exported tests import private test modules (add them to private-paths.txt): {missing}"
+
+
+# --- the exporter and its lists are the exported commit's (owner decision 2026-12-18) -------------------------------------------------------
+
+
+def test_an_exporter_whose_lists_differ_from_the_exported_commit_is_refused(tmp_path, monkeypatch, capsys):
+    """v0.23.0's local test exports ran with another checkout's lists. Now a run whose exporter or lists differ from the exported
+    commit's copies stops (exit 3, `refused_tooling`) before it writes anything, and names the files that differ."""
+    other = tmp_path / "checkout"
+    shutil.copytree(RELEASE, other / "scripts" / "release")
+    (other / "scripts" / "release" / "private-paths.txt").write_text("tests/installer/\n", encoding="utf-8")
+    monkeypatch.setattr(ex, "HERE", other / "scripts" / "release")
+    out = tmp_path / "out"
+    assert ex.main(["--repo", str(REPO), "--out", str(out), "--test-export"]) == 3
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["outcome"] == "refused_tooling" and doc["differs"] == ["scripts/release/private-paths.txt"] and not out.exists()
+
+
+def test_the_exporter_of_the_exported_tree_passes_the_check():
+    assert ex.tooling_mismatch(REPO, None) == []
+
+
+def test_the_lists_are_read_from_the_exported_commit_not_from_a_working_tree(tmp_path, monkeypatch):
+    """With --ref, the rules come from that commit's objects: an export works although the lists of any working tree are unreadable."""
+    monkeypatch.setattr(ex, "_read_list", lambda _path: (_ for _ in ()).throw(AssertionError("read a working-tree list")))
+    report = ex.export(REPO, tmp_path / "out", "HEAD")
+    assert report["files"] > 0 and not report["unclassified"]
+
+
+def test_the_release_job_runs_on_tags_and_on_main_pushes_but_never_on_merge_requests():
+    rules = [r.get("if", "") for r in _ci()["release:export"]["rules"]]
+    assert any("CI_COMMIT_TAG" in r for r in rules)
+    assert any("CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH" in r and '"push"' in r for r in rules)
+    assert not any("merge_request" in r for r in rules)
+    script = "\n".join(_ci()["release:export"]["script"])
+    assert 'EXPORT_REF="$CI_COMMIT_SHA"; EXPORT_FLAGS="--test-export"' in script, "main exports its own commit as a test export"

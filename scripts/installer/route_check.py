@@ -6,6 +6,9 @@ host, which owns the VLAN gateway `.1` (ADR-0004). Anything else that routes an 
 SSH timeouts. This check runs `ip -j route get 10.0.<vlan>.1` and passes only when the route goes via the Proxmox
 host's LAN address, or when the control node IS the Proxmox host (the VLAN gateway address is local).
 
+With ``PLATFORM_ROUTE_MODE=external`` (a route managed outside thepudding, through a VPN or a router) any route to the gateway
+passes, whatever its next hop: thepudding does not own that route, and ``apply`` checks that the platform answers once its first
+guest is up (``workstation_route_unreachable``). No Proxmox host LAN address is needed then.
 CLI (exit 0 = ok, 1 = wrong route, 2 = cannot decide)::
 
     route_check.py --env-file cluster.env --vlan 20 [--vlan 100]
@@ -112,10 +115,22 @@ def route_match(addr: str) -> list[dict]:
     return json.loads(out.stdout or "[]")
 
 
-def check(vlan: int, proxmox_lan_ip: str, platform_index: int) -> tuple[bool, str]:
+def check(vlan: int, proxmox_lan_ip: str | None, platform_index: int, mode: str = "managed") -> tuple[bool, str]:
     """The live check of one VLAN: the route the kernel picks and the routes that cover the gateway address."""
     gw = gateway_address(vlan, platform_index)
-    return evaluate(route_get(gw), vlan, proxmox_lan_ip, platform_index, covering=route_match(gw))
+    if mode == "external":
+        return evaluate_external(route_get(gw), vlan, platform_index)
+    return evaluate(route_get(gw), vlan, proxmox_lan_ip or "", platform_index, covering=route_match(gw))
+def evaluate_external(route: list[dict], vlan: int, platform_index: int) -> tuple[bool, str]:
+    """PLATFORM_ROUTE_MODE=external: the route is managed outside thepudding, so any route to the gateway passes (the default route
+    too: a router may carry the block). Only no route at all fails. Whether the platform answers is apply's TCP check."""
+    gw = gateway_address(vlan, platform_index)
+    if not route:
+        return False, (f"no route to {gw} (VLAN {vlan}). PLATFORM_ROUTE_MODE=external: route {derivation.platform_block(platform_index)} "
+                       "through your VPN or router to the Proxmox host.")
+    r = route[0]
+    via = f"via {r['gateway']}" if r.get("gateway") else f"dev {r.get('dev', '?')}"
+    return True, f"VLAN {vlan}: {gw} is routed {via}, outside thepudding (PLATFORM_ROUTE_MODE=external)."
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -124,8 +139,13 @@ def _main(argv: list[str] | None = None) -> int:
     ap.add_argument("--vlan", action="append", type=int, default=[])
     a = ap.parse_args(argv)
     env = cluster_env.load_env_file(a.env_file)
+    try:
+        mode = cluster_env.resolve_route_mode(env)
+    except cluster_env.ValidationError as exc:
+        print(json.dumps({"ok": False, "messages": [str(exc)]}))
+        return 2
     lan = proxmox_lan_ip(env)
-    if not lan:
+    if not lan and mode == "managed":
         print(json.dumps({"ok": False, "messages": ["cannot determine the Proxmox host LAN address: set "
                                                     "PROXMOX_HOST_LAN_IP in the cluster env file"]}))
         return 2
@@ -134,7 +154,7 @@ def _main(argv: list[str] | None = None) -> int:
     except cluster_env.ValidationError as exc:
         print(json.dumps({"ok": False, "messages": [str(exc)]}))
         return 2
-    results = [check(v, lan, index) for v in (a.vlan or [20])]
+    results = [check(v, lan, index, mode) for v in (a.vlan or [20])]
     ok = all(r[0] for r in results)
     print(json.dumps({"ok": ok, "messages": [m for _, m in results]}))
     return 0 if ok else 1

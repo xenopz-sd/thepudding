@@ -2,6 +2,11 @@
 """Local mode, before the apply playbook: prerequisites, workstation route, registration, missing services (consumer-local-mode).
 
 :func:`prepare` runs under the apply lock, in this order (design section 2):
+0. **Workstation preflight** with ``--install-missing`` (:func:`workstation_preflight`, read-only): when the route is missing and
+   neither NetworkManager nor the helper can add it, or the run takes the DNS step and this workstation cannot (systemd-resolved,
+   the helper, the forwarder installed and running), apply stops with exit 2 ``workstation_route_missing`` or
+   ``workstation_dns_missing`` (``context.step: preflight``) and the one-time setup as the command, before anything is installed.
+   ``plan`` in local mode reports the same as warnings.
 
 1. **Prerequisites** (``platform-foundation``): present when ``PROXMOX_API_TOKEN`` is set and the cluster lists VNet ``p20``. Missing
    without ``--install-missing``: exit 4. With it: ``platform-bootstrap.yml`` with ``bootstrap_scope=all``, the PVE identity only when
@@ -100,6 +105,33 @@ def default_route_probe(env: Mapping[str, str], vlan: int) -> tuple[bool, str]:
     return route_check.check(vlan, lan, index)
 
 
+REACH_PORT = 22
+REACH_ATTEMPTS, REACH_TIMEOUT, REACH_PAUSE = 3, 5.0, 3.0
+
+
+def reach_target(env: Mapping[str, str]) -> str:
+    """The first guest of a platform, SVC-07's primary ``10.<N>.20.10``: the address PLATFORM_ROUTE_MODE=external is checked on."""
+    return f"10.{cluster_env.resolve_platform_index(dict(env))}.20.10"
+
+
+def default_reach_probe(host: str, port: int, *, attempts: int = REACH_ATTEMPTS, timeout: float = REACH_TIMEOUT,
+                        pause: float = REACH_PAUSE, connect=None, sleep=time.sleep) -> tuple[bool, str]:
+    """A TCP connect to ``host:port`` (read-only; nothing is sent), up to ``attempts`` times. ``(True, "")`` on the first connect,
+    else ``(False, <the last error>)``."""
+    import socket
+    connect = connect or socket.create_connection
+    detail = ""
+    for attempt in range(attempts):
+        try:
+            connect((host, port), timeout).close()
+            return True, ""
+        except OSError as exc:
+            detail = (exc.strerror or type(exc).__name__ if not isinstance(exc, TimeoutError) else "timed out") or str(exc)
+        if attempt + 1 < attempts:
+            sleep(pause)
+    return False, str(detail)[:120]
+
+
 def _argv(command: str) -> list[str]:
     parts = shlex.split(command)
     return [os.path.expanduser(parts[0]), *parts[1:]]
@@ -117,6 +149,47 @@ def _foundation_command(graph: Mapping[str, Any], cluster_env_rel: str, *, mint_
     return " -e ".join(words + extra)
 
 
+def dns_step_expected(effective: Mapping[str, Any], graph: Mapping[str, Any], environment: str, repo_root: Path) -> bool:
+    """Whether apply --install-missing takes the workstation DNS step for this manifest: SVC-10 is in its install plan (an
+    ``expose`` or ``sso`` block), installed now or by this run."""
+    root_ca = (repo_root / ".pki" / "platform-root-ca.pem").exists()
+    return "SVC-10" in cl.install_plan(effective, graph, environment=environment, present=set(), root_ca_present=root_ca)
+def workstation_preflight(workstation: Any, env: Mapping[str, str], *, dns_needed: bool,
+                          route_probe: Callable[[Mapping[str, str], int], tuple[bool, str]] = default_route_probe) -> list[dict[str, Any]]:
+    """Read-only, before any install: the workstation steps apply would stop on later. A route it cannot add (neither
+    NetworkManager nor the helper) and, when the run takes the DNS step, DNS it cannot set up (systemd-resolved, the helper, the
+    forwarder installed and running). Each problem carries the code apply stops with (``workstation_route_missing``,
+    ``workstation_dns_missing``), a message, the remedy command (the one-time setup, or None) and its context
+    (``step: preflight``). No Proxmox host address in the env file: no problem here, the route step reports it."""
+    problems: list[dict[str, Any]] = []
+    try:
+        ok, message = route_probe(env, 20)
+        if not ok:
+            plan = workstation.route_preflight(env, 20, "overlaps" in message)
+            if plan["path"] == "announced":
+                problems.append({
+                    "code": "workstation_route_missing",
+                    "message": f"This workstation cannot add the platform route {plan['target']} itself: {plan['reason']}."[:300],
+                    "command": plan["command"],
+                    "description": (f"{message.rstrip('.')}. Run the one-time workstation setup (it needs your sudo password, once), "
+                                    "then run apply again. Nothing was installed.")[:300],
+                    "context": {"step": "preflight", "workstation_steps": "route: announced", "vlan_id": "20"}})
+        if dns_needed:
+            dns = workstation.dns_preflight(env)
+            if dns["path"] == "announced":
+                domain = cluster_env.resolve_platform_domain(dict(env))
+                problems.append({
+                    "code": "workstation_dns_missing",
+                    "message": f"This workstation cannot resolve {domain} through the platform's DNS: {dns['reason']}."[:300],
+                    "command": dns.get("command"),
+                    "description": (("Run the one-time workstation setup (it needs your sudo password, once), then run apply again. "
+                                     "Nothing was installed.") if dns.get("command") else
+                                    ("The platform DNS needs systemd-resolved as this workstation's resolver; the setup cannot change "
+                                     "that. Nothing was installed.")),
+                    "context": {"step": "preflight", "workstation_steps": "dns"}})
+    except ValueError:  # no Proxmox host address or platform domain: the later steps report it
+        pass
+    return problems
 def prepare(**kwargs: Any) -> dict[str, Any]:
     """Steps 1 to 4 of the module docstring. Returns ``{"registration": ..., "installs": [...]}``; raises :class:`InstallStop` or
     ``consumer_local.LocalError``. Either exception carries ``installs`` (the installs that ran) and ``registration`` (the local
@@ -136,7 +209,8 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
              environ: Mapping[str, str], pass_fds: Sequence[int], proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead,
              installer: Installer = default_installer,
              route_probe: Callable[[Mapping[str, str], int], tuple[bool, str]] = default_route_probe,
-             workstation: Any = None, timeout: float = DEFAULT_INSTALL_TIMEOUT, today=None, log=None) -> dict[str, Any]:
+             workstation: Any = None, timeout: float = DEFAULT_INSTALL_TIMEOUT, today=None, log=None,
+             reach_probe: Callable[[str, int], tuple[bool, str]] = default_reach_probe) -> dict[str, Any]:
     log = log or sys.stderr
     graph = cc.load_graph()
     install_env = {k: v for k, v in environ.items() if k != "OPENBAO_ADMIN_TOKEN"}  # a stale export would shadow the file
@@ -169,8 +243,16 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
     def env_now() -> dict[str, str]:
         return cluster_env.load_env_file(str(cluster_env_path))
 
-    # --- 0. the workstation's SSH pin: no sudo, before anything connects to the host or a guest (workstation-networking R8) ---
     env = env_now()
+    # --- preflight: the workstation steps this run would stop on, before anything is installed or written ---
+    if install_missing:
+        problems = workstation_preflight(workstation, env, route_probe=route_probe,
+                                         dns_needed=dns_step_expected(effective, graph, environment, repo_root))
+        if problems:
+            first = problems[0]
+            raise InstallStop(first["code"], first["message"], 2, installs=installs, command=first["command"],
+                              description=first["description"], **first["context"])
+    # --- 0. the workstation's SSH pin: no sudo, before anything connects to the host or a guest (workstation-networking R8) ---
     if install_missing:
         try:
             workstation.ensure_pin(env)
@@ -201,7 +283,14 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
             raise cl.LocalError("platform_service_unreachable", f"The cluster cannot be read: {exc}.", 8, service="proxmox-api") from None
 
     # --- 2. the workstation route to VLAN 20 (workstation_network: NetworkManager, else the helper, else the one setup step) ---
+    route_mode = cluster_env.resolve_route_mode(dict(env))
     def ensure_route(vlan: int) -> None:
+        if route_mode == "external":  # managed outside thepudding: add nothing, stop on nothing; ensure_reachable checks it
+            try:
+                workstation.ensure_route(env, vlan, False)  # records the `external` route report, changes nothing
+            except ValueError:
+                pass
+            return
         ok, message = route_probe(env, vlan)
         if ok:
             return
@@ -239,6 +328,27 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
                           description=why[:300])
 
     ensure_route(20)
+    # PLATFORM_ROUTE_MODE=external: once the platform's first guest (SVC-07's primary) is up, a TCP connect to its SSH port proves
+    # the route managed outside thepudding carries the platform; before that there is nothing to reach.
+    reach = {"checked": False}
+    def ensure_reachable() -> None:
+        if route_mode != "external" or reach["checked"]:
+            return
+        reach["checked"] = True
+        host = reach_target(env_now())
+        ok, detail = reach_probe(host, REACH_PORT)
+        if ok:
+            return
+        block = f"10.{cluster_env.resolve_platform_index(dict(env))}.0.0/16"
+        raise InstallStop(
+            "workstation_route_unreachable", f"This workstation does not reach the platform: {host}:{REACH_PORT} does not answer ({detail}).",
+            2, installs=installs, command=f"ip route get {host}; timeout 5 bash -c '</dev/tcp/{host}/{REACH_PORT}' && echo open",
+            retryable=True, vlan_id=20, workstation_steps="route: external", reason=detail or "no answer",
+            description=(f"PLATFORM_ROUTE_MODE=external: the route to {block} is managed outside thepudding. Route {block} through "
+                         "your VPN or router to the Proxmox host (for example the VPN's allowed IPs, or a static route on the "
+                         f"router) and allow SSH from this workstation, then run apply again. Diagnosis: the command.")[:300])
+    if "SVC-07" in cl.present_nodes(graph, repo_root, foundation_present=True):
+        ensure_reachable()
 
     # --- 3. registration, the collision check, the project route ---
     cluster = cl.read_cluster(proxmox(env))
@@ -277,6 +387,8 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
                                   description="Replace the <placeholder> in the command with the real value and run it, then run apply again.")
             run(node, command, False, rerun_after)
             done.add(node)
+            if node == "SVC-07":
+                ensure_reachable()
             for again in graph["nodes"][node].get("rerun_after_install") or []:
                 if again in present and again != node and again not in rerun_done and again not in reruns:
                     reruns.append(again)

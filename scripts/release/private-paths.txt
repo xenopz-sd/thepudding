@@ -138,6 +138,7 @@ tests/installer/test_live_shape_fixtures.py
 tests/installer/test_local_mode_install.py
 tests/installer/test_local_mode_plan.py
 tests/installer/test_local_mode_registration.py
+tests/installer/test_route_mode_external.py
 tests/installer/test_service_adopt.py
 tests/installer/test_adoption_preview.py
 tests/installer/test_manifest_location.py
@@ -181,6 +182,7 @@ tests/installer/test_throwaway_guard_composed_scope.py
 tests/installer/test_traefik_route_adr.py
 tests/installer/test_validation_completeness.py
 tests/installer/test_workload_auth_integration.py
+tests/installer/test_workstation_preflight.py
 tests/installer/test_zitadel_login_probe.py
 tests/installer/test_zitadel_oidc_secret_path_substitution.py
 tests/installer/test_zitadel_openbao_path.py

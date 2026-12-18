@@ -6,6 +6,89 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [0.23.1] — 2026-12-18
+The v0.23.0 release, published: everything in `[0.23.0]` below, plus the fix that made its tag pipeline fail, and two release
+safeguards. v0.23.0 itself was tagged but **not published**.
+
+**Not yet enforced: cross-project isolation.** As in v0.23.0: the isolation rules are written but the Proxmox VE firewall is not
+switched on, so they are not enforced. Do not rely on isolation between projects, and do not put customer data on a platform shared
+with other projects, until WS-C91 (`platform-firewall-enable`) is released.
+### Fixed
+- **The public export's own test suite runs again.** Two tests added in v0.23.0 (`test_route_mode_external.py`,
+  `test_workstation_preflight.py`) import private test modules, so they could not be collected inside the export and v0.23.0's tag
+  pipeline failed in `release:export`. They are private now, and a check in every pipeline refuses an exported test that imports a
+  test module the export does not carry.
+### Changed
+- **`release:export` also runs on main push pipelines** (as a test export of the pushed commit), not only on tags.
+- **An export uses the exporter and lists of the commit it exports:** the lists and private names are read from that commit, and
+  `export_public.py` refuses (`refused_tooling`) when the running exporter or its lists differ from the commit's copies.
+- **The release flow** (`docs/RELEASING.md`): one release MR, merged fast-forward, tagged as soon as its pipeline is green; the tag
+  pipeline (every job plus the export) is the release gate.
+### Known issues and upgrade notes
+- As in `[0.23.0]`.
+
+## [0.23.0] — 2026-12-18 (tagged, not published)
+v0.23.0 was tagged on `456b5ac` but never published: its tag pipeline failed in `release:export` (see `[0.23.1]`). Its contents are
+released in v0.23.1.
+
+A platform can now live on a host whose provider-facing bridge must not carry its VLANs, and behind a VPN or router: the SDN bridge
+and the interface through which guest traffic leaves the host are set per platform, and a workstation route managed outside
+thepudding is accepted and checked. A first apply without the workstation setup stops before it installs anything. Verified live by
+AC-12 run 8 (the default path: wizard, plan, apply, deploy, checks, both teardowns, 0 processes with a token on their argv) and by a
+live test of the bridges on a port-less bridge (both on the throwaway host).
+
+**Not yet enforced: cross-project isolation.** The platform writes the isolation rules (project VLAN to project VLAN, and to the
+management VLAN), but the Proxmox VE firewall is not switched on by any release so far, so the rules are not enforced. Do not rely on
+isolation between projects, and do not put customer data on a platform shared with other projects, until WS-C91
+(`platform-firewall-enable`) is released.
+### Known issues
+- Cross-project isolation is not enforced (WS-C91, above).
+- 17 CI tests still skip (WS-C87). `plan` shows no Terraform preview per root (WS-C88). The public repository is published from the
+  tagged tree minus `.kiro/` and `kiro-prompts/`, so a fresh public clone still has the maintainer's registry rows (WS-C89).
+- `PLATFORM_ROUTE_MODE=external`, a port-less bridge as the egress interface and policy routing have offline tests; their first live
+  test is on alexandria, with this release.
+### Upgrade notes
+- An existing platform needs no action: every new key is optional and defaults to v0.22 behaviour.
+- The setup wizard now writes `PLATFORM_ROUTE_MODE` (detected) into the cluster env file, also on a re-run (`managed` for a host on
+  the workstation's LAN).
+- A host whose `vmbr0` faces a provider network: set `PLATFORM_SDN_BRIDGE` (and `PLATFORM_EGRESS_INTERFACE` when guest traffic leaves
+  the host through another interface) **before the first install**; changing them on an installed platform is a reinstall.
+- A host reached through a VPN or router: `PLATFORM_ROUTE_MODE=external` (the wizard detects it); the VPN or router must route
+  `10.<N>.0.0/16` to the Proxmox host.
+- **Breaking:** `-e devmachine_apply` now stops the platform playbook (`devmachine_removed`); drop it, `workstation_network.py apply`
+  writes the route and the pin. `workstation_setup.py install` now refuses a workstation where systemd-resolved is not active.
+### Added
+- **`PLATFORM_ROUTE_MODE=external`: a workstation route managed outside thepudding** (a VPN, or a router such as OPNsense in front
+  of the Proxmox host). The default `managed` is as before. With `external`, apply adds no route and stops on none, every installer's
+  route check accepts any route to the platform (whatever its next hop), and once the platform's first guest is up (SVC-07's
+  primary) a TCP connect to `10.<N>.20.10:22` checks that the route carries the platform; if not, apply stops with exit 2
+  `workstation_route_unreachable` (retryable) and a remedy that names the VPN or router routing. `cluster_env_wizard.py --discover`
+  writes the mode: `--route-mode managed|external`, else the one in the file, else detected (`external` when the host is reached
+  through a router or a non-Ethernet device such as a VPN tunnel), and reports `route_mode` and `route_mode_reason`.
+- **The host bridges per platform: `PLATFORM_SDN_BRIDGE` and `PLATFORM_EGRESS_INTERFACE`** in the cluster env file, next to
+  `PLATFORM_INDEX`. `PLATFORM_SDN_BRIDGE` is the bridge the SDN VLAN zone tags onto and the gateway's bridge (Terraform
+  `sdn_zone_bridge`, Ansible `sdn_gateway_bridge`). `PLATFORM_EGRESS_INTERFACE` is the interface through which guest traffic leaves
+  the host, where the host gateway masquerades it (`sdn_gateway_egress_interface`, default: the SDN bridge). It need not carry the
+  host's default route: the host's own routing (the main table, or policy routing) sends guest traffic out of it. A host whose `vmbr0` faces a provider
+  network and whose internal, port-less bridge is `vmbr1` (a bare-metal host behind a firewall VM) sets `PLATFORM_SDN_BRIDGE=vmbr1`,
+  so tagged platform traffic never reaches the provider network. Both are validated as interface names (an invalid value stops the
+  run, naming the key) and reach every place that uses them: the foundation's Terraform apply, the gateway bring-up, the project
+  path's gateway step and the platform teardown. Absent, both stay `vmbr0`: nothing changes for an existing platform. Set them before
+  the platform's first install; changing them on an installed platform is a reinstall.
+### Changed
+- **A first apply without the one-time workstation setup stops before it installs anything.** `apply --install-missing` used to stop
+  with `workstation_route_missing` only after the platform prerequisites were installed, or with `workstation_dns_missing` after
+  SVC-10 (about 10 minutes in). A read-only preflight now checks first: a missing route that neither NetworkManager nor the helper
+  can add, and, when the run takes the DNS step (`expose` or `sso`), systemd-resolved as the resolver, the helper and the forwarder
+  `thepudding-dns.service` installed and running. It stops with the same codes, exit 2, `context.step: preflight` and the setup as
+  the command, with nothing installed. `plan` in local mode reports the same as warnings.
+- **`workstation_setup.py install` checks first that systemd-resolved is active** and stops before it writes or installs anything
+  otherwise; it used to install dnsmasq and then fail on the resolver restart.
+- **`-e devmachine_apply` now stops the platform playbook** with `devmachine_removed` and the `workstation_network.py` command,
+  before any task. Since v0.22.0 it changed nothing, in silence.
+- The `--no-prompt` help says it is accepted for compatibility and changes nothing (apply never asks for a password).
+- `scripts/installer/workstation_dns.py` is marked internal: its command line is for the `svc10_handoff` role only, not a user
+  command and not a stable interface.
 ## [0.22.1] — 2026-12-18
 Documentation only; no code, role or playbook changes. The README and its quick start were reviewed against v0.22.0.
 ### Changed

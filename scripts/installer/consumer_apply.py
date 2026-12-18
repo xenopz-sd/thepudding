@@ -486,7 +486,8 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
               probe: Callable[..., Any] = chf.probe_platform, environ: Mapping[str, str] | None = None,
               proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead, today=None, install_missing: bool = False,
               install_timeout: float = ci.DEFAULT_INSTALL_TIMEOUT, installer: Any = ci.default_installer, route_probe: Any = ci.default_route_probe,
-              workstation: Any = None, no_prompt: bool = False, adopt_run: Callable[..., Any] | None = None) -> int:
+              workstation: Any = None, no_prompt: bool = False, adopt_run: Callable[..., Any] | None = None,
+              reach_probe: Any = ci.default_reach_probe) -> int:
     """The whole ``apply`` action. Returns the process exit code. Every collaborator is injectable for the offline tests.
 
     Apply never asks for a password (fix-launcher-no-sudo-prompt; workstation-networking AC-6): the workstation's route and SSH pin go
@@ -511,6 +512,7 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         domain = cluster_env.resolve_platform_domain(env)
         environment = cluster_env.resolve_platform_environment(env)
         platform_index = cluster_env.resolve_platform_index(env)
+        cluster_env.resolve_route_mode(env)  # PLATFORM_ROUTE_MODE: an invalid value stops here (cluster_env_invalid)
     except cluster_env.EnvFileNotFoundError:
         return _cannot_run("cluster_env_invalid", "The cluster env file cannot be read.", fmt, out)
     except cluster_env.ValidationError as exc:
@@ -590,7 +592,8 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
                 prepared = ci.prepare(repo_root=repo_root, effective=effective, cluster_env_path=cluster_env_path,
                                       cluster_env_rel=cluster_env_rel, environment=environment, install_missing=install_missing, retry=retry,
                                       environ=environ, pass_fds=[lock.fileno()], proxmox=proxmox, installer=installer,
-                                      route_probe=route_probe, workstation=workstation, timeout=install_timeout, today=today)
+                                      route_probe=route_probe, workstation=workstation, timeout=install_timeout, today=today,
+                                      reach_probe=reach_probe)
                 registration, installs = prepared["registration"], prepared["installs"]
             except cl.LocalError as exc:
                 return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=exc.exit_code,
@@ -829,7 +832,9 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
              proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead, today=None,
              address_check: Callable[[Mapping[str, str], int], dict[str, Any]] | None = None,
              adopt_check: Callable[..., Any] | None = None,
-             workstation_check: Callable[[Mapping[str, str]], dict[str, Any]] | None = None) -> int:
+             workstation_check: Callable[[Mapping[str, str]], dict[str, Any]] | None = None,
+             workstation_preflight: Any = None,
+             route_probe: Callable[[Mapping[str, str], int], tuple[bool, str]] | None = None) -> int:
     """``plan`` and ``status`` (MC-LIFE-04, MC-LIFE-05). Read-only; ``status --update-handoff`` rewrites only the expose status.
 
     ``address_check`` (``status`` only, platform-address-plan R14): the duplicate-gateway check over root SSH; the CLI passes
@@ -840,7 +845,11 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
     decision apply makes, and writes nothing. It never changes the exit code.
 
     ``workstation_check`` (``status`` only, workstation-networking R19): this workstation's state for the platform, read-only
-    (``workstation_network.Workstation.status``; the CLI passes it, a library call runs none). It never changes the exit code."""
+    (``workstation_network.Workstation.status``; the CLI passes it, a library call runs none). It never changes the exit code.
+    ``workstation_preflight`` (``plan`` in local mode): a ``workstation_network.Workstation``; the workstation steps apply
+    --install-missing would stop on before any install, as warnings (``workstation_route_missing``, ``workstation_dns_missing``,
+    ``context.step: preflight``, ``context.command`` the one-time setup). Read-only; the CLI passes it, a library call runs none.
+    ``route_probe``: the preflight's route check (default: the one apply uses, ``consumer_install.default_route_probe``)."""
     out = out or sys.stdout
     environ = dict(os.environ if environ is None else environ)
     manifest = mloc.resolve_arg(manifest_arg, repo_root)
@@ -860,6 +869,7 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
         domain = cluster_env.resolve_platform_domain(env)
         environment = cluster_env.resolve_platform_environment(env)
         platform_index = cluster_env.resolve_platform_index(env)
+        cluster_env.resolve_route_mode(env)
     except cluster_env.EnvFileNotFoundError:
         return fail("cluster_env_invalid", "The cluster env file cannot be read.")
     except cluster_env.ValidationError as exc:
@@ -926,6 +936,14 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
                     "message": ("The cross-project isolation rule covers less than every project VLAN (100 to 254); apply updates it in place "
                                 "(security fix: VLANs 128 to 254 were not isolated)."),
                     "context": {"current": ",".join(iso["current"] or [])[:150]}}]
+        if operation == "plan" and mode == "local" and workstation_preflight is not None:
+            dns_needed = ci.dns_step_expected(effective, cc.load_graph(), environment, repo_root)
+            for problem in ci.workstation_preflight(workstation_preflight, env, dns_needed=dns_needed,
+                                                    route_probe=route_probe or ci.default_route_probe):
+                if not any(w.get("code") == problem["code"] for w in result["warnings"]):
+                    result["warnings"] = [*result["warnings"], {
+                        "code": problem["code"], "message": problem["message"],
+                        "context": {**problem["context"], "command": problem["command"]}}]
         if operation == "status" and workstation_check is not None:
             try:
                 view = workstation_check(env)
@@ -1123,7 +1141,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="apply (local mode): install the platform services the manifest needs first, the prerequisites included.")
     parser.add_argument("--install-timeout", type=float, default=ci.DEFAULT_INSTALL_TIMEOUT, help="apply: seconds per install (default 2700).")
     parser.add_argument("--no-prompt", action="store_true",
-                        help="apply: never ask for the sudo password, also in text mode (as PUDDING_NONINTERACTIVE=1). --format json never asks.")
+                        help="apply: accepted for compatibility and changes nothing, as PUDDING_NONINTERACTIVE=1: apply never asks for a password.")
     import consumer_deploy as cdep  # noqa: PLC0415 (agent-skill AS-DEP: deploy imports the launcher, so the launcher imports it late)
     cdep.add_arguments(parser)
     try:
@@ -1146,7 +1164,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_read(args.action, args.manifest, args.cluster_env, args.format, args.update_handoff, args.lock_timeout,
                         address_check=apc.check if args.action == "status" else None,
                         adopt_check=sa.default_run if args.action == "plan" else None,
-                        workstation_check=wn.Workstation().status if args.action == "status" else None)
+                        workstation_check=wn.Workstation().status if args.action == "status" else None,
+                        workstation_preflight=wn.Workstation() if args.action == "plan" else None)
     if args.install_missing and args.action != "apply":
         print("--install-missing is an apply option", file=sys.stderr)
         return 2

@@ -55,6 +55,7 @@ FORWARDER_ADDRESS = "127.0.0.153"
 UNIT_NAME = "thepudding-dns.service"
 UNIT = f"etc/systemd/system/{UNIT_NAME}"
 DISTRIBUTION_UNIT = "dnsmasq.service"
+RESOLVED_UNIT = "systemd-resolved.service"
 
 
 def unit_text(binary: str) -> str:
@@ -141,9 +142,16 @@ def _forwarder(root: Path, run: Run, which: Callable[[str], str | None], chown: 
 def install(*, root: Path = Path("/"), environ: dict[str, str] | None = None, run: Run = _run,
             chown: Callable[[Path], None] = lambda p: os.chown(p, 0, 0), which: Callable[[str], str | None] = shutil.which,
             out=None) -> list[str]:
-    """Install the helper, its rule and the forwarder. Returns what was done (lines); raises :class:`SetupError`."""
+    """Install the helper, its rule and the forwarder. Returns what was done (lines); raises :class:`SetupError`.
+
+    First, before anything is written or installed, it checks that systemd-resolved is active: the forwarder is a resolver drop-in
+    for it (``resolved.conf.d``), and without it the setup would install dnsmasq and then fail on its restart."""
     out = out or sys.stdout
     user = _user(dict(os.environ if environ is None else environ))
+    rc, text = run(["systemctl", "is-active", RESOLVED_UNIT])
+    if rc != 0:
+        raise SetupError(f"{RESOLVED_UNIT} is not active on this workstation (systemctl is-active: {text.strip()[:60] or rc}). The "
+                         "platform DNS needs systemd-resolved as the resolver. Nothing was installed.")
     done = []
     directory = root / HELPER_DIR
     directory.mkdir(parents=True, exist_ok=True)

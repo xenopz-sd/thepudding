@@ -52,3 +52,12 @@ def test_the_cli_prints_the_banner_as_json_or_the_by_hand_command(capsys):
 def test_the_svc10_banner_takes_the_step_from_the_helper():
     text = (Path(__file__).resolve().parents[2] / "ansible/roles/svc10_handoff/tasks/main.yml").read_text(encoding="utf-8")
     assert "scripts/installer/workstation_dns.py" in text and "sudo tee /etc/systemd/resolved.conf.d/platform-dns.conf" not in text
+
+
+def test_the_command_line_is_marked_internal_and_names_the_user_command(capsys):
+    """The CLI exists for the svc10_handoff role only; its docstring and --help say so and name the user command."""
+    assert "**Internal.**" in wd.__doc__ and "svc10_handoff" in wd.__doc__ and "workstation_network.py apply" in wd.__doc__
+    with pytest.raises(SystemExit):
+        wd.main(["--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "Internal: for the svc10_handoff role only" in help_text and "workstation_network.py apply" in help_text

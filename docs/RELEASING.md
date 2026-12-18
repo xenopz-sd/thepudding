@@ -52,8 +52,15 @@ an unknown shape, a git error).
 that needs a private fixture goes into `private-paths.txt` (the tag job runs the export's own suites, so a missing dependency shows up there).
 
 ## The tag job
+`release:export` also runs on every **main push pipeline** (never on merge requests or schedules). There it exports the pushed
+commit as a test export and runs the same suites inside it, so an export problem shows up right after the merge that causes it, not
+only on the tag (v0.23.0's tag job failed on two tests that imported private test modules). **An export always uses the exporter and
+lists of the commit it exports:** the lists and the private names are read from that commit, and `export_public.py` refuses (exit 3,
+`refused_tooling`, naming the files) when the running exporter or its lists differ from the commit's copies. Run it from a checkout or
+worktree of that commit.
 
-`release:export` (`.gitlab-ci.yml`) runs on tags `vX.Y.Z` only. It exports the tagged commit from git objects, runs the release tests, then runs the
+
+On a tag `vX.Y.Z`, `release:export` (`.gitlab-ci.yml`) exports the tagged commit from git objects by the tag name, runs the release tests, then runs the
 export's four offline suites inside the export (deselecting the branch scope-guard meta-test, which needs a `main` branch). It keeps the export and its
 report as artifacts for 30 days. It holds no token and pushes nothing.
 The `tests/installer` run inside the export includes the two tests that run the consumer path for real under ansible-core, not against a golden:
@@ -62,12 +69,20 @@ and `test_teardown_partial_state.py` (the project clean-slate, strict, after a r
 `THEPUDDING_REQUIRE_ANSIBLE=1`, so a missing `ansible-playbook` fails them instead of skipping them (`test_release_export.py` checks this).
 
 ## Release checklist
-
-1. `main` is green; `CHANGELOG.md` has the version's section (move `[Unreleased]`), including upgrade notes.
-2. `export_public.py --check` passes on `main`.
-3. Tag `vX.Y.Z` on `main` and push the tag. Wait for the tag pipeline, including `release:export`, to be green.
-4. Create the GitLab release of the tag (`glab release create vX.Y.Z --notes-file <notes>`), with the release notes and a link to the
-   `release:export` artifact of the tag pipeline. Create it only after step 3 is green: the release event is what publishes.
+The flow (owner decision 2026-12-18): **one release MR, merged fast-forward, tagged on its green pipeline; the tag pipeline is the
+release gate.** Two pipelines per release: the MR's and the tag's. The project merges fast-forward only, so the commit the MR pipeline
+tested is the commit on main and the tag.
+1. **One release MR** from a branch on the current `main`: the version's `CHANGELOG.md` section (move `[Unreleased]`, with upgrade
+   notes), `skills/thepudding/SKILL.md`'s version, and any last fix the release needs. Run `export_public.py --check` from that
+   branch (its own exporter, see above) before pushing.
+2. **Merge it fast-forward as soon as its pipeline is green**, then **tag** the merged commit (`git tag -a vX.Y.Z <commit>`, the notes
+   as the message, `--cleanup=verbatim` so the Markdown headings stay) and push the tag. Do not wait for the main pipeline of the same
+   commit: it tests the same commit.
+3. **The tag pipeline is the gate:** every job plus `release:export` (the export and its four suites inside it). If it is red,
+   nothing is published: do not create the release; fix it in a new release MR and a new patch version (the failed tag stays, recorded
+   in the CHANGELOG as "tagged, not published").
+4. When the tag pipeline is green, create the GitLab release of the tag (`glab release create vX.Y.Z --notes-file <notes>`), with a
+   link to the `release:export` artifact of the tag pipeline. The release event is what publishes.
 5. Publication is automatic, nobody needs to do anything. The release event triggers the webhook "Execute when new release is available",
    which runs the `publish-github-release` pipeline of `publication/releasepublication` on git.xenopz.com. That pipeline pushes one
    snapshot commit `Release vX.Y.Z` with the tag `vX.Y.Z` to `github.com/xenopz-sd/thepudding` (fast-forward on the default branch) and
@@ -82,7 +97,6 @@ and `test_teardown_partial_state.py` (the project clean-slate, strict, after a r
    - the GitHub release `vX.Y.Z` is listed at `https://github.com/xenopz-sd/thepudding/releases` with the notes;
    - the published tree is the tagged one: `CHANGELOG.md` has the `[X.Y.Z]` section and `skills/thepudding/SKILL.md` the version
      `X.Y.Z`.
-
 A fresh-agent run on a throwaway cluster, for every release that changes `skills/thepudding/` or the bootstrap, is added to this checklist by the spec
 `agent-bootstrap-path`.
 

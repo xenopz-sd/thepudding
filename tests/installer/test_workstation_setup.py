@@ -20,9 +20,10 @@ class Box:
     managers present; ``distribution_active``: whether the distribution's dnsmasq.service runs."""
 
     def __init__(self, binary=False, visudo=(0, "parsed OK"), install=(0, "Setting up dnsmasq-base"), managers=("apt-get",),
-                 distribution_active=False):
+                 distribution_active=False, resolved_active=True):
         self.binary, self.visudo, self.install_result, self.managers = binary, visudo, install, managers
         self.distribution_active = distribution_active
+        self.resolved_active = resolved_active  # whether systemd-resolved runs
         self.calls: list[list[str]] = []
 
     def __call__(self, argv):
@@ -35,6 +36,8 @@ class Box:
             if self.install_result[0] == 0:
                 self.binary = True
             return self.install_result
+        if argv[:3] == ["systemctl", "is-active", ws.RESOLVED_UNIT]:
+            return (0, "active\n") if self.resolved_active else (3, "inactive\n")
         if argv[:2] == ["systemctl", "is-active"]:
             return (0, "active\n") if self.distribution_active else (3, "inactive\n")
         if argv[0] == "systemctl":
@@ -64,7 +67,7 @@ def test_install_puts_the_helper_and_one_rule_for_exactly_its_path(tmp_path):
     assert stat.S_IMODE(os.stat(sudoers).st_mode) == 0o440
     rules = [line for line in sudoers.read_text().splitlines() if line and not line.startswith("#")]
     assert rules == ["alice ALL=(root) NOPASSWD: /usr/local/libexec/thepudding/workstation-helper"]
-    assert box.calls[0][:2] == ["visudo", "-cf"]
+    assert box.calls[0] == ["systemctl", "is-active", ws.RESOLVED_UNIT] and box.calls[1][:2] == ["visudo", "-cf"]
     assert [p.name for p in sudoers.parent.iterdir()] == ["thepudding-workstation"], "no temporary file is left in sudoers.d"
 
 
@@ -311,3 +314,17 @@ def test_the_testing_guide_runs_the_precondition_one_step_at_a_time_and_migrates
         assert "mv /etc/systemd/resolved.conf.d" not in block, "the legacy files move only through the command"
         assert not ("dns-forward" in block and "dns-resolve" in block), "the registration steps are separate blocks"
     assert text.count("Check the output before you go on") >= 7
+
+
+def test_without_systemd_resolved_the_setup_stops_before_it_writes_or_installs_anything(tmp_path):
+    box = Box(resolved_active=False)
+    box.user = "alice"
+    with pytest.raises(ws.SetupError, match="systemd-resolved.service is not active.*Nothing was installed"):
+        ws.install(root=tmp_path, environ={"SUDO_USER": "alice"}, run=box, chown=lambda _p: None, which=box.which, out=io.StringIO())
+    assert box.calls == [["systemctl", "is-active", ws.RESOLVED_UNIT]], "the check is the first command, and the only one"
+    assert not any(tmp_path.rglob("*")), "nothing was written: no helper, no sudoers rule, no unit"
+
+
+def test_the_resolved_check_comes_before_the_helper_the_rule_and_the_package(tmp_path):
+    _, box = _install(tmp_path)
+    assert box.calls[0] == ["systemctl", "is-active", ws.RESOLVED_UNIT]

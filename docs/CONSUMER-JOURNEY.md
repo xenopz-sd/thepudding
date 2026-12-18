@@ -145,6 +145,7 @@ the platform's DNS files without a password; without the setup it stops with `wo
 | `PLATFORM_ENVIRONMENT` | **From v0.19.0:** `dev`, `ci`, `acc` or `prod`. Absent means `prod`, the strictest. It decides whether `dev_mode` and `allow_register` are accepted and which limits apply. Set `dev` on a dev cluster. |
 | `PLATFORM_DOMAIN` | the platform domain for the ZITADEL issuer and the `expose` hosts (`-e consumer_platform_domain=…` overrides it); the zone SVC-10 serves |
 | `PLATFORM_INDEX` | the platform index N of every address `10.<N>.<vlan_id>.<host>` (0 to 255, absent = 0); written by `cluster_env_wizard.py --discover`. An installed platform keeps its index (`platform_index_mismatch`). |
+| `PLATFORM_SDN_BRIDGE`, `PLATFORM_EGRESS_INTERFACE` | the bridge the SDN VLAN zone and the host gateway use, and the interface through which guest traffic leaves the host, where the gateway masquerades it (absent: `vmbr0`, and the egress follows the bridge). Set before the platform's first install. |
 | `REGISTRATION_MODE` | `local` (apply registers projects in the clone and may install platform services) or `gitlab` (registration by merge request) |
 
 **Guest VMIDs** are computed as `vlan_id * 1000 + host_index` (ADR-0022): on VLAN 101 the DB (index 0) is

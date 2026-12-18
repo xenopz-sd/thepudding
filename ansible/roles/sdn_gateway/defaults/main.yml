@@ -113,10 +113,11 @@ sdn_gateway_project_vlan_cidrs: >-
 # source-IP attribution are preserved. See the ADR-0004 egress addendum.
 sdn_gateway_enable_egress_nat: true
 
-# The host's LAN-facing egress interface (the device on the default route). SNAT
-# is applied only to traffic leaving via this interface. Defaults to the SDN zone
-# bridge `vmbr0`, which on this platform also carries the host's LAN uplink +
-# default route.
+# The interface through which guest traffic leaves the host (PLATFORM_EGRESS_INTERFACE).
+# SNAT is applied only to traffic leaving via this interface; the host's own routing
+# (the main table, or policy routing for the guest subnets) decides which interface
+# that is, and this role adds no route. It need not carry the host's default route.
+# Defaults to the SDN zone bridge (`vmbr0` unless PLATFORM_SDN_BRIDGE is set).
 sdn_gateway_egress_interface: "{{ sdn_gateway_bridge }}"
 
 # Destination supernet that is NEVER masqueraded — the whole platform address

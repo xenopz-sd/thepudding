@@ -32,6 +32,12 @@ platform_gateway_admin_source_cidr: >-
   {{ platform_admin_source_cidr
      | default(lookup('ansible.builtin.env', 'ADMIN_SOURCE_CIDR', default='')) }}
 
+# The bridge the SDN zone tags onto and the interface guest traffic is masqueraded out of, passed to the
+# child as sdn_gateway_bridge and sdn_gateway_egress_interface: PLATFORM_SDN_BRIDGE and PLATFORM_EGRESS_INTERFACE
+# in the cluster env file (the platform_preflight facts; the project path passes them from its resolved env).
+# Absent: vmbr0, and the egress interface follows the SDN bridge (the behaviour before these keys existed).
+platform_gateway_sdn_bridge: "{{ platform_sdn_bridge | default('vmbr0', true) }}"
+platform_gateway_egress_interface: "{{ platform_egress_interface | default(platform_gateway_sdn_bridge, true) }}"
 # The child sdn-gateway.yml play + the Proxmox-host inventory it binds to. Reused
 # EXACTLY as documented (ansible/playbooks/sdn-gateway.yml binds the sdn_gateway
 # role to `hosts: proxmox`, `become: true` against ansible/inventory/

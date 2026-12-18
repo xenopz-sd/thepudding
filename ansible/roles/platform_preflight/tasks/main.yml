@@ -96,6 +96,11 @@
     platform_terraform_token_id: "{{ platform_env['TF_VAR_proxmox_terraform_token_id'] | default('installer') }}"
     platform_template_storage: "{{ platform_env['TF_VAR_proxmox_template_storage'] | default('local') }}"
     platform_served_vlan_ids: "{{ platform_env['TF_VAR_platform_served_vlan_ids'] | default('20') }}"
+    # PLATFORM_SDN_BRIDGE / PLATFORM_EGRESS_INTERFACE (absent: vmbr0, and the egress follows the SDN bridge).
+    platform_sdn_bridge: "{{ platform_env['TF_VAR_sdn_zone_bridge'] | default('vmbr0', true) }}"
+    platform_egress_interface: >-
+      {{ platform_env['TF_VAR_sdn_gateway_egress_interface']
+         | default(platform_env['TF_VAR_sdn_zone_bridge'] | default('vmbr0', true), true) }}
 
 # SECRET / credential-bearing resolved values — kept isolated behind this single
 # no_log task. platform_api_token is the resolved terraform@pve token (may be

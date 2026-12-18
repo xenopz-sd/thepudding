@@ -7,7 +7,10 @@ The global drop-in this module wrote before (MR !264) is gone: two platforms' gl
 An earlier release's own file (``platform-dns.conf`` for index 0, ``platform-dns-<N>.conf``) is reported by ``workstation_network``
 with its removal command when it routes this platform's domain.
 
-CLI (the SVC-10 handoff prints the banner lines; without ``--banner``, the by-hand command)::
+**Internal.** A library and the SVC-10 role's helper, not a user command. Its command line has one caller, the
+``svc10_handoff`` role, which runs it with ``--banner`` and reads the banner lines as JSON (without ``--banner`` it prints the
+by-hand command, ``BY_HAND``); it is not a stable interface and may change with the role. Users set up the workstation DNS with
+``workstation_network.py apply`` (run by ``consumer_apply.py apply --install-missing``). The internal command line::
 
     workstation_dns.py --domain <platform-domain> --server 10.<N>.20.25 --platform-index N [--banner]
 
@@ -62,7 +65,9 @@ def banner(domain: str, server: str, platform_index: int) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                 epilog=("Internal: for the svc10_handoff role only, not a user command and not a stable interface. "
+                                         "Set up the workstation DNS with workstation_network.py apply (run by apply --install-missing)."))
     ap.add_argument("--domain", required=True)
     ap.add_argument("--server", required=True, help="the platform's DNS server, 10.<N>.20.25")
     ap.add_argument("--platform-index", type=int, required=True)

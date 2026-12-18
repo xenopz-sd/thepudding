@@ -81,9 +81,9 @@
     # PVE never re-emits an existing token's secret, so a deliberate rotation
     # re-mints under a fresh secret only when this is true.
     bootstrap_pve_token_force: false
-    # DevMachine emit (default) vs apply (Req 5.2): default emit-only, mutating
-    # nothing. Set -e devmachine_apply=true to apply the route + ssh_config.
-    devmachine_apply: false
+    # The devmachine bucket only prints the route and the ssh_config block. Its
+    # apply mode (-e devmachine_apply) is gone since v0.22.0: no default here, so
+    # the first task below can refuse the variable when it is passed.
     # Repository root. The play runs on localhost from anywhere; roots and
     # helpers are addressed relative to the repo root, anchored to the
     # playbook's own location (…/ansible/playbooks/) two levels up.
@@ -139,6 +139,19 @@
     clean_slate_scope: all         # all | fabric-only
 
   tasks:
+    # -e devmachine_apply was removed in v0.22.0 (the route and the SSH pin are
+    # workstation_network.py's). Passed anyway, it used to change nothing in
+    # silence; now the run stops at once and names the replacement.
+    - name: Refuse the removed variable devmachine_apply (use workstation_network.py)
+      ansible.builtin.fail:
+        msg: >-
+          devmachine_removed: -e devmachine_apply is no longer supported (removed in
+          v0.22.0); nothing was changed. The workstation's route, SSH pin and DNS are
+          written by `~/venv/devinfra/bin/python scripts/installer/workstation_network.py
+          --cluster-env <cluster-env-file> apply` (or by `consumer_apply.py apply
+          --install-missing`, which runs it); `--no-dns` before SVC-10 is installed.
+          Drop the -e devmachine_apply argument.
+      when: devmachine_apply is defined
     # PLATFORM_INDEX in the cluster env file sets platform_index and the address
     # prefix 10.<N> (platform-address-plan R5); an explicit -e still wins. Before
     # any role that builds an address or runs Terraform.
