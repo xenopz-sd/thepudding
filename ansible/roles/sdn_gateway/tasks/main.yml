@@ -232,6 +232,8 @@
     sysctl_set: true
     state: present
     reload: true
+  # PLATFORM_HOST_FORWARDING=external: forwarding is enabled by the host's own unit, never by a sysctl file here.
+  when: sdn_gateway_host_forwarding | default('managed') != 'external'
 
 - name: Read /proc/sys/net/ipv4/ip_forward to verify the live value (check-safe)
   ansible.builtin.slurp:
@@ -245,10 +247,15 @@
     that:
       - (sdn_gateway_ip_forward_proc.content | b64decode | trim) == "1"
     fail_msg: >-
+      {% if (sdn_gateway_host_forwarding | default('managed')) == 'external' -%}
+      forwarding is managed outside thepudding (PLATFORM_HOST_FORWARDING=external)
+      and is off on this host; enable it there first
+      {%- else -%}
       net.ipv4.ip_forward is
       '{{ sdn_gateway_ip_forward_proc.content | b64decode | trim }}' on
       {{ inventory_hostname }}, expected '1'. The host cannot route to served
       VLANs — refusing to proceed.
+      {%- endif %}
     success_msg: "net.ipv4.ip_forward verified as 1 on {{ inventory_hostname }}."
     quiet: true
 

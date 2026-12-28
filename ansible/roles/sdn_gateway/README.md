@@ -23,6 +23,8 @@ stack — which is the `structure.md`-sanctioned host-level exception.
 
 ## What it does
 
+- With `sdn_gateway_host_forwarding: external` (`PLATFORM_HOST_FORWARDING=external`) it writes no
+  `net.ipv4.ip_forward`: it only verifies the live value and stops if forwarding is off. Default `managed`:
 - Enables `net.ipv4.ip_forward=1` persistently and verifies the live value
   (mirrors the `common`/`openbao_init_unseal` sysctl set-then-verify precedent).
 - For each **served** VLAN (the always-served shared VLAN 20, plus any opted-in

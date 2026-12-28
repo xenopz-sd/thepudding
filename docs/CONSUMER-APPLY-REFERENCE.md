@@ -127,7 +127,7 @@ another install asks for, such as SVC-07 after SVC-08, also has `rerun_after`), 
 `registration` gains `registered_locally` and `paths`. **The workstation's DNS** (when the manifest needs SVC-10 and it is
 installed): this platform's own `/etc/thepudding/dnsmasq.d/thepudding-<N>.conf` (`server=/<platform-domain>/10.<N>.20.25`) and, only after the
 local forwarder on `127.0.0.153` answers for the platform, `/etc/systemd/resolved.conf.d/thepudding-<N>.conf` (`DNS=127.0.0.153`,
-`Domains=~<platform-domain>`), both through the helper; `workstation.dns` reports `path` (`helper` or `announced`), `files`,
+`Domains=~<platform-domain>`), both through the helper; `workstation.dns` reports `path` (`helper`, `announced` or `external`), `files`,
 `changed`, `forwarder` and `reason`. Without the one-time setup it stops with exit 2 `workstation_dns_missing`, the setup as
 `remedy.command`, and `workstation_steps` lists the same step (`step: dns`, `command`, `path`, `description`). `workstation.warnings`
 names a foreign global DNS drop-in (`workstation_dns_conflict`; resolved may send this platform's domain there) and an earlier
@@ -141,6 +141,19 @@ of a run that finds it installed), a TCP connect to `10.<N>.20.10:22` checks tha
 answer, apply stops with exit 2 `workstation_route_unreachable` (retryable), read-only diagnosis commands as `remedy.command` and the
 VPN or router routing in the description. The setup wizard writes the mode (`--route-mode`, else the one in the file, else detected:
 `external` when the host is reached through a router or a non-Ethernet device such as a VPN tunnel).
+
+**DNS managed outside thepudding** (`PLATFORM_DNS_MODE=external` in the cluster env file; default `managed`). For a platform
+domain that your VPN or router already routes to the platform DNS (`10.<N>.20.25`): apply does not take the workstation DNS step (no
+dnsmasq forwarder file, no systemd-resolved drop-in, no helper call; `workstation.dns.path: external`, `files: []`), the preflight
+does not look for the helper, the forwarder or systemd-resolved, and the one-time workstation setup is not needed for DNS. Once SVC-10
+answers (installed by this run or found installed, with or without `--install-missing`), apply resolves `auth.<PLATFORM_DOMAIN>`
+through the workstation's normal resolver (`socket.getaddrinfo`, IPv4) and, unless one answer is the platform's ingress `10.<N>.20.12`,
+stops with exit 2 `workstation_dns_unresolved` (retryable). The description says to route the platform domain to the platform DNS
+through your VPN or router; `remedy.command` holds read-only diagnosis commands (`getent ahostsv4`, `resolvectl query`) and
+`context` has `workstation_steps: "dns: external"` and `check: "auth.<PLATFORM_DOMAIN>"`. The same mode turns the playbook
+preflight's `workstation_dns_missing` (a run without `--install-missing`) into `workstation_dns_unresolved`. The setup wizard writes
+the mode (`--dns-mode managed|external`, else the one in the file, else `external` when the route mode is `external` and
+`auth.<PLATFORM_DOMAIN>` already resolves, else `managed`). Any other value stops with exit 2 `cluster_env_invalid`.
 
 **The workstation preflight.** Before it installs anything, `apply --install-missing` checks, read-only, the workstation steps it
 would stop on later: a missing route that neither NetworkManager nor the helper can add, and, when the run takes the DNS step (an
@@ -212,7 +225,7 @@ Codes 0 to 3 keep the meaning they have in the validator. The `outcome` string i
 |---|---|---|---|---|---|
 | 0 | `succeeded` | Every declared block is `created`, `reused` or `pending`. A `pending` section does not fail a run. | possibly | yes (`apply`) | all, `deploy` |
 | 1 | `invalid_manifest` | At least one non-policy validation error. | no | no | all |
-| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `workstation_route_unreachable` (PLATFORM_ROUTE_MODE=external: `10.<N>.20.10:22` does not answer; route the platform's block through the VPN or router), `workstation_route_not_applied` (NetworkManager did not apply the route within 30 s), `platform_domain_missing`, `platform_index_mismatch` (the installed platform's shared-services subnet is not `10.<N>.20.0/24` for the cluster env file's `PLATFORM_INDEX`: set the index the platform was installed with; changing it is a reinstall), `slug_path_mismatch`, `manifest_source_conflict`, `manifest_path_unsupported`, `policy_unavailable`, an unknown environment name. Local mode: `vlan_in_use`, `registry_unreadable` (the clone's `projects.yaml` or `host-indices.yaml` cannot be read as the registry; nothing is written), `workstation_route_missing`, `workstation_dns_missing` (`auth.<domain>` does not resolve, or resolves elsewhere, on this workstation while ZITADEL answers through the platform's ingress; the remedy is the platform's DNS step, `context.workstation_steps` is `dns`). `deploy`: its preconditions (see [`deploy`](#deploy)). | no | no | all, `deploy` |
+| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `workstation_route_unreachable` (PLATFORM_ROUTE_MODE=external: `10.<N>.20.10:22` does not answer; route the platform's block through the VPN or router), `workstation_route_not_applied` (NetworkManager did not apply the route within 30 s), `workstation_dns_unresolved` (PLATFORM_DNS_MODE=external: `auth.<domain>` does not resolve to `10.<N>.20.12` through the workstation's normal resolver; route the platform domain to the platform DNS through your VPN or router), `platform_domain_missing`, `platform_index_mismatch` (the installed platform's shared-services subnet is not `10.<N>.20.0/24` for the cluster env file's `PLATFORM_INDEX`: set the index the platform was installed with; changing it is a reinstall), `slug_path_mismatch`, `manifest_source_conflict`, `manifest_path_unsupported`, `policy_unavailable`, an unknown environment name. Local mode: `vlan_in_use`, `registry_unreadable` (the clone's `projects.yaml` or `host-indices.yaml` cannot be read as the registry; nothing is written), `workstation_route_missing`, `workstation_dns_missing` (`auth.<domain>` does not resolve, or resolves elsewhere, on this workstation while ZITADEL answers through the platform's ingress; the remedy is the platform's DNS step, `context.workstation_steps` is `dns`). `deploy`: its preconditions (see [`deploy`](#deploy)). | no | no | all, `deploy` |
 | 3 | `policy_denied` | Every validation error is policy-class, or a `register` request is denied by the registration gate. | no | no | all |
 | 4 | `missing_platform_service` | A platform service in the closure is not installed. | no | **yes** | `apply`, `plan` |
 | 5 | `run_failed` | A step failed after mutation could have started. `result.status` is `partial` or `failed`. A host lost over SSH ends the play without its rescue: then there is no new handoff and the error carries `context.reason: host_unreachable`. A failed `--install-missing` install: `context.reason: install_failed` or `install_timeout`. | possibly | **yes** | `apply`, `refresh-credential`, `deploy` |

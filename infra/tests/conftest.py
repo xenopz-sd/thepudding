@@ -69,6 +69,46 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
+
+# --------------------------------------------------------------------------- #
+# One Terraform plugin cache per pytest-xdist worker.
+# `terraform init` against a shared plugin cache is not safe concurrently (a parallel init can rewrite a cached provider
+# another sandbox has already linked; see address_plan_tf_snapshot._prepare). Inside one process the inits run one at a
+# time; xdist workers are separate processes, so each gets its own cache, seeded from the shared one (no download when the
+# shared cache already has the provider). TF_PLUGIN_CACHE_DIR takes precedence over the CLI config's plugin_cache_dir.
+# --------------------------------------------------------------------------- #
+def _shared_plugin_cache() -> Path | None:
+    import re
+
+    if os.environ.get("TF_PLUGIN_CACHE_DIR"):
+        return Path(os.environ["TF_PLUGIN_CACHE_DIR"])
+    rc = Path(os.environ.get("TF_CLI_CONFIG_FILE") or Path.home() / ".terraformrc")
+    if rc.is_file():
+        m = re.search(r'^\s*plugin_cache_dir\s*=\s*"([^"]+)"', rc.read_text(encoding="utf-8"), re.M)
+        if m:
+            return Path(os.path.expandvars(m.group(1))).expanduser()
+    return Path(tempfile.gettempdir()) / "address-plan-tf-plugin-cache"  # address_plan_tf_snapshot._ensure_plugin_cache
+
+
+_WORKER_PLUGIN_CACHE: Path | None = None
+
+
+def pytest_configure(config):
+    global _WORKER_PLUGIN_CACHE
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if not worker:
+        return
+    shared = _shared_plugin_cache()
+    _WORKER_PLUGIN_CACHE = Path(tempfile.mkdtemp(prefix=f"tf-plugin-cache-{worker}-"))
+    if shared and shared.is_dir():
+        shutil.copytree(shared, _WORKER_PLUGIN_CACHE, symlinks=True, dirs_exist_ok=True)
+    os.environ["TF_PLUGIN_CACHE_DIR"] = str(_WORKER_PLUGIN_CACHE)
+
+
+def pytest_unconfigure(config):
+    if _WORKER_PLUGIN_CACHE is not None:
+        shutil.rmtree(_WORKER_PLUGIN_CACHE, ignore_errors=True)
+
 # --------------------------------------------------------------------------- #
 # Locate the two Terraform roots relative to this file (infra/tests/...).
 # --------------------------------------------------------------------------- #

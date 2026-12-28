@@ -89,6 +89,7 @@ def _run_entrypoint(env_extra: dict[str, str]):
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        start_new_session=True,  # its own process group, so _drain also stops the background refresh loop
     )
     return proc, port, webroot
 
@@ -111,14 +112,30 @@ def _get_healthz(port: int, timeout: float = 5.0) -> int:
     raise AssertionError(f"hello-workload never answered on :{port} ({last_err})")
 
 
-def _drain(proc) -> str:
+def _signal_group(proc, sig) -> None:
+    import os
+
     try:
-        proc.terminate()
+        os.killpg(proc.pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+def _drain(proc) -> str:
+    """Stop the entrypoint's whole process group: httpd AND the background refresh loop it starts before `exec`. Terminating
+    only the httpd orphaned the loop, one per test run (1015 were found on a developer machine)."""
+    import signal
+
+    try:
+        _signal_group(proc, signal.SIGTERM)
         out, _ = proc.communicate(timeout=5)
         return out or ""
     except Exception:
-        proc.kill()
+        _signal_group(proc, signal.SIGKILL)
+        proc.communicate()
         return ""
+    finally:
+        _signal_group(proc, signal.SIGKILL)  # no group member may outlive the test, even one that survived SIGTERM
 
 
 def test_healthz_returns_200_when_database_url_present():
@@ -412,6 +429,7 @@ def _run_entrypoint_with_rsf(rsf_path: str, env_extra: dict[str, str] | None = N
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        start_new_session=True,  # its own process group, so _drain also stops the background refresh loop
     )
     return proc, port, webroot
 

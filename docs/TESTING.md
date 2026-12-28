@@ -79,6 +79,10 @@ command:
 ~/venv/devinfra/bin/pytest infra/platform-foundation/scripts/tests -q
 ```
 
+**In parallel:** add `-n 4` (or `-n auto`) to any of these commands (pytest-xdist, in `requirements.txt`). CI runs every root with
+`-n $PYTEST_WORKERS`. Workers are separate processes: a test that shares a resource across processes gets its own copy per worker
+(the Terraform plugin cache, `infra/tests/conftest.py`).
+
 **What it covers:**
 
 - the pure-Python VLAN/CIDR/host-IP/hostname **derivation layer** + its

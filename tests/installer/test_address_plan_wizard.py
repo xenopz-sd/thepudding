@@ -34,7 +34,8 @@ PRESENT = {"host_prerequisites": {"checked": ["sudo", "iputils-arping"], "missin
 def _without_route_mode(report: dict) -> dict:
     """The report minus the route mode (PLATFORM_ROUTE_MODE, test_route_mode_external.py); these hosts are on the LAN: managed."""
     assert report.get("route_mode") == "managed", report.get("route_mode_reason")
-    return {k: v for k, v in report.items() if k not in ("route_mode", "route_mode_reason")}
+    return {k: v for k, v in report.items() if k not in ("route_mode", "route_mode_reason", "dns_mode", "dns_mode_reason", "admin_source_cidr",
+                                                              "admin_source_cidr_reason", "sdn_bridge", "egress_interface")}
 
 def _kept(_values):
     return {"persistent": True, "reason": "NetworkManager manages enp86s0"}

@@ -467,8 +467,13 @@ def _run_baseline_suite() -> subprocess.CompletedProcess:
         "--ignore=infra/tests/test_svc07_openbao_init_unseal_idempotency.py",
         *deselect_args,
     ]
+    parent_env = _os_environ()
+    # Under pytest-xdist the child runs with as many workers as this run (it is ~1050 tests); a serial run keeps a serial child.
+    # The parent's worker identity is not passed on: the child's own workers number themselves.
+    if parent_env.get("PYTEST_XDIST_WORKER_COUNT"):
+        cmd += ["-n", parent_env["PYTEST_XDIST_WORKER_COUNT"]]
     env = {
-        **_os_environ(),
+        **{k: v for k, v in parent_env.items() if not k.startswith("PYTEST_XDIST_")},
         "PYTHONPATH": str(_SCRIPTS_DIR),
     }
     # Strip the requires-infra gating vars so the child observes the true

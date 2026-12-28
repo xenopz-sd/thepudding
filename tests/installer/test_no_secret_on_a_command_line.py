@@ -10,6 +10,7 @@ and the rendered ``cmd``, ``argv``, free-form command string, ``shell`` and ``en
 renderer cannot resolve falls back to the names it references, followed through defaults, include vars and play vars.
 """
 from __future__ import annotations
+import functools
 import re
 import sys
 from pathlib import Path
@@ -100,8 +101,17 @@ def _tasks():
                 defs.setdefault(k, []).append(v)
     return defs, tasks
 DEFS, TASKS = _tasks()
+#: Session cache (one per pytest process, so one per xdist worker): DEFS is fixed at import, so a top-level chain depends on the name
+#: only. Without it every render walked every definition's chain again (216 of 256 s of this guard).
+_CHAINS: dict[str, list[str] | None] = {}
 def _secret_chain(name: str, seen=()) -> list[str] | None:
     """The chain by which ``name`` holds a secret value: a secret-named variable, or one defined from one, or an env lookup of a secret."""
+    if not seen:
+        if name not in _CHAINS:
+            _CHAINS[name] = _secret_chain_walk(name, ())
+        return _CHAINS[name]
+    return _secret_chain_walk(name, seen)
+def _secret_chain_walk(name: str, seen) -> list[str] | None:
     if name in seen:
         return None
     if _is_secret_name(name):
@@ -132,18 +142,23 @@ def _command_parts(task: dict) -> dict[str, object]:
                 parts[f"args.{key}"] = task["args"][key]
     return parts
 SENTINEL = "SENTINEL-SECRET-7f31"
+@functools.cache
+def _render_base():
+    """The task-independent part of every render, built once per session: the secret variables over DEFS, the trusted DEFS
+    defaults and the trusted common inputs (``_trust`` maps a dict value by value, so trusting the parts equals trusting the merge)."""
+    from ansible.parsing.dataloader import DataLoader
+    secret_vars = {n: SENTINEL for n in DEFS if _secret_chain(n)}
+    defaults = snap._trust({k: v[0] for k, v in DEFS.items() if v and not isinstance(v[0], (dict, list))})
+    return DataLoader(), secret_vars, defaults, snap._trust(dict(snap.COMMON_INPUTS))
 def _render(value, task_vars: dict):
     """Render with every secret-bearing variable (by name, and every variable that holds one) set to the sentinel."""
-    secret_vars = {n: SENTINEL for n in DEFS if _secret_chain(n)}
-    names = _names(value)
-    secret_vars.update({n: SENTINEL for n in names if _secret_chain(n)})
-    from ansible.parsing.dataloader import DataLoader
     from ansible.template import Templar
-    variables = {**{k: v[0] for k, v in DEFS.items() if v and not isinstance(v[0], (dict, list))},
-                 **{k: v for k, v in task_vars.items()}, **snap.COMMON_INPUTS, **secret_vars,
+    loader, base_secrets, defaults, common = _render_base()
+    secret_vars = {**base_secrets, **{n: SENTINEL for n in _names(value) if _secret_chain(n)}}
+    variables = {**defaults, **snap._trust(dict(task_vars)), **common, **secret_vars,
                  "platform_index": 0, "platform_net_prefix": "10.0", "hostvars": {"localhost": {"platform_net_prefix": "10.0"}}}
     try:
-        return str(Templar(loader=DataLoader(), variables=snap._trust(variables)).template(snap._trust(value)))
+        return str(Templar(loader=loader, variables=variables).template(snap._trust(value)))
     except Exception:  # noqa: BLE001 - offline: a registered result or a fact; fall back to the names it references
         return None
 def _expand_env(env: dict) -> dict:

@@ -79,7 +79,9 @@ more minute.
 Linux workstation on the same LAN with Python 3, git and [Terraform](https://developer.hashicorp.com/terraform/install) 1.6 or newer
 (below 2.0). The workstation also needs **systemd-resolved** (it resolves the platform domain), **NetworkManager** managing its
 LAN connection (recommended: apply then adds the platform route without sudo, and the route survives a reboot), and `sudo` once for
-the one-time setup in step 4, which installs the DNS forwarder (`dnsmasq-base` on Debian and Ubuntu, `dnsmasq` on Fedora). The
+the one-time setup in step 4, which installs the DNS forwarder (`dnsmasq-base` on Debian and Ubuntu, `dnsmasq` on Fedora). If your
+VPN or router already routes the platform domain to the platform DNS, set `PLATFORM_DNS_MODE=external` and none of the DNS
+requirements in this paragraph applies (see step 4). The
 platform uses one address block, `10.<N>.0.0/16`: the wizard picks the lowest `N` your workstation does not route
 yet (`10.0.0.0/16` on most workstations; a company VPN or a second platform takes it) and writes it as `PLATFORM_INDEX`. A second
 platform reachable from the same workstation gets the next index and needs its own domain.
@@ -129,9 +131,14 @@ your Proxmox host's LAN IP and the domain your platform services will use.
   (`--no-template-download` stops instead).
 - It chooses the platform index and prints why (`--platform-index N` sets it; `--json` prints the result), and refuses a domain your
   workstation already resolves through another address.
-- It allows admin access from your workstation's address only (`ADMIN_SOURCE_CIDR`, a /32), and writes `PLATFORM_ENVIRONMENT=dev`
+- It allows admin access from your workstation's address only (`ADMIN_SOURCE_CIDR`, a /32; `--admin-source-cidr CIDR` writes another
+  IPv4 network, for example the address your VPN gives you), and writes `PLATFORM_ENVIRONMENT=dev`
   and `REGISTRATION_MODE=local`. **Local mode** is for one developer on one workstation: apply registers projects and installs
   platform services itself. A team sharing the cluster uses GitLab mode instead (see the end of this section).
+- A host whose provider-facing bridge is not `vmbr0` (for example an internal bridge `vmbr1` behind a firewall VM): `--sdn-bridge NAME`
+  writes `PLATFORM_SDN_BRIDGE` and `--egress-interface NAME` writes `PLATFORM_EGRESS_INTERFACE`. The wizard checks over the same SSH
+  session (`ip -j link`) that the interface exists on the host and stops before writing anything if it does not. Without them the
+  keys are not written and the platform uses `vmbr0`. `--json` reports the chosen `admin_source_cidr`, `sdn_bridge` and `egress_interface`.
 - The file is gitignored and stays mode 0600. Apply later adds the API token, the OpenBao admin token and the platform CA path to it.
 
 **3. Take the example manifest.** It asks for every block: `database`, `secrets`, `sso` (an OIDC web application with the roles
@@ -145,7 +152,10 @@ cp examples/notes-app/consumer-manifest.yml infra/projects/notes/
 
 **4. Set up the workstation once, then apply** (about 20 to 25 minutes the first time). The one-time setup needs sudo; it
 installs a small root-owned helper, one sudoers rule for that helper alone and the local DNS forwarder (dnsmasq on `127.0.0.153`,
-its own unit `thepudding-dns.service`). Run it once per workstation, before the first apply:
+its own unit `thepudding-dns.service`). Run it once per workstation, before the first apply. **Skip it with
+`PLATFORM_DNS_MODE=external`** (the wizard proposes it when `--route-mode external` is chosen and `auth.<PLATFORM_DOMAIN>` already
+resolves; or pass `--dns-mode external`) if your route is external too or NetworkManager adds it: the setup is then not needed, because
+apply sets up no workstation DNS.
 <!-- doctest: requires-infra -->
 <!-- cwd: . -->
 ```bash
@@ -180,6 +190,10 @@ resources. The result lists every install.
   (exit 2) before it installs anything, and gives the setup command; run it and the same apply again. `plan` warns about the same.
 - Your workstation resolves the platform's domain through the local DNS forwarder from the setup. After SVC-10, apply gives each
   platform its own two files (`thepudding-<N>.conf`), so two platforms on one workstation each reach their own DNS server.
+  With `PLATFORM_DNS_MODE=external` (default `managed`) the platform domain is routed to the platform DNS (`10.<N>.20.25`) outside
+  thepudding, through your VPN or router: apply writes no DNS file and needs no one-time setup for DNS. Once SVC-10 answers, it
+  resolves `auth.<PLATFORM_DOMAIN>` through your normal resolver and stops with `workstation_dns_unresolved` (exit 2) unless it gives
+  the platform's ingress `10.<N>.20.12`: route the platform domain to the platform DNS through your VPN or router, then run apply again.
 - The other exit codes are in the [apply reference](./docs/CONSUMER-APPLY-REFERENCE.md#exit-codes).
 
 Apply writes [`infra/projects/notes/consumer-handoff.yml`](./docs/CONSUMER-HANDOFF-REFERENCE.md): the status of each block, the

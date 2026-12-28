@@ -52,7 +52,7 @@ def _golden_text() -> str:
 
 
 #: Defaults this phase adds (inputs, not outputs): role -> variable -> expected rendered value for prefix P.
-NEW_DEFAULTS = {"sdn_gateway": {"sdn_gateway_platform_prefix": "{P}"}}
+NEW_DEFAULTS = {"sdn_gateway": {"sdn_gateway_platform_prefix": "{P}", "sdn_gateway_host_forwarding": "managed"}}
 
 
 def _snapshot_without_new_defaults(roles: list[str], extra: dict | None, prefix: str) -> str:

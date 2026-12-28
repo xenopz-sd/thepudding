@@ -38,6 +38,8 @@ platform_gateway_admin_source_cidr: >-
 # Absent: vmbr0, and the egress interface follows the SDN bridge (the behaviour before these keys existed).
 platform_gateway_sdn_bridge: "{{ platform_sdn_bridge | default('vmbr0', true) }}"
 platform_gateway_egress_interface: "{{ platform_egress_interface | default(platform_gateway_sdn_bridge, true) }}"
+# PLATFORM_HOST_FORWARDING (managed | external), passed to the child as sdn_gateway_host_forwarding. Absent: managed.
+platform_gateway_host_forwarding: "{{ platform_host_forwarding | default('managed', true) }}"
 # The child sdn-gateway.yml play + the Proxmox-host inventory it binds to. Reused
 # EXACTLY as documented (ansible/playbooks/sdn-gateway.yml binds the sdn_gateway
 # role to `hosts: proxmox`, `become: true` against ansible/inventory/

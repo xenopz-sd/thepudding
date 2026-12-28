@@ -487,7 +487,7 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
               proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead, today=None, install_missing: bool = False,
               install_timeout: float = ci.DEFAULT_INSTALL_TIMEOUT, installer: Any = ci.default_installer, route_probe: Any = ci.default_route_probe,
               workstation: Any = None, no_prompt: bool = False, adopt_run: Callable[..., Any] | None = None,
-              reach_probe: Any = ci.default_reach_probe) -> int:
+              reach_probe: Any = ci.default_reach_probe, resolve_probe: Any = ci.default_resolve_probe) -> int:
     """The whole ``apply`` action. Returns the process exit code. Every collaborator is injectable for the offline tests.
 
     Apply never asks for a password (fix-launcher-no-sudo-prompt; workstation-networking AC-6): the workstation's route and SSH pin go
@@ -513,6 +513,7 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         environment = cluster_env.resolve_platform_environment(env)
         platform_index = cluster_env.resolve_platform_index(env)
         cluster_env.resolve_route_mode(env)  # PLATFORM_ROUTE_MODE: an invalid value stops here (cluster_env_invalid)
+        dns_mode = cluster_env.resolve_dns_mode(env)  # PLATFORM_DNS_MODE: likewise
     except cluster_env.EnvFileNotFoundError:
         return _cannot_run("cluster_env_invalid", "The cluster env file cannot be read.", fmt, out)
     except cluster_env.ValidationError as exc:
@@ -593,7 +594,7 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
                                       cluster_env_rel=cluster_env_rel, environment=environment, install_missing=install_missing, retry=retry,
                                       environ=environ, pass_fds=[lock.fileno()], proxmox=proxmox, installer=installer,
                                       route_probe=route_probe, workstation=workstation, timeout=install_timeout, today=today,
-                                      reach_probe=reach_probe)
+                                      reach_probe=reach_probe, resolve_probe=resolve_probe)
                 registration, installs = prepared["registration"], prepared["installs"]
             except cl.LocalError as exc:
                 return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=exc.exit_code,
@@ -638,7 +639,14 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         errors: list[dict[str, Any]] = []
         written = False
         handoff_summary = None
-        if exit_code == 2 and facts and facts.get("outcome_hint") == "workstation_dns_missing":
+        if exit_code == 2 and facts and facts.get("outcome_hint") == "workstation_dns_missing" and dns_mode == "external":
+            # PLATFORM_DNS_MODE=external: there is no workstation DNS step to run; the platform domain must be routed outside thepudding
+            errors.append(res.error_object("workstation_dns_unresolved", f"This workstation does not resolve auth.{domain} to "
+                                           f"{ci.dns_expected_address(platform_index)}, but the platform answers through its ingress.",
+                                           retryable=True, remedy_kind="operator", command=ci.dns_diagnosis(domain),
+                                           description=ci.dns_unresolved_description(domain, platform_index),
+                                           context={"workstation_steps": "dns: external", "check": f"auth.{domain}"}))
+        elif exit_code == 2 and facts and facts.get("outcome_hint") == "workstation_dns_missing":
             try:
                 dns_plan = workstation.dns_plan(cluster_env.load_env_file(str(cluster_env_path)))
             except ValueError:
@@ -870,6 +878,7 @@ def run_read(operation: str, manifest_arg: str, cluster_env_arg: str, fmt: str =
         environment = cluster_env.resolve_platform_environment(env)
         platform_index = cluster_env.resolve_platform_index(env)
         cluster_env.resolve_route_mode(env)
+        cluster_env.resolve_dns_mode(env)
     except cluster_env.EnvFileNotFoundError:
         return fail("cluster_env_invalid", "The cluster env file cannot be read.")
     except cluster_env.ValidationError as exc:

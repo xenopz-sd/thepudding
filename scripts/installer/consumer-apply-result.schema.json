@@ -432,7 +432,8 @@
             "path": {
               "enum": [
                 "helper",
-                "announced"
+                "announced",
+                "external"
               ]
             },
             "files": {
@@ -648,6 +649,7 @@
             "workstation_route_missing",
             "workstation_route_not_applied",
             "workstation_dns_missing",
+            "workstation_dns_unresolved",
             "workstation_route_unreachable",
             "platform_index_mismatch",
             "platform_index_unverified",

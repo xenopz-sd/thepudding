@@ -299,12 +299,14 @@ def test_the_release_job_and_the_installer_job_run_the_whole_installer_suite_wit
     ci = _ci()
     release = ci["release:export"]
     script = "\n".join(release["script"]) if isinstance(release["script"], list) else release["script"]
-    assert re.search(r"^\s*python -m pytest tests/installer\s*$", script, re.M), "the release job runs every installer test inside the export"
+    # the whole suite: no path below tests/installer, no -k/-m/--deselect; only the xdist worker count may be added
+    whole = r'^\s*-?\s*python -m pytest(?: -n "\$PYTEST_WORKERS")? tests/installer\s*$'
+    assert re.search(whole, script, re.M), "the release job runs every installer test inside the export"
     assert release["variables"]["THEPUDDING_REQUIRE_ANSIBLE"] == "1"
     installer = ci["pytest:installer"]
     assert installer["variables"]["THEPUDDING_REQUIRE_ANSIBLE"] == "1"
-    assert "python -m pytest tests/installer" in "\n".join(installer["script"])
-    assert "ansible-galaxy collection install -r ansible/requirements.yml" in "\n".join(release["script"])
+    assert any(re.search(whole, line) for line in installer["script"]), "the installer job runs every installer test"
+    assert 'python -m pip install "ansible==$ANSIBLE_PACKAGE_VERSION"' in "\n".join(release["script"])  # the collections, from PyPI
 def _git_repo(tmp_path):
     """A clone with a bare `origin`: main pushed, a tag v9.9.9 on it, and a branch commit not on main."""
     def git(cwd, *args):

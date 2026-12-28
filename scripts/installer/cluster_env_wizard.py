@@ -604,6 +604,21 @@ def main(argv: list[str] | None = None) -> int:
                                "external (a VPN or router routes it; apply adds none and checks the platform answers). Default: the "
                                "mode already in the file, else detected (external when the host is reached through a router or a "
                                "VPN tunnel).")
+    discover.add_argument("--dns-mode", choices=("managed", "external"), default=None,
+                          help="PLATFORM_DNS_MODE to write: managed (apply sets up this workstation's DNS for the platform domain "
+                               "after the one-time setup) or external (the domain is routed to the platform DNS through your VPN or "
+                               "router; no workstation DNS setup, apply checks that auth.<domain> resolves). Default: the mode already "
+                               "in the file, else external when the route mode is external and auth.<domain> already resolves, "
+                               "else managed.")
+    discover.add_argument("--admin-source-cidr", metavar="CIDR", default=None,
+                          help="ADMIN_SOURCE_CIDR to write: the IPv4 network that may reach the host gateway's management access "
+                               "(for example 192.0.2.7/32). Default: this workstation's own address toward the host, as a /32.")
+    discover.add_argument("--sdn-bridge", metavar="NAME", default=None,
+                          help="PLATFORM_SDN_BRIDGE to write: the host bridge the platform's SDN VLAN zone and gateway use (default "
+                               "vmbr0 when absent). Checked on the host with `ip -j link`.")
+    discover.add_argument("--egress-interface", metavar="NAME", default=None,
+                          help="PLATFORM_EGRESS_INTERFACE to write: the host interface through which guest traffic leaves, where the "
+                               "gateway masquerades it (default: the SDN bridge). Checked on the host with `ip -j link`.")
     discover.add_argument("--no-install-prerequisites", action="store_true",
                           help="Stop and print the install command instead of installing missing sudo / iputils-arping on the host "
                                "(iputils-arping replaces Debian's arping).")
@@ -622,6 +637,8 @@ def main(argv: list[str] | None = None) -> int:
             pd.discover(host=args.host, domain=args.domain, env_file=Path(args.env_file), ssh_key=args.ssh_key,
                         environment=args.environment, mode=args.mode, download=not args.no_template_download,
                         ssh_options=args.ssh_option, platform_index=args.platform_index, report=report, route_mode=args.route_mode,
+                        dns_mode=args.dns_mode, admin_cidr=args.admin_source_cidr, sdn_bridge=args.sdn_bridge,
+                        egress_interface=args.egress_interface,
                         install_prerequisites=not args.no_install_prerequisites)
         except (pd.DiscoverError, cluster_env.ValidationError) as exc:
             print(f"cluster_env_wizard: {exc}", file=sys.stderr)

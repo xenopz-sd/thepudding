@@ -120,6 +120,13 @@ sdn_gateway_enable_egress_nat: true
 # Defaults to the SDN zone bridge (`vmbr0` unless PLATFORM_SDN_BRIDGE is set).
 sdn_gateway_egress_interface: "{{ sdn_gateway_bridge }}"
 
+# Who enables net.ipv4.ip_forward on the host (PLATFORM_HOST_FORWARDING).
+#   managed  (default): this role sets it persistently (sysctl) and verifies it.
+#   external: the host's own unit enables it, after it loaded its own forward filter; this role writes no
+#             net.ipv4.ip_forward (a sysctl file would turn forwarding on before that filter) and only verifies it.
+# No other role writes net.ipv4.ip_forward, the teardown included.
+sdn_gateway_host_forwarding: managed
+
 # Destination supernet that is NEVER masqueraded — the whole platform address
 # space (every VLAN is 10.0.<vlan>.0/24 per NET-00, so 10.0.0.0/16 covers them
 # all). Traffic from a served VLAN to another 10.0.x.x segment is thus left

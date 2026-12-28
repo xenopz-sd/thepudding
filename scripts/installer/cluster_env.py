@@ -201,6 +201,14 @@ SCHEMA: tuple[LogicalVar, ...] = (
         "TF_VAR_sdn_gateway_egress_interface",
         False,
     ),
+    # PLATFORM_HOST_FORWARDING: managed (absent; the gateway enables net.ipv4.ip_forward) or external (the
+    # host's own unit enables it; the gateway only verifies it). Absent => NOT emitted, the role default is managed.
+    LogicalVar(
+        "Host forwarding",
+        "PLATFORM_HOST_FORWARDING",
+        "TF_VAR_sdn_gateway_host_forwarding",
+        False,
+    ),
     # --- Dev machine (platform-bootstrap) ---
     # Served VLAN ids: absent => NOT emitted; orchestrator defaults to 20. The
     # SSH identity file reuses the existing "SSH public key file" row above.
@@ -379,6 +387,10 @@ assert not _DATASTORE_SPEC.mandatory and _DATASTORE_SPEC.logical == "Datastore"
 INTERFACE_KEYS = {"TF_VAR_sdn_zone_bridge": "PLATFORM_SDN_BRIDGE", "TF_VAR_sdn_gateway_egress_interface": "PLATFORM_EGRESS_INTERFACE"}
 _IFNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,14}$")
 DEFAULT_SDN_BRIDGE = "vmbr0"
+# PLATFORM_HOST_FORWARDING (resolved name -> env key): managed (default) or external.
+HOST_FORWARDING_KEY = "PLATFORM_HOST_FORWARDING"
+HOST_FORWARDING_TFVAR = "TF_VAR_sdn_gateway_host_forwarding"
+HOST_FORWARDING_MODES = ("managed", "external")
 def validate(env: dict[str, str], *, allow_missing_token: bool = False) -> dict[str, str]:
     """Validate a parsed env dict and return the resolved canonical mapping.
 
@@ -393,12 +405,15 @@ def validate(env: dict[str, str], *, allow_missing_token: bool = False) -> dict[
     """
     resolved, missing, conflicts = resolve(env)
     invalid = [key for key in INTERFACE_KEYS if key in resolved and not _IFNAME_RE.match(resolved[key])]
+    bad_forwarding = HOST_FORWARDING_TFVAR in resolved and resolved[HOST_FORWARDING_TFVAR] not in HOST_FORWARDING_MODES
     if allow_missing_token:
         # The opt-in PVE-identity step mints the token in this run (quick-start-simplification, found live Q5): only it may be absent.
         missing = [m for m in missing if m != "API token"]
 
-    if missing or conflicts or invalid:
+    if missing or conflicts or invalid or bad_forwarding:
         parts: list[str] = []
+        if bad_forwarding:
+            parts.append(f"{HOST_FORWARDING_KEY} must be one of {', '.join(HOST_FORWARDING_MODES)}")
         if missing:
             names = ", ".join(sorted(missing))
             parts.append(f"missing or empty mandatory variable(s): {names}")
@@ -545,6 +560,24 @@ def resolve_route_mode(env: dict[str, str]) -> str:
         return "managed"
     if value not in ROUTE_MODES:
         raise ValidationError(f"{ROUTE_MODE_KEY} must be one of {', '.join(ROUTE_MODES)}")
+    return value
+
+
+DNS_MODE_KEY = "PLATFORM_DNS_MODE"
+DNS_MODES = ("managed", "external")
+
+
+def resolve_dns_mode(env: dict[str, str]) -> str:
+    """Return PLATFORM_DNS_MODE: ``managed`` (absent; apply sets up this workstation's DNS for the platform domain through the local
+    forwarder and a systemd-resolved drop-in, after the one-time workstation setup) or ``external`` (the platform domain is routed to
+    the platform DNS outside thepudding, through a VPN or a router: apply sets up no workstation DNS and checks that the platform
+    name resolves through the workstation's normal resolver). Any other value raises :class:`ValidationError` naming the key, never
+    the value."""
+    value = _present(env, DNS_MODE_KEY)
+    if value is None:
+        return "managed"
+    if value not in DNS_MODES:
+        raise ValidationError(f"{DNS_MODE_KEY} must be one of {', '.join(DNS_MODES)}")
     return value
 
 

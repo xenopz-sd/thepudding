@@ -132,6 +132,34 @@ def default_reach_probe(host: str, port: int, *, attempts: int = REACH_ATTEMPTS,
     return False, str(detail)[:120]
 
 
+DNS_UNRESOLVED_HINT = "route the platform domain to the platform DNS through your VPN or router"
+
+
+def dns_expected_address(platform_index: int) -> str:
+    """The address ``auth.<PLATFORM_DOMAIN>`` must resolve to: the platform's ingress (Traefik), ``10.<N>.20.12``."""
+    return f"10.{platform_index}.20.12"
+
+
+def dns_diagnosis(domain: str) -> str:
+    """Read-only commands that show how this workstation resolves the platform name (PLATFORM_DNS_MODE=external)."""
+    return f"getent ahostsv4 auth.{domain}; resolvectl query auth.{domain}"
+
+
+def dns_unresolved_description(domain: str, platform_index: int) -> str:
+    return (f"PLATFORM_DNS_MODE=external: {DNS_UNRESOLVED_HINT} (10.{platform_index}.20.25) so that auth.{domain} resolves to "
+            f"{dns_expected_address(platform_index)}, then run apply again. Diagnosis: the command.")[:300]
+
+
+def default_resolve_probe(name: str) -> list[str]:
+    """The IPv4 addresses the workstation's normal resolver gives ``name`` (``socket.getaddrinfo``; read-only). ``[]`` when it does
+    not resolve."""
+    import socket
+    try:
+        return sorted({info[4][0] for info in socket.getaddrinfo(name, None, family=socket.AF_INET, type=socket.SOCK_STREAM)})
+    except OSError:  # socket.gaierror is an OSError
+        return []
+
+
 def _argv(command: str) -> list[str]:
     parts = shlex.split(command)
     return [os.path.expanduser(parts[0]), *parts[1:]]
@@ -174,7 +202,7 @@ def workstation_preflight(workstation: Any, env: Mapping[str, str], *, dns_neede
                     "description": (f"{message.rstrip('.')}. Run the one-time workstation setup (it needs your sudo password, once), "
                                     "then run apply again. Nothing was installed.")[:300],
                     "context": {"step": "preflight", "workstation_steps": "route: announced", "vlan_id": "20"}})
-        if dns_needed:
+        if dns_needed and cluster_env.resolve_dns_mode(dict(env)) != "external":  # external: no workstation DNS step, no setup needed
             dns = workstation.dns_preflight(env)
             if dns["path"] == "announced":
                 domain = cluster_env.resolve_platform_domain(dict(env))
@@ -210,7 +238,8 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
              installer: Installer = default_installer,
              route_probe: Callable[[Mapping[str, str], int], tuple[bool, str]] = default_route_probe,
              workstation: Any = None, timeout: float = DEFAULT_INSTALL_TIMEOUT, today=None, log=None,
-             reach_probe: Callable[[str, int], tuple[bool, str]] = default_reach_probe) -> dict[str, Any]:
+             reach_probe: Callable[[str, int], tuple[bool, str]] = default_reach_probe,
+             resolve_probe: Callable[[str], list[str]] = default_resolve_probe) -> dict[str, Any]:
     log = log or sys.stderr
     graph = cc.load_graph()
     install_env = {k: v for k, v in environ.items() if k != "OPENBAO_ADMIN_TOKEN"}  # a stale export would shadow the file
@@ -395,13 +424,25 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
                     trigger[again] = node
 
     # --- 5. the workstation's DNS for this platform, once its SVC-10 serves it (workstation-networking R11 to R15) ---
-    if install_missing:
+    # PLATFORM_DNS_MODE=external: no workstation DNS files and no one-time setup; once SVC-10 answers, the platform name must resolve
+    # through the workstation's normal resolver (checked also without --install-missing, it changes nothing).
+    if install_missing or cluster_env.resolve_dns_mode(dict(env_now())) == "external":
         root_ca = (repo_root / ".pki" / "platform-root-ca.pem").exists()
         needed = cl.install_plan(effective, graph, environment=environment, present=set(), root_ca_present=root_ca)
         if "SVC-10" in needed and "SVC-10" in cl.present_nodes(graph, repo_root, foundation_present=True):
             env = env_now()
             dns = workstation.ensure_dns(env)
-            if dns["path"] == "announced":
+            if dns["path"] == "external":
+                domain = cluster_env.resolve_platform_domain(dict(env))
+                index = cluster_env.resolve_platform_index(dict(env))
+                name, expected = f"auth.{domain}", dns_expected_address(index)
+                got = resolve_probe(name)
+                if expected not in got:
+                    seen = ("resolves to " + ", ".join(got)[:60]) if got else "does not resolve"
+                    raise InstallStop("workstation_dns_unresolved", f"This workstation {seen}: {name} must resolve to {expected}.", 2,
+                                      installs=installs, command=dns_diagnosis(domain), retryable=True, workstation_steps="dns: external",
+                                      check=name, description=dns_unresolved_description(domain, index))
+            elif dns["path"] == "announced":
                 domain = cluster_env.resolve_platform_domain(dict(env))
                 raise InstallStop("workstation_dns_missing", f"This workstation does not resolve {domain} through the platform's DNS yet.",
                                   2, installs=installs, command=dns.get("command"), workstation_steps="dns",

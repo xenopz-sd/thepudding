@@ -139,6 +139,7 @@ tests/installer/test_local_mode_install.py
 tests/installer/test_local_mode_plan.py
 tests/installer/test_local_mode_registration.py
 tests/installer/test_route_mode_external.py
+tests/installer/test_dns_mode_external.py
 tests/installer/test_service_adopt.py
 tests/installer/test_adoption_preview.py
 tests/installer/test_manifest_location.py

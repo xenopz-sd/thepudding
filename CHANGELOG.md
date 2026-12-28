@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.24.0] — 2026-12-28
+This release lets the operator's own network do three jobs thepudding did on the workstation and the host: enabling host forwarding,
+resolving the platform domain, and choosing the admin address and the host bridges. The defaults are unchanged.
+
+**Not yet enforced: cross-project isolation.** As in v0.23.1: the isolation rules are written but the Proxmox VE firewall is not
+switched on, so they are not enforced. Do not rely on isolation between projects, and do not put customer data on a platform shared
+with other projects, until WS-C91 (`platform-firewall-enable`) is released.
+### Added
+- **`cluster_env_wizard.py --discover` takes `--admin-source-cidr CIDR`, `--sdn-bridge NAME` and `--egress-interface NAME`.** They write
+  `ADMIN_SOURCE_CIDR`, `PLATFORM_SDN_BRIDGE` and `PLATFORM_EGRESS_INTERFACE` instead of the discovered or absent defaults. The CIDR must be
+  an IPv4 network without host bits (not `0.0.0.0/0`; `admin_source_cidr_invalid`), an interface a valid name (`interface_name_invalid`);
+  each interface is checked on the host with `ip -j link` over the discovery SSH session and a missing one stops before anything is
+  written (`host_interface_missing`). The `--json` result reports `admin_source_cidr`, `sdn_bridge` and `egress_interface`.
+- **`PLATFORM_DNS_MODE`** in the cluster env file: `managed` (default, as before) or `external`. With `external` apply takes no
+  workstation DNS step (no dnsmasq forwarder file, no systemd-resolved drop-in, no `workstation_dns_missing` preflight) and the
+  one-time workstation setup is not needed for DNS. Once SVC-10 answers, apply resolves `auth.<PLATFORM_DOMAIN>` through the
+  workstation's normal resolver and stops with exit 2 and the new code `workstation_dns_unresolved` unless it gives the platform's
+  ingress `10.<N>.20.12`: "route the platform domain to the platform DNS through your VPN or router". `workstation.dns.path` can be
+  `external`. `cluster_env_wizard.py --discover` takes `--dns-mode managed|external` and proposes `external` when the route mode is
+  `external` and the name already resolves. Any other value is refused naming the key.
+- **`PLATFORM_HOST_FORWARDING`** in the cluster env file: `managed` (default, as before) or `external`. With `external` the host gateway
+  (`sdn_gateway_host_forwarding`) does not write `net.ipv4.ip_forward`, so an edge host whose own unit enables forwarding only after it
+  loaded its nftables forward-deny table is not bypassed by a sysctl file. The role still reads `/proc/sys/net/ipv4/ip_forward` and
+  stops with "forwarding is managed outside thepudding (PLATFORM_HOST_FORWARDING=external) and is off on this host; enable it there
+  first" when it is off. No other role, the teardown included, writes `net.ipv4.ip_forward`. Any other value is refused naming the key.
+### Changed
+- **CI installs the Ansible collections from the PyPI package `ansible`** (pinned, `ANSIBLE_PACKAGE_VERSION: "14.7.0"`), not from
+  galaxy.ansible.com, which was unavailable (HTTP 503). A guard test checks that the bundled collections meet every minimum of
+  `ansible/requirements.yml`. The developer setup still installs them from Galaxy; with Galaxy down, `pip install ansible==14.7.0` into
+  `~/venv/devinfra` gives the same collections.
+### Known issues and upgrade notes
+- No action is needed to upgrade: every new key and option is optional, and without them the platform behaves as in v0.23.1.
+- `PLATFORM_HOST_FORWARDING`, `PLATFORM_DNS_MODE` and the new wizard options were checked offline only; no live run used them yet.
+- Otherwise as in `[0.23.0]`.
+
 ## [0.23.1] — 2026-12-18
 The v0.23.0 release, published: everything in `[0.23.0]` below, plus the fix that made its tag pipeline fail, and two release
 safeguards. v0.23.0 itself was tagged but **not published**.

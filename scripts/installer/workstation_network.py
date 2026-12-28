@@ -61,6 +61,7 @@ __all__ = ["Platform", "platform_of", "Workstation", "default_run", "HELPER", "s
 HELPER = wh.INSTALL_PATH
 FORWARDER_UNIT = f"{wh.FORWARDER_UNIT}.service"
 EXTERNAL_MANUAL = "route {block} to the Proxmox host {host} through your VPN or router (PLATFORM_ROUTE_MODE=external)"  # the forwarder's own unit, installed by workstation_setup.py
+EXTERNAL_DNS_REASON = "PLATFORM_DNS_MODE=external: the platform domain is routed outside thepudding; apply sets up no workstation DNS"
 #: How long apply waits for NetworkManager to apply a route it was given (``nmcli device reapply`` returns before that).
 ROUTE_APPLY_TIMEOUT = 30.0
 REPO = Path(__file__).resolve().parents[2]
@@ -590,6 +591,8 @@ class Workstation:
     # DNS ----------------------------------------------------------------------------------------------------------------------------
     def dns_plan(self, env: Mapping[str, str]) -> dict[str, Any]:
         """Which path would set up this platform's DNS, read-only: ``helper`` or ``announced`` (with ``command`` or none)."""
+        if cluster_env.resolve_dns_mode(dict(env)) == "external":  # the platform domain is routed outside thepudding
+            return {"path": "external", "reason": EXTERNAL_DNS_REASON}
         platform = platform_of(env)
         resolv = self.etc / "resolv.conf"
         target = os.path.realpath(resolv) if resolv.exists() else ""
@@ -620,8 +623,10 @@ class Workstation:
         forwarder's files) plus whether the forwarder unit runs (``systemctl is-active``). ``path`` is ``announced`` when it cannot;
         ``command`` is the one-time setup, or None when systemd-resolved is not the resolver (the setup cannot fix that). An
         announced one is recorded as the DNS report, the same object :meth:`ensure_dns` records."""
-        platform = platform_of(env)
         plan = self.dns_plan(env)
+        if plan["path"] == "external":
+            return plan
+        platform = platform_of(env)
         if plan["path"] != "announced":
             rc, _ = self.run(["systemctl", "is-active", "--quiet", FORWARDER_UNIT])
             if rc == 0:
@@ -636,8 +641,12 @@ class Workstation:
         return plan
     def ensure_dns(self, env: Mapping[str, str]) -> dict[str, Any]:
         """This platform's two DNS files through the helper (R12, R13); the drop-in only after the forwarder answers."""
-        platform = platform_of(env)
         plan = self.dns_plan(env)
+        if plan["path"] == "external":  # no forwarder, no drop-in, no helper: nothing is written; apply checks the name resolves
+            report = {"path": "external", "files": [], "changed": False, "reason": plan["reason"], "forwarder": "missing"}
+            self._report["dns"] = report
+            return report
+        platform = platform_of(env)
         files = [str(p) for p in dns_files(platform, self.etc).values()]
         report: dict[str, Any] = {"path": plan["path"], "files": files, "changed": False, "reason": plan["reason"],
                                   "forwarder": "present" if plan.get("forwarder") else "missing"}

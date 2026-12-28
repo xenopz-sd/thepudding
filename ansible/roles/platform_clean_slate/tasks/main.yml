@@ -690,6 +690,11 @@
       - >-
         sdn_gateway_egress_interface={{ platform_cs_tfvars['TF_VAR_sdn_gateway_egress_interface']
         | default(platform_cs_tfvars['TF_VAR_sdn_zone_bridge'] | default('vmbr0', true), true) }}
+      # Same host-forwarding mode as the bring-up (the teardown writes no net.ipv4.ip_forward in either mode).
+      - --extra-vars
+      - >-
+        sdn_gateway_host_forwarding={{ platform_cs_tfvars['TF_VAR_sdn_gateway_host_forwarding']
+        | default('managed', true) }}
   args:
     chdir: "{{ platform_repo_root }}"
   register: platform_cs_gateway_teardown

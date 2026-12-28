@@ -5,7 +5,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 TEXT = (REPO / "AGENTS.md").read_text(encoding="utf-8")
-CI = (REPO / ".gitlab-ci.yml").read_text(encoding="utf-8")
+_CI_RAW = (REPO / ".gitlab-ci.yml").read_text(encoding="utf-8")
+#: The CI text with its pytest worker count resolved, as the job runs it (`-n "$PYTEST_WORKERS"` -> `-n 4`).
+CI = _CI_RAW.replace('"$PYTEST_WORKERS"', re.search(r'^\s*PYTEST_WORKERS:\s*"([^"]+)"', _CI_RAW, re.M).group(1))
 
 
 def commands() -> list[str]:

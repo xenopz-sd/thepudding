@@ -101,6 +101,8 @@
     platform_egress_interface: >-
       {{ platform_env['TF_VAR_sdn_gateway_egress_interface']
          | default(platform_env['TF_VAR_sdn_zone_bridge'] | default('vmbr0', true), true) }}
+    # PLATFORM_HOST_FORWARDING (absent: managed).
+    platform_host_forwarding: "{{ platform_env['TF_VAR_sdn_gateway_host_forwarding'] | default('managed', true) }}"
 
 # SECRET / credential-bearing resolved values — kept isolated behind this single
 # no_log task. platform_api_token is the resolved terraform@pve token (may be

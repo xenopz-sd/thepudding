@@ -163,6 +163,40 @@ def admin_source_cidr(route: list[Mapping[str, Any]]) -> str:
     return str(ipaddress.ip_network(f"{route[0]['prefsrc']}/32"))
 
 
+def validate_admin_cidr(value: str) -> str:
+    """``--admin-source-cidr``: an IPv4 network in CIDR form without host bits, not the whole address space. Returns it normalised."""
+    try:
+        net = ipaddress.ip_network(value.strip(), strict=True)
+    except ValueError:
+        net = None
+    if net is None or net.version != 4 or net.prefixlen == 0:
+        raise DiscoverError("--admin-source-cidr must be an IPv4 network in CIDR form without host bits, for example 192.0.2.7/32 "
+                            "(not 0.0.0.0/0).", code="admin_source_cidr_invalid")
+    return str(net)
+
+
+def validate_interface(option: str, value: str) -> str:
+    """``--sdn-bridge`` / ``--egress-interface``: a Linux interface name (a letter, then letters, digits, '.', '_' or '-', at most 15)."""
+    import cluster_env
+
+    if not cluster_env._IFNAME_RE.match(value):
+        raise DiscoverError(f"{option} is not a network interface name (a letter, then letters, digits, '.', '_' or '-', at most 15).",
+                            code="interface_name_invalid")
+    return value
+
+
+def check_host_interfaces(links: Any, wanted: Mapping[str, str], host: str) -> None:
+    """Stop with ``host_interface_missing`` for every wanted interface (option -> name) that ``ip -j link`` of the host does not list."""
+    names = sorted({str(link.get("ifname")) for link in (links if isinstance(links, list) else []) if isinstance(link, Mapping)
+                    and link.get("ifname")})
+    missing = {opt: name for opt, name in wanted.items() if name not in names}
+    if missing:
+        listed = ", ".join(f"{opt} {name}" for opt, name in missing.items())
+        raise DiscoverError(f"{host} has no network interface {listed}. The host has: {', '.join(names)[:200] or 'none listed'}.",
+                            code="host_interface_missing", context={opt: name for opt, name in missing.items()},
+                            command=f"ssh root@{host} 'ip -j link'")
+
+
 def _route_net(route: Mapping[str, Any]) -> ipaddress.IPv4Network | None:
     dst = str(route.get("dst") or "")
     if not dst or dst == "default":
@@ -199,11 +233,35 @@ def choose_route_mode(route: list[Mapping[str, Any]], host: str, sys_root: Path 
     return "managed", f"the Proxmox host {host} is on this workstation's LAN ({dev or 'its route'})"
 
 
-def _existing_route_mode(text: str) -> str | None:
+def _existing_key(text: str, key: str) -> str | None:
     for line in text.splitlines():
-        if "=" in line and not line.lstrip().startswith("#") and line.split("=", 1)[0].strip() == "PLATFORM_ROUTE_MODE":
+        if "=" in line and not line.lstrip().startswith("#") and line.split("=", 1)[0].strip() == key:
             return line.split("=", 1)[1].strip().strip('"').strip("'") or None
     return None
+
+
+def _existing_route_mode(text: str) -> str | None:
+    return _existing_key(text, "PLATFORM_ROUTE_MODE")
+
+
+def default_name_resolves(name: str) -> bool:
+    """Whether this workstation's normal resolver (``socket.getaddrinfo``) gives ``name`` an IPv4 address. Read-only."""
+    import socket
+    try:
+        return bool(socket.getaddrinfo(name, None, family=socket.AF_INET, type=socket.SOCK_STREAM))
+    except OSError:
+        return False
+
+
+def choose_dns_mode(route_mode: str, domain: str, resolves: Callable[[str], bool] = default_name_resolves) -> tuple[str, str]:
+    """PLATFORM_DNS_MODE proposal: ``external`` when the route mode is ``external`` and the platform name ``auth.<domain>`` already
+    resolves on this workstation (the domain is already routed to a platform DNS through the VPN or router that carries the route);
+    else ``managed``. Returns the mode and the reason."""
+    if route_mode != "external":
+        return "managed", "the route is managed by thepudding, so is the workstation DNS"
+    if resolves(f"auth.{domain}"):
+        return "external", f"auth.{domain} already resolves on this workstation (routed outside thepudding)"
+    return "managed", f"auth.{domain} does not resolve on this workstation yet"
 
 
 def choose_platform_index(routes: list[Mapping[str, Any]], host: str) -> tuple[int, str]:
@@ -449,7 +507,9 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
              ask_password: Callable[[str], str] | None = None, ssh_dir: Path | None = None, out=None,
              platform_index: int | None = None, resolver_root: Path = Path("/"), report: dict | None = None,
              install_prerequisites: bool = True, persistence: Callable[[Mapping[str, str]], dict] | None = None,
-             route_mode: str | None = None, sys_root: Path = Path("/")) -> dict[str, str]:
+             route_mode: str | None = None, sys_root: Path = Path("/"), dns_mode: str | None = None,
+             dns_resolves: Callable[[str], bool] = default_name_resolves, admin_cidr: str | None = None,
+             sdn_bridge: str | None = None, egress_interface: str | None = None) -> dict[str, str]:
     """Discover, write ``env_file`` (0600) and return the values written. Raises :class:`DiscoverError`.
 
     The platform index (platform-address-plan R13): ``platform_index`` wins, then a ``PLATFORM_INDEX`` already in ``env_file``, then the
@@ -458,6 +518,13 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
     The route mode (PLATFORM_ROUTE_MODE): ``route_mode`` wins, then one already in ``env_file``, then :func:`choose_route_mode` (the
     Proxmox host on this workstation's LAN: managed; through a router or a VPN tunnel: external). It is always written; ``report``
     gets ``route_mode`` and ``route_mode_reason``.
+    The DNS mode (PLATFORM_DNS_MODE): ``dns_mode`` wins, then one already in ``env_file``, then :func:`choose_dns_mode` (external when the
+    route mode is external and ``auth.<domain>`` already resolves here). It is always written; ``report`` gets ``dns_mode`` and
+    ``dns_mode_reason``.
+    Overrides: ``admin_cidr`` (ADMIN_SOURCE_CIDR, a validated IPv4 CIDR), ``sdn_bridge`` (PLATFORM_SDN_BRIDGE) and ``egress_interface``
+    (PLATFORM_EGRESS_INTERFACE) replace the discovered or absent values; each interface is checked on the host with ``ip -j link``
+    over the discovery SSH session (``host_interface_missing``). ``report`` gets ``admin_source_cidr`` (+ ``_reason``), ``sdn_bridge`` and
+    ``egress_interface`` (the given value, else one already in ``env_file``, else ``None``: the platform uses vmbr0).
 
     The host prerequisites (host-prerequisites-auto-install): missing ones are installed in the root-access step
     (:func:`install_prerequisites_on`) unless ``install_prerequisites`` is false, which stops with ``host_prerequisites_missing`` and
@@ -473,6 +540,10 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
     out = out or sys.stdout
     ask_password = ask_password or getpass.getpass
     cluster_env.resolve_platform_domain({"PLATFORM_DOMAIN": domain})  # fail early on a bad domain
+    if admin_cidr is not None:
+        admin_cidr = validate_admin_cidr(admin_cidr)
+    wanted_links = {opt: validate_interface(opt, name) for opt, name in (("--sdn-bridge", sdn_bridge), ("--egress-interface", egress_interface))
+                    if name is not None}
     if platform_index is not None:
         index = cluster_env.resolve_platform_index({"PLATFORM_INDEX": str(platform_index)})
         index_reason = "--platform-index"
@@ -494,6 +565,8 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
         print(f"The host does not accept the key {key} yet. It is installed once with the root password (not stored).", file=out)
         if not ssh.copy_id(ask_password(f"root password of {host}: ")) or not ssh.works():
             raise DiscoverError("The SSH key could not be installed.", command=f"ssh-copy-id -i {key} root@{host}")
+    if wanted_links:
+        check_host_interfaces(ssh.json("ip -j link"), wanted_links, host)
     # Still the root-access step: the host's prerequisites, before anything is read or written.
     rc, prerequisites = runner(ssh.base() + [PREREQUISITE_CHECK], None)
     missing = missing_prerequisites(prerequisites if rc == 0 else "")
@@ -523,7 +596,8 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
         template = f"{template_storage}:vztmpl/{name}"
     rc, route = runner(["ip", "-j", "route", "get", host], None)
     route_to_host = json.loads(route or "[]") if rc == 0 else []
-    cidr = admin_source_cidr(route_to_host)
+    cidr, cidr_reason = (admin_cidr, "--admin-source-cidr") if admin_cidr is not None else (
+        admin_source_cidr(route_to_host), "discovered: this workstation's address toward the host")
     if route_mode is not None:
         chosen_mode, mode_reason = cluster_env.resolve_route_mode({"PLATFORM_ROUTE_MODE": route_mode}), "--route-mode"
     else:
@@ -532,11 +606,23 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
             chosen_mode, mode_reason = cluster_env.resolve_route_mode({"PLATFORM_ROUTE_MODE": kept_mode}), f"kept from {env_file}"
         else:
             chosen_mode, mode_reason = choose_route_mode(route_to_host, host, sys_root)
+    if dns_mode is not None:
+        chosen_dns, dns_reason = cluster_env.resolve_dns_mode({"PLATFORM_DNS_MODE": dns_mode}), "--dns-mode"
+    else:
+        kept_dns = _existing_key(env_file.read_text(encoding="utf-8"), "PLATFORM_DNS_MODE") if env_file.exists() else None
+        if kept_dns is not None:
+            chosen_dns, dns_reason = cluster_env.resolve_dns_mode({"PLATFORM_DNS_MODE": kept_dns}), f"kept from {env_file}"
+        else:
+            chosen_dns, dns_reason = choose_dns_mode(chosen_mode, domain, dns_resolves)
     values = {"PROXMOX_ENDPOINT": f"https://{host}:8006", "PROXMOX_HOST_LAN_IP": host, "PROXMOX_NODE_NAME": node,
               "PROXMOX_DATASTORE_ID": datastore, "PROXMOX_TEMPLATE_STORAGE": template_storage, "PROXMOX_LXC_TEMPLATE": template,
               "PROXMOX_SSH_PUBLIC_KEY_FILE": key, "ADMIN_SOURCE_CIDR": cidr, "PLATFORM_DOMAIN": domain,
               "PLATFORM_ENVIRONMENT": environment, "REGISTRATION_MODE": mode, "PLATFORM_INDEX": str(index),
-              "PLATFORM_ROUTE_MODE": chosen_mode}
+              "PLATFORM_ROUTE_MODE": chosen_mode, "PLATFORM_DNS_MODE": chosen_dns}
+    if sdn_bridge is not None:
+        values["PLATFORM_SDN_BRIDGE"] = sdn_bridge
+    if egress_interface is not None:
+        values["PLATFORM_EGRESS_INTERFACE"] = egress_interface
     cluster_env.resolve_platform_environment(values)
     cluster_env.resolve_registration_mode(values)
     existing = env_file.read_text(encoding="utf-8") if env_file.exists() else ""
@@ -547,6 +633,9 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
     print(f"Route mode {chosen_mode} ({mode_reason})." + ("" if chosen_mode == "managed" else
           " Route the platform's block 10.<N>.0.0/16 to the Proxmox host through your VPN or router; apply adds no route and checks that "
           "the platform answers once its first guest is up."), file=out)
+    print(f"DNS mode {chosen_dns} ({dns_reason})." + ("" if chosen_dns == "managed" else
+          " Route the platform domain to the platform DNS through your VPN or router; apply sets up no workstation DNS and checks "
+          "that auth.<domain> resolves."), file=out)
     print(f"Wrote {env_file} (mode 0600). No API token yet: the first `apply --install-missing` creates it.", file=out)
     if persistence is None:
         import workstation_network
@@ -558,6 +647,10 @@ def discover(*, host: str, domain: str, env_file: Path, ssh_key: str | None = No
     if report is not None:
         report.update({"platform_index": index, "platform_index_reason": index_reason, "route_mode": chosen_mode,
                        "route_mode_reason": mode_reason,
+                       "dns_mode": chosen_dns, "dns_mode_reason": dns_reason,
+                       "admin_source_cidr": cidr, "admin_source_cidr_reason": cidr_reason,
+                       "sdn_bridge": values.get("PLATFORM_SDN_BRIDGE") or _existing_key(existing, "PLATFORM_SDN_BRIDGE"),
+                       "egress_interface": values.get("PLATFORM_EGRESS_INTERFACE") or _existing_key(existing, "PLATFORM_EGRESS_INTERFACE"),
                        "workstation": {"route_persistent": kept["persistent"], "reason": kept["reason"]}})
         if not kept["persistent"]:
             report["warnings"] = [*report.get("warnings", []), kept["warning"]]

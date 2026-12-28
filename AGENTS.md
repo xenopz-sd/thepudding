@@ -27,10 +27,10 @@ python3 -m venv ~/venv/devinfra
 Run the checks for what you changed before you open a merge request; all of them before a release.
 
 ```bash
-~/venv/devinfra/bin/python -m pytest tests/installer
-~/venv/devinfra/bin/python -m pytest infra/tests
-~/venv/devinfra/bin/python -m pytest ansible/inventory/tests
-~/venv/devinfra/bin/python -m pytest infra/platform-foundation/scripts/tests
+~/venv/devinfra/bin/python -m pytest -n 4 tests/installer
+~/venv/devinfra/bin/python -m pytest -n 4 infra/tests
+~/venv/devinfra/bin/python -m pytest -n 4 ansible/inventory/tests
+~/venv/devinfra/bin/python -m pytest -n 4 infra/platform-foundation/scripts/tests
 ~/venv/devinfra/bin/python -m yamllint ansible/roles ansible/playbooks
 terraform fmt -check -recursive infra/
 ```
@@ -40,6 +40,8 @@ terraform fmt -check -recursive infra/
   `test_no_pre_existing_test_fails`); the merge-request pipeline deselects them. Every other failure is real.
 - The public release carries the offline tests that do not depend on the maintainer's fixtures (the primary repository has the rest). Releases are
   built by an allowlist export (`scripts/release/`, primary repository only).
+- `-n 4` runs a suite on four processes (pytest-xdist, in `requirements.txt`), as CI does. A test that shares a resource across
+  processes must get its own copy per worker (example: the Terraform plugin cache in `infra/tests/conftest.py`).
 - Pass a timeout to long commands, and run one test file at a time when you investigate (`pytest <file> -x`).
 - After editing a section of `docs/AI-MANIFEST-AUTHORING.md` marked `<!-- skill:... -->`, or `examples/notes-app/`, regenerate the
   skill's references: `~/venv/devinfra/bin/python scripts/docs/skill_refs.py`. The tests fail until you do.

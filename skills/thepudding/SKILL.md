@@ -8,7 +8,7 @@ description: >-
 license: Apache-2.0
 compatibility: Linux workstation with Python 3, ssh and git, and a clone of The Pudding (PUDDING_HOME) with its virtualenv.
 metadata:
-  version: "0.23.1"
+  version: "0.24.0"
   source: https://github.com/xenopz-sd/thepudding
 ---
 
@@ -35,7 +35,9 @@ file, deploy, check.
    root on the host, once) and do not run it yourself.
    The workstation needs the one-time setup `sudo python3 $PUDDING_HOME/scripts/installer/workstation_setup.py install` (route
    helper and DNS forwarder; it needs the user's sudo password, once per workstation). Do not run it yourself: if the first apply
-   stops with `workstation_route_missing` or `workstation_dns_missing`, give the user that command.
+   stops with `workstation_route_missing` or `workstation_dns_missing`, give the user that command. It is not needed when the
+    cluster env file has `PLATFORM_DNS_MODE=external` (the platform domain is routed to the platform DNS through the user's VPN or
+    router; apply sets up no workstation DNS) and the route is external too (`PLATFORM_ROUTE_MODE=external`) or NetworkManager adds it.
 3. In every command below:
    - `<launcher>` is `~/venv/devinfra/bin/python $PUDDING_HOME/scripts/installer/consumer_apply.py`
    - `<validator>` is `~/venv/devinfra/bin/python $PUDDING_HOME/scripts/installer/consumer_manifest.py`
@@ -113,7 +115,7 @@ platform services the manifest needs.
 | Exit | What you do |
 |---|---|
 | 0 | Read the handoff (step 4). |
-| 2 | Read `errors[0].code`. `workstation_route_missing` or `workstation_dns_missing`: give the user `remedy.command`, the one-time workstation setup (it needs their sudo password, once per workstation; do not run it yourself), then run apply again; `workstation.route` says why. `workstation_route_unreachable` (the cluster env file has `PLATFORM_ROUTE_MODE=external`): the platform does not answer through the user's VPN or router; give the user `errors[0].remedy.description` and the diagnosis in `remedy.command`, do not change the route yourself, then run apply again. `workstation_route_not_applied`: NetworkManager did not apply the route in 30 s; run the read-only commands of `remedy.command`, report what they show, then run apply again. Apply never asks for a password. `manifest_source_conflict`: tell the user the clone's copy was edited; do not edit the clone. Otherwise fix the argument or report. |
+| 2 | Read `errors[0].code`. `workstation_route_missing` or `workstation_dns_missing`: give the user `remedy.command`, the one-time workstation setup (it needs their sudo password, once per workstation; do not run it yourself), then run apply again; `workstation.route` says why. `workstation_route_unreachable` (the cluster env file has `PLATFORM_ROUTE_MODE=external`): the platform does not answer through the user's VPN or router; give the user `errors[0].remedy.description` and the diagnosis in `remedy.command`, do not change the route yourself, then run apply again. `workstation_dns_unresolved` (the cluster env file has `PLATFORM_DNS_MODE=external`): `auth.<domain>` does not resolve to the platform's ingress through the user's normal resolver; give the user `errors[0].remedy.description` (route the platform domain to the platform DNS through their VPN or router) and the diagnosis in `remedy.command`, do not change their DNS yourself, then run apply again. `workstation_route_not_applied`: NetworkManager did not apply the route in 30 s; run the read-only commands of `remedy.command`, report what they show, then run apply again. Apply never asks for a password. `manifest_source_conflict`: tell the user the clone's copy was edited; do not edit the clone. Otherwise fix the argument or report. |
 | 4 | Local mode: run the same apply with `--install-missing`. GitLab mode: report the install commands to the user and wait. |
 | 5 | `retryable: true`: run `remedy.command`. Otherwise report `code` and `context`. |
 | 6 | Another apply runs: wait a minute, run the same command. |

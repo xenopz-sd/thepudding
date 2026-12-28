@@ -22,6 +22,7 @@
 
 # --- Test / property-based-testing runtime (NET-00 derivation layer, infra/tests) ---
 pytest>=8.0
+pytest-xdist>=3.6          # parallel test runs (`-n 4`); CI runs every pytest root with it
 hypothesis>=6.100          # property-based testing (project-constitution.md)
 PyYAML>=6.0                # projects.yaml parsing, test_state_and_registry.py
 jsonschema>=4.26           # Consumer_Manifest JSON Schema validation (manifest-v2-contract MC-SCH-07)

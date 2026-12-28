@@ -244,6 +244,7 @@
     platform_egress_interface: >-
       {{ consumer_tfvars['TF_VAR_sdn_gateway_egress_interface']
          | default(consumer_tfvars['TF_VAR_sdn_zone_bridge'] | default('vmbr0', true), true) }}
+    platform_host_forwarding: "{{ consumer_tfvars['TF_VAR_sdn_gateway_host_forwarding'] | default('managed', true) }}"
   when: consumer_network_slice_required | default(true) | bool
 - name: "Provisioning (gateway) | Record step gateway"
   ansible.builtin.include_role:

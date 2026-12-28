@@ -44,6 +44,13 @@ variables:
   # non-Ansible jobs. (CI-failure fix; see ci-offline-test-pipeline design §3.7.)
   ANSIBLE_ROLES_PATH: "$CI_PROJECT_DIR/ansible/roles"
   ANSIBLE_CONFIG: "$CI_PROJECT_DIR/ansible.cfg"
+  # pytest-xdist workers for every pytest call in this file (`-n $PYTEST_WORKERS`). A number or `auto` (one per CPU).
+  PYTEST_WORKERS: "4"
+  # The Ansible Galaxy collections of ansible/requirements.yml come from the PyPI package `ansible`, which bundles all four
+  # (community.docker, community.general, ansible.posix, community.crypto), pinned here. Not from galaxy.ansible.com: a Galaxy
+  # outage (HTTP 503, 2026-12-26) failed every job that needs them before any test ran. ansible 14.7.0 bundles versions that meet
+  # every minimum in ansible/requirements.yml; tests/installer/test_ci_collections_from_pypi.py checks that inside the jobs.
+  ANSIBLE_PACKAGE_VERSION: "14.7.0"
   # The two known-non-defect, BRANCH-CONTEXT meta-tests (design §3.3). They PASS
   # on an empty `main...HEAD` diff (i.e. on `main`), and FAIL BY CONSTRUCTION on
   # any non-documentation feature branch (the accessible-root-readme feature's own
@@ -106,11 +113,11 @@ pytest:infra:
     # `ansible-playbook` is on PATH in this image. Several infra/tests gate on
     # that binary and then RUN (not skip) — e.g. the openbao_install check-mode
     # idempotency test drives the real role, which references
-    # `community.docker.*`. Install the Galaxy collections so those ansible-gated
+    # `community.docker.*`. Install the collections (the `ansible` package) so those ansible-gated
     # tests run GREEN here exactly as they do on a developer machine, instead of
     # failing half-configured (ansible present, collections absent). Mirrors the
     # syntax:ansible job. (CI-failure fix; see design §3.7.)
-    - ansible-galaxy collection install -r ansible/requirements.yml
+    - python -m pip install "ansible==$ANSIBLE_PACKAGE_VERSION"
     # Install the PINNED Terraform binary so the `requires_terraform`-gated
     # infra/tests RUN (fmt/validate/plan-json) instead of SKIPPING. Without it
     # this image has no terraform, ~15 tests skip, and the
@@ -141,10 +148,10 @@ pytest:infra:
     - |
       if [ "${CI_PIPELINE_SOURCE:-}" = "merge_request_event" ]; then
         echo "merge-request pipeline → deselecting the two known branch-context meta-tests (design §3.3)"
-        python -m pytest infra/tests $INFRA_META_DESELECT
+        python -m pytest -n "$PYTEST_WORKERS" infra/tests $INFRA_META_DESELECT
       else
         echo "non-MR (e.g. main) pipeline → full infra/tests (meta-tests pass on empty main...HEAD diff)"
-        python -m pytest infra/tests
+        python -m pytest -n "$PYTEST_WORKERS" infra/tests
       fi
 
 pytest:installer:
@@ -159,19 +166,19 @@ pytest:installer:
     - python --version
     - python -m pip install --upgrade pip
     - python -m pip install -r requirements.txt
-    - ansible-galaxy collection install -r ansible/requirements.yml
+    - python -m pip install "ansible==$ANSIBLE_PACKAGE_VERSION"
   script:
-    - python -m pytest tests/installer
+    - python -m pytest -n "$PYTEST_WORKERS" tests/installer
 
 pytest:inventory:
   extends: .py-base
   script:
-    - python -m pytest ansible/inventory/tests
+    - python -m pytest -n "$PYTEST_WORKERS" ansible/inventory/tests
 
 pytest:foundation:
   extends: .py-base
   script:
-    - python -m pytest infra/platform-foundation/scripts/tests
+    - python -m pytest -n "$PYTEST_WORKERS" infra/platform-foundation/scripts/tests
 
 # =============================================================================
 # Lint / syntax / terraform jobs (FR-5). All blocking, all parallel.
@@ -187,10 +194,10 @@ lint:yaml:
 syntax:ansible:
   extends: .py-base
   script:
-    # Playbook parse-only check. Needs the Galaxy collections the playbooks
-    # reference (community.docker/general) so --syntax-check can resolve them.
-    - python -m pip install ansible-core
-    - ansible-galaxy collection install -r ansible/requirements.yml
+    # Playbook parse-only check. Needs the collections the playbooks reference
+    # (community.docker/general) so --syntax-check can resolve them: the `ansible`
+    # package (ansible-core plus the bundled collections, ANSIBLE_PACKAGE_VERSION).
+    - python -m pip install "ansible==$ANSIBLE_PACKAGE_VERSION"
     - |
       rc=0
       for pb in ansible/playbooks/*.yml; do
@@ -298,23 +305,24 @@ release:export:
     ANSIBLE_ROLES_PATH: "$CI_PROJECT_DIR/public-export/thepudding/ansible/roles"
     ANSIBLE_CONFIG: "$CI_PROJECT_DIR/public-export/thepudding/ansible.cfg"
   script:
-    - ansible-galaxy collection install -r ansible/requirements.yml
+    - python -m pip install "ansible==$ANSIBLE_PACKAGE_VERSION"
     - |
       if [ -n "${CI_COMMIT_TAG:-}" ]; then EXPORT_REF="$CI_COMMIT_TAG"; EXPORT_FLAGS=""; else EXPORT_REF="$CI_COMMIT_SHA"; EXPORT_FLAGS="--test-export"; fi
       echo "EXPORT_REF=$EXPORT_REF" > export.env
       python scripts/release/export_public.py --ref "$EXPORT_REF" $EXPORT_FLAGS --out public-export/thepudding > public-export-report.json || { cat public-export-report.json; exit 1; }
     - cat public-export-report.json
-    - python -m pytest tests/installer/test_release_export.py
+    - python -m pytest -n "$PYTEST_WORKERS" tests/installer/test_release_export.py
     - |
       set -eu
       cd public-export/thepudding
       . ../../export.env
       git init -q && git add -A && git -c user.email=release@invalid -c user.name=release commit -qm "public export of $EXPORT_REF"
       # The scope-guard meta-test compares a branch with main; the export has neither.
-      python -m pytest tests/installer
-      python -m pytest infra/tests --deselect infra/tests/test_accessible_root_readme_links.py::test_git_diff_scope_guard
-      python -m pytest ansible/inventory/tests
-      python -m pytest infra/platform-foundation/scripts/tests
+      python -m pytest -n "$PYTEST_WORKERS" tests/installer
+      python -m pytest -n "$PYTEST_WORKERS" infra/tests \
+        --deselect infra/tests/test_accessible_root_readme_links.py::test_git_diff_scope_guard
+      python -m pytest -n "$PYTEST_WORKERS" ansible/inventory/tests
+      python -m pytest -n "$PYTEST_WORKERS" infra/platform-foundation/scripts/tests
   artifacts:
     paths:
       - public-export/
