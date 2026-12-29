@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.1] — 2026-12-29
+A fix release: `status` works with `PLATFORM_ROUTE_MODE=external`.
+
+**Not yet enforced: cross-project isolation.** As in v0.25.0: do not rely on isolation between projects, and do not put customer data on a
+platform shared with other projects, until WS-C91 (`platform-firewall-enable`) is released.
+### Fixed
+- **`consumer_apply.py status` with `PLATFORM_ROUTE_MODE=external`** exited 9 `internal_error`: the status result failed its own schema
+  at `/workstation/route/path` (`external` was not allowed). The plan/status result schema now allows `external`, as the apply result
+  does, and a test keeps the `workstation.route.path` values of every result schema equal.
+### Known issues and upgrade notes
+- No action is needed to upgrade. Otherwise as in `[0.25.0]`.
+
 ## [0.25.0] — 2026-12-29
 This release makes `apply --install-missing` stop early, with a named cause and a remedy, for problems that used to surface late or
 unnamed: missing Ansible collections, a platform domain the public DNS answers, and an SSH agent that refuses to sign. It also lets a

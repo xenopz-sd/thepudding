@@ -8,7 +8,7 @@ description: >-
 license: Apache-2.0
 compatibility: Linux workstation with Python 3, ssh and git, and a clone of The Pudding (PUDDING_HOME) with its virtualenv.
 metadata:
-  version: "0.25.0"
+  version: "0.25.1"
   source: https://github.com/xenopz-sd/thepudding
 ---
 

@@ -457,8 +457,10 @@
               "enum": [
                 "nm",
                 "helper",
-                "announced"
-              ]
+                "announced",
+                "external"
+              ],
+              "description": "external: PLATFORM_ROUTE_MODE=external, the route is managed outside thepudding (same values as the apply result)"
             },
             "persistent": {
               "type": "boolean"
