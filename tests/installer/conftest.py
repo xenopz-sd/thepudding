@@ -67,3 +67,25 @@ def _no_workstation_changes(monkeypatch, tmp_path_factory):
     helper_root = tmp_path_factory.mktemp("workstation-root")  # never the developer's own /usr/local/libexec/thepudding/
     monkeypatch.setattr(workstation_network, "_helper_root", lambda: helper_root)
     monkeypatch.setattr(workstation_network, "query_a", lambda _server, _name, timeout=2.0: [])
+
+
+# fix-dns-external-routing-check: with PLATFORM_DNS_MODE=external the workstation preflight asks the developer's own resolver for the
+# SOA of the platform domain. The offline suite never queries a real resolver: a test that does not inject its own probe gets an
+# undecided answer (no stop). The probe itself is tested with crafted packets (test_dns_external_routing_check.py).
+@pytest.fixture(autouse=True)
+def _no_soa_query(monkeypatch):
+    import consumer_install
+
+    monkeypatch.setattr(consumer_install, "default_soa_probe",
+                        lambda _domain: {"state": "unknown", "owner": None, "reason": "offline test", "server": None})
+
+
+# fix-workstation-collections-preflight: apply --install-missing first checks the venv's Ansible collections with ansible-galaxy. The
+# offline suite does not depend on what the developer's or CI's venv has installed: a test that does not inject its own probe gets
+# "all present". The check itself is tested with injected listings (test_workstation_collections_preflight.py).
+@pytest.fixture(autouse=True)
+def _collections_present(monkeypatch):
+    import consumer_install
+
+    monkeypatch.setattr(consumer_install, "default_collections_probe",
+                        lambda _root: {"ok": True, "missing": [], "collections": "", "reason": "", "command": None})

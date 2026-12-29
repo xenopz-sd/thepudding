@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] — 2026-12-29
+This release makes `apply --install-missing` stop early, with a named cause and a remedy, for problems that used to surface late or
+unnamed: missing Ansible collections, a platform domain the public DNS answers, and an SSH agent that refuses to sign. It also lets a
+shared host be installed in stages, and makes `register` GitLab mode only.
+
+**Not yet enforced: cross-project isolation.** As in v0.24.0: the isolation rules are written but the Proxmox VE firewall is not
+switched on, so they are not enforced. Do not rely on isolation between projects, and do not put customer data on a platform shared
+with other projects, until WS-C91 (`platform-firewall-enable`) is released.
+### Added
+- **`apply --install-missing --stop-after <name>`** (local mode) installs in stages. `<name>` is `prerequisites` or a service of the
+  install order (`SVC-07`, `SVC-10`, `SVC-08`, `SVC-09`, `SVC-06`, `SVC-03`). Apply runs the installs in the usual order under the apply
+  lock up to and including `<name>` (with the re-runs its install asks for, such as SVC-07 after SVC-08), skips the registration, the
+  workstation DNS step (with `PLATFORM_DNS_MODE=external`, both DNS checks), the apply playbook and the handoff, and returns exit 0 with
+  the new outcome `stopped_after_install`, `stopped_after` and the installs. An unknown name, or the option without `--install-missing`
+  in local mode, is exit 2 `usage_error`. For a host shared with other automation: install a stage, check the host, run the next one.
+- **A workstation collections preflight** in `apply --install-missing` and in the `platform_preflight` role of
+  `platform-bootstrap.yml`. Before any host contact it reads `ansible/requirements.yml`, lists the collections with the same venv's
+  `ansible-galaxy collection list --format json` (the copy Ansible loads: the first on its search path), and when one is missing or
+  below its minimum stops with exit 2 and `workstation_collections_missing`. `context.collections` names them; `remedy.command` gives
+  both install paths: `ansible-galaxy collection install -r ansible/requirements.yml`, or, during a Galaxy outage,
+  `python -m ensurepip --upgrade` followed by `python -m pip install ansible==14.7.0`, both with the venv's own python.
+- **`workstation_dns_not_routed`** (exit 2): with `PLATFORM_DNS_MODE=external`, the workstation preflight of `apply --install-missing`
+  asks the workstation's normal resolver (the first `nameserver` of `/etc/resolv.conf`) for the SOA of `PLATFORM_DOMAIN` before any
+  install, when the run takes the DNS step. NXDOMAIN or an SOA whose owner is a parent zone means "the platform domain is answered by
+  the public DNS; route it to the platform DNS through your VPN or router": apply stops, nothing installed. The domain's own SOA
+  passes; an undecided answer (the platform DNS not installed yet, a timeout) does not stop. `plan` reports it as a warning.
+### Changed
+- **`consumer_apply.py register` in local mode** (`REGISTRATION_MODE=local` or absent) no longer reads the cluster or writes the
+  registry: it validates the manifest and exits 0 with `registration.registered_locally: false`, `mutated: false` and a message that
+  apply registers the slug in local mode. `register` is GitLab mode only; in local mode `apply` registers the slug as before. GitLab mode
+  is unchanged.
+- **The `workstation_dns_unresolved` check of `auth.<PLATFORM_DOMAIN>`** runs as soon as SVC-10 answers: right after its install, or
+  before the next install when it is installed already, not after the last install.
+- **A failed install that the SSH agent refused** is reported as such: `apply --install-missing` scans the install's output (it still
+  goes to stderr as before; it is never printed again or kept) for `agent refused operation` or `sign_and_send_pubkey: signing
+  failed`, and then sets `context.reason: ssh_agent_refused` instead of `install_failed`, with `remedy.description` "the SSH agent
+  refused to sign: unlock or approve it for the whole run, then run the same command". A timeout stays `install_timeout`.
+- **`docs/CONSUMER-APPLY-REFERENCE.md` and `cluster.env.example`** explain that external DNS means per-domain routing (the VPN client's
+  DNS setting, systemd-resolved routing domains, Windows NRPT), that a negative answer from the public DNS is final, and that a WireGuard
+  tunnel inside WSL2 does not change the resolver WSL uses.
+### Fixed
+- **The Galaxy-outage fallback in the v0.24.0 notes** said `pip install ansible==14.7.0` into `~/venv/devinfra`. A venv made without
+  pip (for example by `uv venv`) has no `pip`, so the command is `~/venv/devinfra/bin/python -m ensurepip --upgrade` first, then
+  `~/venv/devinfra/bin/python -m pip install ansible==14.7.0`. The `[0.24.0]` entry below now says so.
+### Known issues and upgrade notes
+- No action is needed to upgrade. A script that called `register` in local mode to pre-register a slug now registers nothing; `apply`
+  registers it, as it always did. A tool that matches only `outcome: succeeded` on exit 0 sees `stopped_after_install` only when it
+  passes `--stop-after`.
+- The new checks and `--stop-after` were checked offline only; no live run used them yet.
+- Otherwise as in `[0.24.0]`.
+
 ## [0.24.0] — 2026-12-28
 This release lets the operator's own network do three jobs thepudding did on the workstation and the host: enabling host forwarding,
 resolving the platform domain, and choosing the admin address and the host bridges. The defaults are unchanged.
@@ -35,8 +86,9 @@ with other projects, until WS-C91 (`platform-firewall-enable`) is released.
 ### Changed
 - **CI installs the Ansible collections from the PyPI package `ansible`** (pinned, `ANSIBLE_PACKAGE_VERSION: "14.7.0"`), not from
   galaxy.ansible.com, which was unavailable (HTTP 503). A guard test checks that the bundled collections meet every minimum of
-  `ansible/requirements.yml`. The developer setup still installs them from Galaxy; with Galaxy down, `pip install ansible==14.7.0` into
-  `~/venv/devinfra` gives the same collections.
+  `ansible/requirements.yml`. The developer setup still installs them from Galaxy; with Galaxy down,
+  `~/venv/devinfra/bin/python -m ensurepip --upgrade` and then `~/venv/devinfra/bin/python -m pip install ansible==14.7.0` give the
+  same collections (corrected after the release: the venv may have no `pip`).
 ### Known issues and upgrade notes
 - No action is needed to upgrade: every new key and option is optional, and without them the platform behaves as in v0.23.1.
 - `PLATFORM_HOST_FORWARDING`, `PLATFORM_DNS_MODE` and the new wizard options were checked offline only; no live run used them yet.

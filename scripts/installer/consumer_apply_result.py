@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 from jsonschema import Draft202012Validator
-__all__ = ["EXIT_OUTCOMES", "SCHEMA_PATH", "map_exit", "build_result", "render_text", "validate_result", "error_object", "retry_command",
+__all__ = ["EXIT_OUTCOMES", "EXTRA_OUTCOMES", "SCHEMA_PATH", "map_exit", "build_result", "render_text", "validate_result", "error_object", "retry_command",
            "register_command"]
 SCHEMA_PATH = Path(__file__).resolve().with_name("consumer-apply-result.schema.json")
 #: The exit codes and their stable machine names (AP-EXIT-01).
@@ -19,6 +19,9 @@ EXIT_OUTCOMES = {
     0: "succeeded", 1: "invalid_manifest", 2: "cannot_run", 3: "policy_denied", 4: "missing_platform_service", 5: "run_failed",
     6: "lock_held", 7: "slug_not_registered", 8: "platform_service_unreachable", 9: "internal_error", 10: "registration_pending",
 }
+#: Outcomes that share an exit code with the one EXIT_OUTCOMES names (outcome -> exit code). ``stopped_after_install``:
+#: ``apply --install-missing --stop-after <name>`` ran the installs up to <name> and skipped the apply playbook (exit 0, no handoff).
+EXTRA_OUTCOMES = {"stopped_after_install": 0}
 #: Exit codes after which no handoff is written or changed by this run (AP-EXIT-03).
 NO_HANDOFF = frozenset({1, 2, 3, 6, 7, 10})
 HINT_EXIT = {"slug_not_registered": 7, "ledger_rows_missing": 7, "missing_platform_service": 4, "platform_service_unreachable": 8,
@@ -80,7 +83,8 @@ def build_result(*, slug: str | None, environment: str | None, exit_code: int, v
                  action: str = "apply", registration: Mapping[str, Any] | None = None,
                  registration_mode: str | None = None, installs: list[dict[str, Any]] | None = None,
                  workstation_steps: list[dict[str, Any]] | None = None,
-                 adoption: Mapping[str, Any] | None = None, workstation: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                 adoption: Mapping[str, Any] | None = None, workstation: Mapping[str, Any] | None = None,
+                 outcome: str | None = None, stopped_after: str | None = None) -> dict[str, Any]:
     """The JSON result (AP-RES-02). ``result`` is the handoff's run summary verbatim, only when this run wrote the file.
 
     ``mutated`` is true when the playbook recorded a change (exit 0, 5, 9), and also, whatever the exit code, when the launcher ran an
@@ -94,7 +98,8 @@ def build_result(*, slug: str | None, environment: str | None, exit_code: int, v
         "slug": slug,
         "environment": environment,
         "exit_code": exit_code,
-        "outcome": EXIT_OUTCOMES[exit_code],
+        # An extra outcome only with its own exit code; otherwise the exit code's outcome.
+        "outcome": outcome if outcome is not None and EXTRA_OUTCOMES.get(outcome) == exit_code else EXIT_OUTCOMES[exit_code],
         "mutated": mutated,
         "validation": None if validation is None else {"valid": bool(validation.get("valid")), "errors": list(validation.get("errors") or []),
                                                         "warnings": list(validation.get("warnings") or [])},
@@ -112,6 +117,8 @@ def build_result(*, slug: str | None, environment: str | None, exit_code: int, v
         out["workstation"] = dict(workstation)
     if adoption:  # services of an earlier release: adopted after their health checks, or not (never reinstalled)
         out["adoption"] = dict(adoption)
+    if stopped_after is not None:  # --stop-after: the stop point the installs ran up to
+        out["stopped_after"] = stopped_after
     return out
 
 
@@ -146,10 +153,17 @@ def render_text(result: Mapping[str, Any]) -> str:
         counts = summary["counts"]
         lines.append("SECTIONS " + ", ".join(f"{k} {counts[k]}" for k in ("created", "reused", "pending", "failed")))
     reg = result.get("registration")
-    if reg:
+    if reg and reg.get("message"):  # register in local mode: nothing to register here (apply does it)
+        lines.append(f"REGISTRATION {reg['slug']}: {reg['message']}")
+    elif reg:
         lines.append(f"REGISTRATION {reg['slug']} VLAN {reg['vlan_id']}: " + ("merged" if reg.get("merged") else "merge request open")
                      + (f" {reg['merge_request']}" if reg.get("merge_request") else ""))
     if result["handoff"]["written"]:
         lines.append(f"HANDOFF {result['handoff']['path']}")
+    if result.get("stopped_after"):
+        for item in result.get("installs") or []:
+            lines.append(f"INSTALL {item['service']}: {item['outcome']}" + (f" (re-run after {item['rerun_after']})" if item.get("rerun_after") else ""))
+        lines.append(f"STOPPED after {result['stopped_after']}: the apply playbook did not run. Check the platform, then run apply "
+                     "--install-missing again (with a later --stop-after, or without it) to continue.")
     lines.append(f"OUTCOME: {result['outcome']} (exit {result['exit_code']})")
     return "\n".join(lines)

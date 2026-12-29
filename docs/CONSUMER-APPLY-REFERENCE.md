@@ -75,7 +75,7 @@ install platform services. Every result states it as `registration_mode`. The de
 
 | | `local` (one developer, one workstation) | `gitlab` (a team sharing the cluster) |
 |---|---|---|
-| A new slug | `apply` (and `register`) write the registry row, the host-index rows and the `_TEMPLATE/` copy into this clone, uncommitted. The VLAN id is above every id in the registry and every project VNet on the cluster. | `register` opens a merge request checked by `registry:gate`; apply exits 7 until it merges. |
+| A new slug | `apply` writes the registry row, the host-index rows and the `_TEMPLATE/` copy into this clone, uncommitted. The VLAN id is above every id in the registry and every project VNet on the cluster. `register` is GitLab mode only: here it validates the manifest, contacts nothing, changes nothing and exits 0 (`registration.registered_locally: false`, `mutated: false`, and a `registration.message` that apply registers the slug). | `register` opens a merge request checked by `registry:gate`; apply exits 7 until it merges. |
 | Missing host-index rows | `apply` adds them to the ledger. | exit 7 `ledger_rows_missing`; `register` opens a `ledger/<slug>` merge request. |
 | A missing platform service | `apply --install-missing` installs it (see below); without the flag exit 4, remedy `--install-missing`. | exit 4 with the install commands; `--install-missing` is refused (exit 2). |
 | A VLAN that holds another slug's guests | exit 2 `vlan_in_use` before anything is written (the clone's registry is behind the cluster). | not checked (the gate allocates against `main`). |
@@ -118,8 +118,20 @@ install platform services. Every result states it as `registration_mode`. The de
    SVC-07, SVC-09 and SVC-17/18 run again so they trust the new CA. Each command comes from the dependency graph; a dev stand-in
    flag is left out once the real service is installed (SVC-06 gets no edge stand-ins when SVC-09 is present).
 
+**Installing in stages: `--stop-after <name>`** (with `--install-missing`, local mode only). `<name>` is `prerequisites` or a
+service of the install order: `SVC-07`, `SVC-10`, `SVC-08`, `SVC-09`, `SVC-06`, `SVC-03`. Apply runs the installs of step 1 and step 4
+in the usual order, under the apply lock, up to and including `<name>`, with the re-runs an install of `<name>` asks for (after
+`SVC-08`: `SVC-07` again), and only those the manifest needs. Then it stops: no local registration (step 3), no workstation DNS step,
+no apply playbook and no handoff. The result has exit 0, `outcome: "stopped_after_install"`, `stopped_after: "<name>"`, the `installs`
+of this run and `handoff.written: false`; the text output lists each install, a `STOPPED after <name>` line and
+`OUTCOME: stopped_after_install (exit 0)`. Check the platform, then run apply again: with a later `--stop-after`, or without it to
+finish (installed services are skipped by their evidence, so staged runs install the same services in the same order as one run). A
+stop point that is already installed installs nothing and stops again (`mutated: false`). The workstation preflight checks only what
+the stages need (no DNS; no route for `prerequisites`). An install that fails is exit 5 as without the option. An unknown `<name>`,
+or `--stop-after` without `--install-missing` or in GitLab mode, is exit 2 `usage_error` before anything runs.
+
 Each install has a time limit (`--install-timeout`, default 2700 s); on expiry the install gets SIGTERM, never SIGKILL. A failed or
-timed-out install exits 5 with `context.reason: install_failed` or `install_timeout` and `context.service`; the apply playbook does not
+timed-out install exits 5 with `context.reason: install_failed` or `install_timeout` and `context.service`. A failed install whose output (read through a pipe, passed on to stderr as before, never kept or put in the result) contains `agent refused operation` or `sign_and_send_pubkey: signing failed` has `context.reason: ssh_agent_refused` instead, and `remedy.description` "the SSH agent refused to sign: unlock or approve it for the whole run, then run the same command" (an agent that is locked, or that asks for a confirmation per signature, refuses once nobody answers, and every later SSH of the run fails the same way); the apply playbook does not
 run, and the same command resumes (installed services are skipped by their evidence: the generated inventory in this clone, or the
 API token and VNet `p20` for the prerequisites). A command that holds a placeholder (`<address>` for SVC-09 in `acc` and `prod`) is
 never run: exit 4 with that command. The result lists every install in `installs` (`service`, `command`, `outcome`, `seconds`; a re-run of an installed service that
@@ -145,8 +157,26 @@ VPN or router routing in the description. The setup wizard writes the mode (`--r
 **DNS managed outside thepudding** (`PLATFORM_DNS_MODE=external` in the cluster env file; default `managed`). For a platform
 domain that your VPN or router already routes to the platform DNS (`10.<N>.20.25`): apply does not take the workstation DNS step (no
 dnsmasq forwarder file, no systemd-resolved drop-in, no helper call; `workstation.dns.path: external`, `files: []`), the preflight
-does not look for the helper, the forwarder or systemd-resolved, and the one-time workstation setup is not needed for DNS. Once SVC-10
-answers (installed by this run or found installed, with or without `--install-missing`), apply resolves `auth.<PLATFORM_DOMAIN>`
+does not look for the helper, the forwarder or systemd-resolved, and the one-time workstation setup is not needed for DNS.
+
+*External DNS means per-domain routing.* The workstation's resolver must send `PLATFORM_DOMAIN` (and every name below it) to the
+platform DNS and everything else to its usual servers: a WireGuard or other VPN client's DNS setting for the domain, a
+systemd-resolved routing domain (`resolvectl dns <link> 10.<N>.20.25` and `resolvectl domain <link> '~<PLATFORM_DOMAIN>'`, or the
+same in the VPN's NetworkManager profile), or on Windows an NRPT rule (`Add-DnsClientNrptRule -Namespace '.<PLATFORM_DOMAIN>'
+-NameServers 10.<N>.20.25`). Adding the platform DNS as a second DNS server does not work: **a negative answer from the public DNS is
+final**, and the resolver does not ask another server after an NXDOMAIN. **WSL2:** WSL resolves through the resolver Windows gives it
+(its generated `/etc/resolv.conf`, or DNS tunneling to Windows); a WireGuard tunnel started inside WSL2 routes the platform's addresses
+but does not change that resolver, so route the domain on Windows (NRPT, or the Windows VPN client's DNS setting) or in WSL's own
+resolver configuration.
+
+*Before any install*, when the run takes the DNS step (an `expose` or `sso` block), the workstation preflight asks the workstation's
+normal resolver (the first `nameserver` of `/etc/resolv.conf`) for the SOA of `PLATFORM_DOMAIN`. An NXDOMAIN, or an SOA whose owner
+is a parent zone of the domain, means the public DNS answers it: apply stops with exit 2 `workstation_dns_not_routed` ("the platform
+domain is answered by the public DNS; route it to the platform DNS through your VPN or router"), `context.check` the domain,
+`context.reason` the answer, read-only diagnosis commands as `remedy.command`, nothing installed. The domain's own SOA passes; an
+answer that cannot be decided (no nameserver, a timeout, SERVFAIL: the platform DNS may not be installed yet) does not stop. `plan`
+in local mode reports the same as a warning. Then, as soon as SVC-10 answers (right after its install, or before the next install
+when it is installed already; with or without `--install-missing`), apply resolves `auth.<PLATFORM_DOMAIN>`
 through the workstation's normal resolver (`socket.getaddrinfo`, IPv4) and, unless one answer is the platform's ingress `10.<N>.20.12`,
 stops with exit 2 `workstation_dns_unresolved` (retryable). The description says to route the platform domain to the platform DNS
 through your VPN or router; `remedy.command` holds read-only diagnosis commands (`getent ahostsv4`, `resolvectl query`) and
@@ -154,6 +184,8 @@ through your VPN or router; `remedy.command` holds read-only diagnosis commands 
 preflight's `workstation_dns_missing` (a run without `--install-missing`) into `workstation_dns_unresolved`. The setup wizard writes
 the mode (`--dns-mode managed|external`, else the one in the file, else `external` when the route mode is `external` and
 `auth.<PLATFORM_DOMAIN>` already resolves, else `managed`). Any other value stops with exit 2 `cluster_env_invalid`.
+
+**The workstation's Ansible collections.** First of all, before any host contact, `apply --install-missing` reads `ansible/requirements.yml` and lists the collections with `ansible-galaxy collection list --format json` of the venv apply runs from (the copy Ansible loads, the first on its search path). A collection that is missing or below its minimum stops the run with exit 2 `workstation_collections_missing`: `context.collections` names them (`community.docker (missing)`, `ansible.posix 1.4.0 < 1.5.0`), `context.step` is `preflight`, nothing is contacted or changed, and `remedy.command` gives both install paths in that venv: `ansible-galaxy collection install -r ansible/requirements.yml`, or, during a Galaxy outage, `python -m ensurepip --upgrade && python -m pip install ansible==<pinned>` (the PyPI package that bundles the collections, the version CI pins). `platform-bootstrap.yml` makes the same check in its preflight.
 
 **The workstation preflight.** Before it installs anything, `apply --install-missing` checks, read-only, the workstation steps it
 would stop on later: a missing route that neither NetworkManager nor the helper can add, and, when the run takes the DNS step (an
@@ -173,7 +205,7 @@ There is no `-e` flag, no environment override and no policy-path override on an
 | `apply` | Validates, locks, checks the registry and dependencies, converges every declared block, registers the `expose` route, delivers a ready workload guest, writes the handoff. | yes | yes |
 | `plan` | Validates, reads the current platform state, and lists what `apply` would create, update, remove or leave. Read-only. | no | no |
 | `status` | Reports per block `converged`, `drifted`, `absent`, `pending` or `unknown`. Read-only. Exits 0 whenever it produced a result. | no | no, except `--update-handoff` |
-| `register` | Registers a new slug: opens a merge request with the registry row, the derived host-index rows, the manifest and the `_TEMPLATE/` copy. Does not call Terraform, Proxmox, OpenBao or ZITADEL. | the checkout, after the merge | no |
+| `register` | **GitLab mode only** (in local mode it changes nothing and exits 0; apply registers the slug). Registers a new slug: opens a merge request with the registry row, the derived host-index rows, the manifest and the `_TEMPLATE/` copy. Does not call Terraform, Proxmox, OpenBao or ZITADEL. | the checkout, after the merge | no |
 | `refresh-credential` | Mints a new `secret_id` for the workload AppRole with a narrow refresh identity, and re-stages it. Does not read the admin token. | yes | rewrites three fields |
 | `deploy` | Copies the app's own Compose project to the ready workload guest, adds the platform's values in an override, starts it, waits for the health path and updates `expose`. See [`deploy`](#deploy). | the workload guest | `expose` only |
 
@@ -182,7 +214,7 @@ There is no `-e` flag, no environment override and no policy-path override on an
 # <launcher> is: ~/venv/devinfra/bin/python scripts/installer/consumer_apply.py
 <launcher> plan   --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json
 <launcher> apply  --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--lock-timeout 900] \
-                  [--install-missing [--install-timeout 2700]] [--no-prompt]   # --install-missing: local mode only
+                  [--install-missing [--install-timeout 2700] [--stop-after <name>]] [--no-prompt]   # --install-missing: local mode only
 <launcher> status --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> --format json [--update-handoff]
 <launcher> register --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file> [--wait 1800]
 <launcher> refresh-credential --manifest infra/projects/<slug>/consumer-manifest.yml --cluster-env <cluster-env-file>
@@ -223,9 +255,9 @@ Codes 0 to 3 keep the meaning they have in the validator. The `outcome` string i
 
 | Exit | `outcome` | Meaning | Mutation | Handoff written | Actions |
 |---|---|---|---|---|---|
-| 0 | `succeeded` | Every declared block is `created`, `reused` or `pending`. A `pending` section does not fail a run. | possibly | yes (`apply`) | all, `deploy` |
+| 0 | `succeeded` | Every declared block is `created`, `reused` or `pending`. A `pending` section does not fail a run. The same exit code has the outcome `stopped_after_install` when `apply --install-missing --stop-after <name>` ran the installs up to `<name>` and skipped the playbook (no handoff). | possibly | yes (`apply`) | all, `deploy` |
 | 1 | `invalid_manifest` | At least one non-policy validation error. | no | no | all |
-| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `workstation_route_unreachable` (PLATFORM_ROUTE_MODE=external: `10.<N>.20.10:22` does not answer; route the platform's block through the VPN or router), `workstation_route_not_applied` (NetworkManager did not apply the route within 30 s), `workstation_dns_unresolved` (PLATFORM_DNS_MODE=external: `auth.<domain>` does not resolve to `10.<N>.20.12` through the workstation's normal resolver; route the platform domain to the platform DNS through your VPN or router), `platform_domain_missing`, `platform_index_mismatch` (the installed platform's shared-services subnet is not `10.<N>.20.0/24` for the cluster env file's `PLATFORM_INDEX`: set the index the platform was installed with; changing it is a reinstall), `slug_path_mismatch`, `manifest_source_conflict`, `manifest_path_unsupported`, `policy_unavailable`, an unknown environment name. Local mode: `vlan_in_use`, `registry_unreadable` (the clone's `projects.yaml` or `host-indices.yaml` cannot be read as the registry; nothing is written), `workstation_route_missing`, `workstation_dns_missing` (`auth.<domain>` does not resolve, or resolves elsewhere, on this workstation while ZITADEL answers through the platform's ingress; the remedy is the platform's DNS step, `context.workstation_steps` is `dns`). `deploy`: its preconditions (see [`deploy`](#deploy)). | no | no | all, `deploy` |
+| 2 | `cannot_run` | The run could not start: unreadable manifest, bad arguments, cluster env file missing or invalid, `workstation_route_unreachable` (PLATFORM_ROUTE_MODE=external: `10.<N>.20.10:22` does not answer; route the platform's block through the VPN or router), `workstation_route_not_applied` (NetworkManager did not apply the route within 30 s), `workstation_collections_missing` (`--install-missing`: an Ansible collection of `ansible/requirements.yml` is missing or too old in the venv; `remedy.command` installs them from Galaxy or, during an outage, from PyPI), `workstation_dns_not_routed` (PLATFORM_DNS_MODE=external, before any install: the workstation's resolver answers the platform domain from the public DNS, NXDOMAIN or a parent zone's SOA; route the domain to the platform DNS through your VPN or router), `workstation_dns_unresolved` (PLATFORM_DNS_MODE=external: `auth.<domain>` does not resolve to `10.<N>.20.12` through the workstation's normal resolver; route the platform domain to the platform DNS through your VPN or router), `platform_domain_missing`, `platform_index_mismatch` (the installed platform's shared-services subnet is not `10.<N>.20.0/24` for the cluster env file's `PLATFORM_INDEX`: set the index the platform was installed with; changing it is a reinstall), `slug_path_mismatch`, `manifest_source_conflict`, `manifest_path_unsupported`, `policy_unavailable`, an unknown environment name. Local mode: `vlan_in_use`, `registry_unreadable` (the clone's `projects.yaml` or `host-indices.yaml` cannot be read as the registry; nothing is written), `workstation_route_missing`, `workstation_dns_missing` (`auth.<domain>` does not resolve, or resolves elsewhere, on this workstation while ZITADEL answers through the platform's ingress; the remedy is the platform's DNS step, `context.workstation_steps` is `dns`). `deploy`: its preconditions (see [`deploy`](#deploy)). | no | no | all, `deploy` |
 | 3 | `policy_denied` | Every validation error is policy-class, or a `register` request is denied by the registration gate. | no | no | all |
 | 4 | `missing_platform_service` | A platform service in the closure is not installed. | no | **yes** | `apply`, `plan` |
 | 5 | `run_failed` | A step failed after mutation could have started. `result.status` is `partial` or `failed`. A host lost over SSH ends the play without its rescue: then there is no new handoff and the error carries `context.reason: host_unreachable`. A failed `--install-missing` install: `context.reason: install_failed` or `install_timeout`. | possibly | **yes** | `apply`, `refresh-credential`, `deploy` |

@@ -236,15 +236,6 @@ def _closure_from(facts: Mapping[str, Any] | None, exit_code: int) -> dict[str, 
     return {"required": [e["service"] for e in listed], "missing": listed if exit_code == 4 else [], "unreachable": listed if exit_code == 8 else []}
 
 
-def _register_locally(repo_root: Path, effective: Mapping[str, Any], env: Mapping[str, str], proxmox, today) -> dict[str, Any]:
-    """Local mode: read the cluster, decide, write (consumer_local). Returns the result's ``registration`` object."""
-    cluster = cl.read_cluster(proxmox(env))
-    plan = cl.plan_registration(repo_root, effective, cluster, today=today)
-    registration = cl.apply_registration(repo_root, plan)
-    registration["paths"] = list(cl.paths_written(plan))
-    return registration
-
-
 def _local_error(exc: "cl.LocalError", slug: str, register_cmd: str, retry: str, repo_root: Path) -> dict[str, Any]:
     if exc.code == "slug_not_registered":
         return _not_registered_error(slug, register_cmd, repo_root)
@@ -387,11 +378,18 @@ def _not_registered_error(slug: str, register_cmd: str, repo_root: Path) -> dict
                             description="Register the slug, wait for the merge, then run apply again.")
 
 
+#: register in local mode (REGISTRATION_MODE=local or absent): nothing to do, apply registers the slug in the working tree.
+LOCAL_REGISTER_MESSAGE = ("register is for GitLab mode only. In local mode apply registers the slug in this clone's working tree; "
+                          "nothing was changed. Run apply.")
+
+
 def run_register(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", wait: float = 0, lock_timeout: float = DEFAULT_LOCK_TIMEOUT, *,
                  out=None, gitlab: "creg.GitLab | None" = None, state_dir: Path = STATE_DIR, repo_root: Path = REPO_ROOT,
                  environ: Mapping[str, str] | None = None, today=None, sleep=time.sleep, clock=time.monotonic,
-                 update_checkout=None, proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead) -> int:
-    """``register`` (AP-REG-01 to AP-REG-09). Contacts GitLab only. Takes the lock only for the final checkout update."""
+                 update_checkout=None) -> int:
+    """``register`` (AP-REG-01 to AP-REG-09). GitLab mode: contacts GitLab only, and takes the lock only for the final checkout update.
+    Local mode: validates the manifest and exits 0 without contacting the platform or writing anything (``registered_locally: false``,
+    ``mutated: false``); apply registers the slug there."""
     mode: str | None = None
     out = out or sys.stdout
     environ = dict(os.environ if environ is None else environ)
@@ -421,23 +419,9 @@ def run_register(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", wai
     except mloc.LocationError as exc:
         return finish(2, slug=slug, env=environment, validation=validation,
                       errors=[res.error_object(exc.code, str(exc), retryable=False, context=exc.context)])
-    if mode == "local":  # consumer-local-mode LM-REG-06: the same local registration as apply, under the lock
-        lock = lock_mod.ApplyLock(state_dir, slug, "register")
-        try:
-            lock.acquire(lock_timeout)
-        except lock_mod.LockError as exc:
-            return finish(6, slug=slug, env=environment, validation=validation,
-                          errors=[res.error_object(exc.code, "Another apply holds the lock.", retryable=True, remedy_kind="retry",
-                                                   description="Wait for the other run to finish, then run this command again.",
-                                                   context=exc.context)])
-        try:
-            registration = _register_locally(repo_root, effective, env, proxmox, today)
-        except cl.LocalError as exc:
-            return finish(exc.exit_code, slug=slug, env=environment, validation=validation,
-                          errors=[_local_error(exc, slug, where.register(), where.register(), repo_root)])
-        finally:
-            lock.release()
-        return finish(0, slug=slug, env=environment, validation=validation, registration=registration)
+    if mode == "local":  # fix-register-local-noop: register is GitLab mode only; in local mode apply registers the slug itself
+        return finish(0, slug=slug, env=environment, validation=validation,
+                      registration={"slug": slug, "registered_locally": False, "message": LOCAL_REGISTER_MESSAGE})
     try:
         policy = consumer_policy.load_policy(repo_root / "infra/platform-foundation/consumer-policy.yaml")
         gl = gitlab or creg.GitLab(environ)
@@ -487,7 +471,10 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
               proxmox: Callable[[Mapping[str, str]], Any] = pr.ProxmoxRead, today=None, install_missing: bool = False,
               install_timeout: float = ci.DEFAULT_INSTALL_TIMEOUT, installer: Any = ci.default_installer, route_probe: Any = ci.default_route_probe,
               workstation: Any = None, no_prompt: bool = False, adopt_run: Callable[..., Any] | None = None,
-              reach_probe: Any = ci.default_reach_probe, resolve_probe: Any = ci.default_resolve_probe) -> int:
+              reach_probe: Any = ci.default_reach_probe, resolve_probe: Any = ci.default_resolve_probe,
+              stop_after: str | None = None,
+              collections_probe: Any = None,
+              soa_probe: Any = None) -> int:
     """The whole ``apply`` action. Returns the process exit code. Every collaborator is injectable for the offline tests.
 
     Apply never asks for a password (fix-launcher-no-sudo-prompt; workstation-networking AC-6): the workstation's route and SSH pin go
@@ -522,6 +509,20 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
         return _cannot_run(code, text.splitlines()[0][:200] if code == "platform_domain_invalid" else "The cluster env file is not valid.", fmt, out)
     if platform_index not in SUPPORTED_PLATFORM_INDEXES:
         return _cannot_run("cluster_env_invalid", "This PLATFORM_INDEX is not supported by this release: the infrastructure cannot build its addresses.", fmt, out, mode=mode)
+    if stop_after is not None:  # --stop-after <name>: local mode and --install-missing only, a known stop point; before anything runs
+        if stop_after not in ci.STOP_POINTS:
+            return _cannot_run("usage_error", f"--stop-after must be one of {', '.join(ci.STOP_POINTS)}.", fmt, out, mode=mode)
+        if not install_missing or mode != "local":
+            return _cannot_run("usage_error", "--stop-after needs --install-missing in local mode.", fmt, out, mode=mode)
+    # --- apply --install-missing: the workstation's Ansible collections, before any host contact (fix-workstation-collections-preflight) ---
+    if install_missing and mode == "local":
+        problem = ci.collections_preflight(repo_root, collections_probe)
+        if problem is not None:
+            error = res.error_object(problem["code"], problem["message"], retryable=False, remedy_kind="operator",
+                                     command=problem["command"], description=problem["description"], context=problem["context"])
+            return _finish(res.build_result(registration_mode=mode, slug=None, environment=environment, exit_code=2, validation=None,
+                                            facts=None, handoff_path=None, handoff_written=False, handoff_result=None, errors=[error]),
+                           fmt, out)
     check = index_check(env, proxmox, platform_index)
     if check is not None:
         if check["state"] == "mismatch":
@@ -594,8 +595,14 @@ def run_apply(manifest_arg: str, cluster_env_arg: str, fmt: str = "text", lock_t
                                       cluster_env_rel=cluster_env_rel, environment=environment, install_missing=install_missing, retry=retry,
                                       environ=environ, pass_fds=[lock.fileno()], proxmox=proxmox, installer=installer,
                                       route_probe=route_probe, workstation=workstation, timeout=install_timeout, today=today,
-                                      reach_probe=reach_probe, resolve_probe=resolve_probe)
+                                      reach_probe=reach_probe, resolve_probe=resolve_probe, stop_after=stop_after, soa_probe=soa_probe)
                 registration, installs = prepared["registration"], prepared["installs"]
+                if prepared.get("stopped_after"):  # --stop-after: the installs up to the stop point ran; no playbook, no handoff
+                    return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=0,
+                                                    validation=validation, facts=None, handoff_path=None, handoff_written=False,
+                                                    handoff_result=None, errors=[], installs=installs, outcome="stopped_after_install",
+                                                    stopped_after=prepared["stopped_after"], adoption=adoption.get("report"),
+                                                    workstation=workstation.report()), fmt, out)
             except cl.LocalError as exc:
                 return _finish(res.build_result(registration_mode=mode, slug=slug, environment=environment, exit_code=exc.exit_code,
                                                 validation=validation, facts=None, handoff_path=None, handoff_written=False,
@@ -1148,6 +1155,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wait", type=float, default=0, help="register only: seconds to wait for the merge.")
     parser.add_argument("--install-missing", action="store_true",
                         help="apply (local mode): install the platform services the manifest needs first, the prerequisites included.")
+    parser.add_argument("--stop-after", metavar="NAME", default=None,
+                        help="apply --install-missing, local mode: install in the usual order up to and including NAME "
+                             f"({', '.join(ci.STOP_POINTS)}), then stop without the apply playbook (outcome stopped_after_install).")
     parser.add_argument("--install-timeout", type=float, default=ci.DEFAULT_INSTALL_TIMEOUT, help="apply: seconds per install (default 2700).")
     parser.add_argument("--no-prompt", action="store_true",
                         help="apply: accepted for compatibility and changes nothing, as PUDDING_NONINTERACTIVE=1: apply never asks for a password.")
@@ -1181,8 +1191,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_prompt and args.action != "apply":
         print("--no-prompt is an apply option", file=sys.stderr)
         return 2
+    if args.stop_after is not None and args.action != "apply":
+        print("--stop-after is an apply option", file=sys.stderr)
+        return 2
     return run_apply(args.manifest, args.cluster_env, args.format, args.lock_timeout, install_missing=args.install_missing,
-                     install_timeout=args.install_timeout, no_prompt=args.no_prompt)
+                     install_timeout=args.install_timeout, no_prompt=args.no_prompt, stop_after=args.stop_after)
 
 
 if __name__ == "__main__":

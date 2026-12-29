@@ -122,6 +122,7 @@ def vocabulary() -> set[str]:
 
 #: Names in the skill that are not schema words: the result of apply's exit codes and the handoff's notes, both checked elsewhere.
 NOT_SCHEMA = {"workstation_route_missing", "vlan_in_use", "ledger_rows_missing", "install_failed", "install_timeout", "host_unreachable",
+              "ssh_agent_refused",
               "consume_via_rendered_secret_file", "credential_refresh_unavailable", "registration_mode", "not_verified",
               "env_file",  # a Compose key the deploy override sets
               "conflicts_with",  # a policy error's context key (consumer_policy.py)

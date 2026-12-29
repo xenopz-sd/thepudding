@@ -22,6 +22,10 @@ platform_cluster_env_helper: scripts/installer/cluster_env.py
 # devinfra venv binaries the orchestrator + its child runs invoke by absolute
 # path must exist — their absence is a named, fail-fast preflight error (Req
 # 4.2 precondition tooling; dev-workflow.md Python Environment Invocation).
+# The workstation collection check (fix-workstation-collections-preflight): the shared helper and the
+# requirements it reads, relative to platform_repo_root. The venv is platform_venv_python's (its ansible-galaxy).
+platform_collections_check_helper: scripts/installer/collections_check.py
+platform_collections_requirements: ansible/requirements.yml
 platform_required_venv_binaries:
   - "{{ ansible_env.HOME }}/venv/devinfra/bin/python"
   - "{{ ansible_env.HOME }}/venv/devinfra/bin/ansible-playbook"

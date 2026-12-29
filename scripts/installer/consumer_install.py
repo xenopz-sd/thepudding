@@ -46,6 +46,14 @@ import workstation_network as wn
 
 __all__ = ["InstallStop", "prepare", "default_installer", "default_route_probe", "DEFAULT_INSTALL_TIMEOUT"]
 DEFAULT_INSTALL_TIMEOUT = 45 * 60.0
+#: ``apply --install-missing --stop-after <name>``: the stop points, in install order (``prerequisites`` is the platform foundation).
+STOP_POINTS = ("prerequisites", "SVC-07", "SVC-10", "SVC-08", "SVC-09", "SVC-06", "SVC-03")
+
+
+def stop_rank(node: str) -> int:
+    """The position of an install in :data:`STOP_POINTS` (the foundation is ``prerequisites``); anything else comes after them all."""
+    name = "prerequisites" if node == cl.FOUNDATION else node
+    return STOP_POINTS.index(name) if name in STOP_POINTS else len(STOP_POINTS)
 
 
 def platform_range(platform_index: int) -> str:
@@ -58,8 +66,30 @@ def route_remedy(vlan: int, lan: str, overlap: bool, platform_index: int) -> str
     target = route_check.derivation.subnet_cidr(vlan, platform_index) if overlap else platform_range(platform_index)
     return f"sudo ip route add {target} via {lan}"
 
-# installer(argv, env, pass_fds, cwd, timeout, interactive) -> (return code or None, timed_out)
-Installer = Callable[[Sequence[str], Mapping[str, str], Sequence[int], Path, float, bool], tuple[int | None, bool]]
+# installer(argv, env, pass_fds, cwd, timeout, interactive) -> (return code or None, timed_out[, findings])
+# ``findings``, optional: the names of the OUTPUT_MARKERS the install's output contained (never the output itself).
+Installer = Callable[[Sequence[str], Mapping[str, str], Sequence[int], Path, float, bool], tuple[Any, ...]]
+
+#: What a failed install's output is scanned for (fix-install-ssh-agent-refused): finding name -> the phrases, compared lower-case.
+#: An SSH agent that asks for a confirmation or is locked refuses to sign once it times out, and every later SSH of the run fails.
+OUTPUT_MARKERS = {"ssh_agent_refused": ("agent refused operation", "sign_and_send_pubkey: signing failed")}
+SSH_AGENT_REFUSED_HINT = "the SSH agent refused to sign: unlock or approve it for the whole run, then run the same command"
+
+
+def scan_line(line: bytes | str, found: set[str]) -> None:
+    """Add to ``found`` every marker whose phrase is in ``line``. The line itself is not kept."""
+    text = (line.decode("utf-8", "replace") if isinstance(line, bytes) else line).lower()
+    for name, phrases in OUTPUT_MARKERS.items():
+        if name not in found and any(phrase in text for phrase in phrases):
+            found.add(name)
+
+
+def _passthrough(line: bytes) -> None:
+    """The install's output goes to stderr as before (stdout carries only the result)."""
+    try:
+        os.write(sys.stderr.fileno(), line)
+    except (AttributeError, OSError, ValueError):  # a replaced sys.stderr (tests)
+        sys.stderr.write(line.decode("utf-8", "replace"))
 
 
 class InstallStop(Exception):
@@ -74,14 +104,42 @@ class InstallStop(Exception):
 
 
 def default_installer(argv: Sequence[str], env: Mapping[str, str], pass_fds: Sequence[int], cwd: Path, timeout: float,
-                      interactive: bool) -> tuple[int | None, bool]:
+                      interactive: bool) -> tuple[Any, ...]:
     """Run one install playbook. Its output goes to stderr (stdout carries only the result). ``interactive`` keeps the terminal so
     Ansible can ask for the sudo password once; otherwise the playbook runs in its own process group with stdin from ``/dev/null``, so
-    nothing it might ask (a password, a host key, a passphrase) can block (fix-launcher-no-sudo-prompt R4)."""
-    proc = subprocess.Popen(list(argv), env=dict(env), cwd=cwd, pass_fds=tuple(pass_fds), start_new_session=not interactive,  # noqa: S603
-                            stdout=sys.stderr.fileno(), **({} if interactive else {"stdin": subprocess.DEVNULL}))
+    nothing it might ask (a password, a host key, a passphrase) can block (fix-launcher-no-sudo-prompt R4).
+
+    Non-interactive, the output (stdout and stderr) is read through a pipe, passed on to stderr line by line as before, and scanned for
+    :data:`OUTPUT_MARKERS` (fix-install-ssh-agent-refused). Nothing of it is kept: the return value is ``(rc, timed_out)``, or
+    ``(rc, timed_out, findings)`` with the names of the markers found."""
+    found: set[str] = set()
+    if interactive:  # a person at the terminal: the output goes straight to it, not scanned
+        proc = subprocess.Popen(list(argv), env=dict(env), cwd=cwd, pass_fds=tuple(pass_fds), start_new_session=False,  # noqa: S603
+                                stdout=sys.stderr.fileno())
+        reader = None
+    else:  # stdout and stderr through one pipe, passed on to stderr line by line and scanned (OUTPUT_MARKERS); never kept
+        import threading
+
+        proc = subprocess.Popen(list(argv), env=dict(env), cwd=cwd, pass_fds=tuple(pass_fds), start_new_session=True,  # noqa: S603
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+
+        def pump(stream) -> None:
+            for line in iter(stream.readline, b""):
+                _passthrough(line)
+                scan_line(line, found)
+
+        stream = getattr(proc, "stdout", None)
+        reader = threading.Thread(target=pump, args=(stream,), daemon=True) if stream is not None else None
+        if reader is not None:
+            reader.start()
+
+    def result(rc, timed_out):
+        if reader is not None:
+            reader.join(timeout=10)
+        return (rc, timed_out, frozenset(found)) if found else (rc, timed_out)
+
     try:
-        return proc.wait(timeout=timeout), False
+        return result(proc.wait(timeout=timeout), False)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGTERM) if not interactive else proc.terminate()
@@ -91,7 +149,7 @@ def default_installer(argv: Sequence[str], env: Mapping[str, str], pass_fds: Seq
             proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
             pass  # never SIGKILL (AP-EXIT-04): the playbook's own handlers clean up
-        return None, True
+        return result(None, True)
 
 
 def route_target(env: Mapping[str, str], vlan: int) -> str:
@@ -150,6 +208,29 @@ def dns_unresolved_description(domain: str, platform_index: int) -> str:
             f"{dns_expected_address(platform_index)}, then run apply again. Diagnosis: the command.")[:300]
 
 
+DNS_NOT_ROUTED_HINT = "the platform domain is answered by the public DNS; route it to the platform DNS through your VPN or router"
+
+
+def default_soa_probe(domain: str) -> dict[str, Any]:
+    """Who answers for ``domain`` through the workstation's normal resolver (``dns_soa.check``: the SOA, read-only)."""
+    import dns_soa
+
+    return dns_soa.check(domain)
+
+
+def dns_not_routed_problem(domain: str, platform_index: int, answer: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``workstation_dns_not_routed`` problem: the public DNS answers the platform domain (NXDOMAIN, or a parent zone's SOA)."""
+    seen = "NXDOMAIN" if answer["state"] == "nxdomain" else f"the SOA of the parent zone {answer.get('owner') or '.'}"
+    return {"code": "workstation_dns_not_routed",
+            "message": f"This workstation's resolver answers {domain} with {seen}: {DNS_NOT_ROUTED_HINT}."[:300],
+            "command": f"resolvectl query -t SOA {domain} || nslookup -type=SOA {domain}",
+            "description": (f"PLATFORM_DNS_MODE=external needs {domain} routed to the platform DNS 10.{platform_index}.20.25 per domain "
+                            "(the VPN client's DNS setting, a systemd-resolved routing domain, a Windows NRPT rule). A negative answer "
+                            "from the public DNS is final: a second DNS server does not help. Nothing was installed.")[:300],
+            "context": {"step": "preflight", "workstation_steps": "dns: external", "check": domain,
+                        "reason": str(answer.get("reason") or answer["state"])[:200]}}
+
+
 def default_resolve_probe(name: str) -> list[str]:
     """The IPv4 addresses the workstation's normal resolver gives ``name`` (``socket.getaddrinfo``; read-only). ``[]`` when it does
     not resolve."""
@@ -158,6 +239,33 @@ def default_resolve_probe(name: str) -> list[str]:
         return sorted({info[4][0] for info in socket.getaddrinfo(name, None, family=socket.AF_INET, type=socket.SOCK_STREAM)})
     except OSError:  # socket.gaierror is an OSError
         return []
+
+
+def default_collections_probe(repo_root: Path) -> dict[str, Any]:
+    """The venv's Ansible collections against ``ansible/requirements.yml`` (``collections_check``): the venv is the one of the
+    Python running apply (``sys.executable``'s directory, not resolved, so a venv's symlinked python stays in the venv)."""
+    import collections_check
+
+    return collections_check.venv_check(repo_root)
+
+
+def collections_preflight(repo_root: Path, probe: Callable[[Path], Mapping[str, Any]] | None = None) -> dict[str, Any] | None:
+    """apply --install-missing, first of all, before any host contact: the problem when a collection of ``ansible/requirements.yml``
+    is missing or below its minimum in this venv (``workstation_collections_missing``), else ``None``. Read-only."""
+    import collections_check
+
+    result = (probe or default_collections_probe)(repo_root)
+    if result.get("ok"):
+        return None
+    named = result.get("collections") or result.get("reason") or "unknown"
+    return {"code": collections_check.CODE,
+            "message": f"This workstation's Ansible collections do not meet {collections_check.REQUIREMENTS}: {named}."[:300],
+            "command": result.get("command"),
+            "description": ("Install them in the venv apply runs from with the command: Galaxy first; if Galaxy is unavailable, the "
+                            f"part after || bootstraps pip and installs the PyPI package ansible=={collections_check.PINNED_ANSIBLE_VERSION}, "
+                            "which bundles the collections. Then run apply again. Nothing was contacted or changed.")[:300],
+            "context": {"step": "preflight", "collections": str(named)[:200],
+                        **({"reason": str(result["reason"])[:200]} if result.get("reason") else {})}}
 
 
 def _argv(command: str) -> list[str]:
@@ -183,7 +291,9 @@ def dns_step_expected(effective: Mapping[str, Any], graph: Mapping[str, Any], en
     root_ca = (repo_root / ".pki" / "platform-root-ca.pem").exists()
     return "SVC-10" in cl.install_plan(effective, graph, environment=environment, present=set(), root_ca_present=root_ca)
 def workstation_preflight(workstation: Any, env: Mapping[str, str], *, dns_needed: bool,
-                          route_probe: Callable[[Mapping[str, str], int], tuple[bool, str]] = default_route_probe) -> list[dict[str, Any]]:
+                          route_probe: Callable[[Mapping[str, str], int], tuple[bool, str]] = default_route_probe,
+                          route_needed: bool = True,
+                          soa_probe: Callable[[str], Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Read-only, before any install: the workstation steps apply would stop on later. A route it cannot add (neither
     NetworkManager nor the helper) and, when the run takes the DNS step, DNS it cannot set up (systemd-resolved, the helper, the
     forwarder installed and running). Each problem carries the code apply stops with (``workstation_route_missing``,
@@ -191,7 +301,7 @@ def workstation_preflight(workstation: Any, env: Mapping[str, str], *, dns_neede
     (``step: preflight``). No Proxmox host address in the env file: no problem here, the route step reports it."""
     problems: list[dict[str, Any]] = []
     try:
-        ok, message = route_probe(env, 20)
+        ok, message = route_probe(env, 20) if route_needed else (True, "")
         if not ok:
             plan = workstation.route_preflight(env, 20, "overlaps" in message)
             if plan["path"] == "announced":
@@ -215,6 +325,15 @@ def workstation_preflight(workstation: Any, env: Mapping[str, str], *, dns_neede
                                     ("The platform DNS needs systemd-resolved as this workstation's resolver; the setup cannot change "
                                      "that. Nothing was installed.")),
                     "context": {"step": "preflight", "workstation_steps": "dns"}})
+        # PLATFORM_DNS_MODE=external: the platform domain must be routed to the platform DNS. NXDOMAIN or a parent zone's SOA means the
+        # public DNS answers it, so the auth.<domain> check after SVC-10 would fail whatever is installed: stop now. An answer that
+        # cannot be decided (the platform DNS not installed yet, a timeout) does not stop; the check after SVC-10 covers it.
+        if dns_needed and cluster_env.resolve_dns_mode(dict(env)) == "external":
+            domain = cluster_env.resolve_platform_domain(dict(env))
+            if domain:
+                answer = (soa_probe or default_soa_probe)(domain)
+                if answer.get("state") in ("nxdomain", "public"):
+                    problems.append(dns_not_routed_problem(domain, cluster_env.resolve_platform_index(dict(env)), answer))
     except ValueError:  # no Proxmox host address or platform domain: the later steps report it
         pass
     return problems
@@ -239,7 +358,9 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
              route_probe: Callable[[Mapping[str, str], int], tuple[bool, str]] = default_route_probe,
              workstation: Any = None, timeout: float = DEFAULT_INSTALL_TIMEOUT, today=None, log=None,
              reach_probe: Callable[[str, int], tuple[bool, str]] = default_reach_probe,
-             resolve_probe: Callable[[str], list[str]] = default_resolve_probe) -> dict[str, Any]:
+             resolve_probe: Callable[[str], list[str]] = default_resolve_probe,
+             soa_probe: Callable[[str], Mapping[str, Any]] | None = None,
+             stop_after: str | None = None) -> dict[str, Any]:
     log = log or sys.stderr
     graph = cc.load_graph()
     install_env = {k: v for k, v in environ.items() if k != "OPENBAO_ADMIN_TOKEN"}  # a stale export would shadow the file
@@ -255,13 +376,18 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
             marker.write_text(json.dumps({"service": service, "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n",
                               encoding="utf-8")
         started = time.monotonic()
-        rc, timed_out = installer(_argv(command), install_env, pass_fds, repo_root, timeout, ask)
+        rc, timed_out, *rest = installer(_argv(command), install_env, pass_fds, repo_root, timeout, ask)
+        findings = frozenset(rest[0]) if rest else frozenset()
         record = {"service": service, "command": command, "seconds": int(time.monotonic() - started),
                   "outcome": "timed_out" if timed_out else ("succeeded" if rc == 0 else "failed")}
         if rerun_after:  # the graph's rerun_after_install: an installed service run again once, not a second install
             record["rerun_after"] = rerun_after
         installs.append(record)
         if record["outcome"] != "succeeded":
+            if not timed_out and "ssh_agent_refused" in findings:  # the agent refused to sign: every later SSH fails the same way
+                raise InstallStop("run_failed", f"The install of {service} failed: the SSH agent refused to sign.", 5, installs=installs,
+                                  command=retry_install, retryable=True, reason="ssh_agent_refused", service=service,
+                                  description=SSH_AGENT_REFUSED_HINT)
             reason = "install_timeout" if timed_out else "install_failed"
             raise InstallStop("run_failed", f"The install of {service} {'timed out' if timed_out else 'failed'}.", 5, installs=installs,
                               command=retry_install, retryable=True, reason=reason, service=service,
@@ -275,8 +401,11 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
     env = env_now()
     # --- preflight: the workstation steps this run would stop on, before anything is installed or written ---
     if install_missing:
-        problems = workstation_preflight(workstation, env, route_probe=route_probe,
-                                         dns_needed=dns_step_expected(effective, graph, environment, repo_root))
+        # --stop-after: only what the stages up to the stop point need (the DNS step runs after every install, so not at all; the
+        # route is needed from SVC-07 on, not for the prerequisites alone).
+        problems = workstation_preflight(workstation, env, route_probe=route_probe, soa_probe=soa_probe,
+                                         dns_needed=stop_after is None and dns_step_expected(effective, graph, environment, repo_root),
+                                         route_needed=stop_after != "prerequisites")
         if problems:
             first = problems[0]
             raise InstallStop(first["code"], first["message"], 2, installs=installs, command=first["command"],
@@ -310,6 +439,9 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
                                   command=retry_install, retryable=True, reason="install_failed", service=cl.FOUNDATION)
         except pr.ProxmoxReadError as exc:
             raise cl.LocalError("platform_service_unreachable", f"The cluster cannot be read: {exc}.", 8, service="proxmox-api") from None
+
+    if stop_after == "prerequisites":  # --stop-after prerequisites: the foundation only
+        return {"registration": None, "installs": installs, "stopped_after": stop_after}
 
     # --- 2. the workstation route to VLAN 20 (workstation_network: NetworkManager, else the helper, else the one setup step) ---
     route_mode = cluster_env.resolve_route_mode(dict(env))
@@ -379,14 +511,42 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
     if "SVC-07" in cl.present_nodes(graph, repo_root, foundation_present=True):
         ensure_reachable()
 
-    # --- 3. registration, the collision check, the project route ---
-    cluster = cl.read_cluster(proxmox(env))
-    plan = cl.plan_registration(repo_root, effective, cluster, today=today)
-    registration = cl.apply_registration(repo_root, plan)
-    registration["paths"] = list(cl.paths_written(plan))
-    state["registration"] = registration
-    if effective.get("database") is not None or (effective.get("workload") or {}).get("enabled") is True:
-        ensure_route(plan.vlan_id)
+    # PLATFORM_DNS_MODE=external: auth.<domain> must resolve to the ingress through the workstation's normal resolver as soon as SVC-10
+    # answers: right after its install, or before the next install when it is installed already (also without --install-missing).
+    dns_checked = {"done": False}
+    def ensure_dns_resolves() -> None:
+        current = env_now()
+        if dns_checked["done"] or stop_after is not None or cluster_env.resolve_dns_mode(dict(current)) != "external":
+            return
+        root_ca = (repo_root / ".pki" / "platform-root-ca.pem").exists()
+        if "SVC-10" not in cl.install_plan(effective, graph, environment=environment, present=set(), root_ca_present=root_ca):
+            return
+        if "SVC-10" not in cl.present_nodes(graph, repo_root, foundation_present=True):
+            return
+        dns_checked["done"] = True
+        workstation.ensure_dns(current)  # records the `external` DNS report; writes nothing
+        domain = cluster_env.resolve_platform_domain(dict(current))
+        index = cluster_env.resolve_platform_index(dict(current))
+        name, expected = f"auth.{domain}", dns_expected_address(index)
+        got = resolve_probe(name)
+        if expected not in got:
+            seen = ("resolves to " + ", ".join(got)[:60]) if got else "does not resolve"
+            raise InstallStop("workstation_dns_unresolved", f"This workstation {seen}: {name} must resolve to {expected}.", 2,
+                              installs=installs, command=dns_diagnosis(domain), retryable=True, workstation_steps="dns: external",
+                              check=name, description=dns_unresolved_description(domain, index))
+
+    # --- 3. registration, the collision check, the project route (not with --stop-after: only the platform installs run) ---
+    registration = None
+    if stop_after is None:
+        cluster = cl.read_cluster(proxmox(env))
+        plan = cl.plan_registration(repo_root, effective, cluster, today=today)
+        registration = cl.apply_registration(repo_root, plan)
+        registration["paths"] = list(cl.paths_written(plan))
+        state["registration"] = registration
+        if effective.get("database") is not None or (effective.get("workload") or {}).get("enabled") is True:
+            ensure_route(plan.vlan_id)
+
+    ensure_dns_resolves()  # SVC-10 installed already: check before the next install
 
     # --- 4. the other missing services ---
     if install_missing:
@@ -408,6 +568,8 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
                 if not pending:
                     break
                 node = pending[0]
+            if stop_after is not None and stop_rank(node) > stop_rank(stop_after):  # --stop-after: the next install is past it
+                break
             command = cc.install_command(graph, node, cluster_env_rel, environment=environment, root_ca_present=root_ca,
                                          present=sorted(present))
             if "<" in command:
@@ -418,31 +580,27 @@ def _prepare(*, installs: list[dict[str, Any]], state: dict[str, Any], repo_root
             done.add(node)
             if node == "SVC-07":
                 ensure_reachable()
+            if node == "SVC-10":
+                ensure_dns_resolves()
             for again in graph["nodes"][node].get("rerun_after_install") or []:
                 if again in present and again != node and again not in rerun_done and again not in reruns:
                     reruns.append(again)
                     trigger[again] = node
 
+    if stop_after is not None:  # --stop-after: no DNS step, no playbook; the next apply continues from here
+        return {"registration": None, "installs": installs, "stopped_after": stop_after}
+
     # --- 5. the workstation's DNS for this platform, once its SVC-10 serves it (workstation-networking R11 to R15) ---
-    # PLATFORM_DNS_MODE=external: no workstation DNS files and no one-time setup; once SVC-10 answers, the platform name must resolve
-    # through the workstation's normal resolver (checked also without --install-missing, it changes nothing).
-    if install_missing or cluster_env.resolve_dns_mode(dict(env_now())) == "external":
+    # PLATFORM_DNS_MODE=external: no workstation DNS files and no one-time setup; the auth.<domain> check ran right after SVC-10
+    # (ensure_dns_resolves; a no-op when it did).
+    ensure_dns_resolves()
+    if install_missing and cluster_env.resolve_dns_mode(dict(env_now())) != "external":
         root_ca = (repo_root / ".pki" / "platform-root-ca.pem").exists()
         needed = cl.install_plan(effective, graph, environment=environment, present=set(), root_ca_present=root_ca)
         if "SVC-10" in needed and "SVC-10" in cl.present_nodes(graph, repo_root, foundation_present=True):
             env = env_now()
             dns = workstation.ensure_dns(env)
-            if dns["path"] == "external":
-                domain = cluster_env.resolve_platform_domain(dict(env))
-                index = cluster_env.resolve_platform_index(dict(env))
-                name, expected = f"auth.{domain}", dns_expected_address(index)
-                got = resolve_probe(name)
-                if expected not in got:
-                    seen = ("resolves to " + ", ".join(got)[:60]) if got else "does not resolve"
-                    raise InstallStop("workstation_dns_unresolved", f"This workstation {seen}: {name} must resolve to {expected}.", 2,
-                                      installs=installs, command=dns_diagnosis(domain), retryable=True, workstation_steps="dns: external",
-                                      check=name, description=dns_unresolved_description(domain, index))
-            elif dns["path"] == "announced":
+            if dns["path"] == "announced":
                 domain = cluster_env.resolve_platform_domain(dict(env))
                 raise InstallStop("workstation_dns_missing", f"This workstation does not resolve {domain} through the platform's DNS yet.",
                                   2, installs=installs, command=dns.get("command"), workstation_steps="dns",

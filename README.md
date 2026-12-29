@@ -110,6 +110,18 @@ python3 -m venv ~/venv/devinfra
 ~/venv/devinfra/bin/ansible-galaxy collection install -r ansible/requirements.yml
 ```
 
+If Galaxy is unavailable, install the same collections from PyPI instead, into the same venv: the package `ansible` bundles all of
+them. `ensurepip` comes first because a venv made without pip (for example with `uv venv`) has none.
+
+<!-- doctest: display-only -->
+```bash
+~/venv/devinfra/bin/python -m ensurepip --upgrade
+~/venv/devinfra/bin/python -m pip install ansible==14.7.0
+```
+
+`apply --install-missing` and `platform-bootstrap.yml` check the collections first and stop with `workstation_collections_missing`
+(exit 2), naming the missing ones and giving both commands, before they contact the host.
+
 **2. Describe your Proxmox instance.** The wizard reads it over SSH and writes `cluster.dev.env` without asking questions. Use
 your Proxmox host's LAN IP and the domain your platform services will use.
 

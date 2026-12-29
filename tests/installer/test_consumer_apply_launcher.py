@@ -321,7 +321,9 @@ def test_the_exit_code_table_is_the_released_one():  # AT-E01 (the baseline snap
     assert {int(k): v for k, v in baseline["exit_codes"].items()} == res.EXIT_OUTCOMES
     schema = json.loads(res.SCHEMA_PATH.read_text(encoding="utf-8"))
     assert set(baseline["error_codes"]) <= set(schema["$defs"]["error"]["properties"]["code"]["enum"])
-    assert set(schema["properties"]["outcome"]["enum"]) == set(res.EXIT_OUTCOMES.values())
+    # every exit code's outcome, plus the extra outcomes that share an exit code (stopped_after_install: exit 0, --stop-after)
+    assert set(schema["properties"]["outcome"]["enum"]) == set(res.EXIT_OUTCOMES.values()) | set(res.EXTRA_OUTCOMES)
+    assert all(code in res.EXIT_OUTCOMES for code in res.EXTRA_OUTCOMES.values())
 
 
 def test_a_result_that_fails_its_schema_is_exit_9(repo):  # AT-X09 (AP-RES-03)

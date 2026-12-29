@@ -173,14 +173,14 @@ def test_an_exhausted_space_is_exit_3(repo):  # LM-REG-04
     assert code == 3 and doc["errors"][0]["code"] == "registry_exhausted"
 
 
-def test_register_in_local_mode_writes_the_same_and_needs_no_gitlab(repo):  # LM-REG-06
+def test_register_in_local_mode_changes_nothing_and_needs_no_gitlab(repo):  # LM-REG-06 (fix-register-local-noop)
     manifest = put_manifest(repo, "database-only")
     out = io.StringIO()
     code = ca.run_register(manifest, "cluster.dev.env", "json", 0, 2, out=out, state_dir=repo / ".apply-state", repo_root=repo,
-                           environ={}, today=TODAY, proxmox=FakeCluster())
+                           environ={}, today=TODAY)
     doc = result_of(out.getvalue())
-    assert code == 0 and doc["registration"]["registered_locally"] is True and doc["action"] == "register"
-    assert manifest.split("/")[2] in registry(repo)
+    assert code == 0 and doc["registration"]["registered_locally"] is False and doc["action"] == "register"
+    assert doc["mutated"] is False and manifest.split("/")[2] not in registry(repo)  # apply registers it (test_register_local_mode.py)
 
 
 def test_gitlab_mode_never_reads_the_cluster_or_writes(repo):  # LM-MODE-02

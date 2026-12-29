@@ -74,8 +74,22 @@
         "slug_not_registered",
         "platform_service_unreachable",
         "internal_error",
-        "registration_pending"
-      ]
+        "registration_pending",
+        "stopped_after_install"
+      ],
+      "description": "The exit code's machine name; stopped_after_install shares exit 0 (apply --install-missing --stop-after)."
+    },
+    "stopped_after": {
+      "enum": [
+        "prerequisites",
+        "SVC-07",
+        "SVC-10",
+        "SVC-08",
+        "SVC-09",
+        "SVC-06",
+        "SVC-03"
+      ],
+      "description": "apply --install-missing --stop-after: the stop point the installs ran up to (outcome stopped_after_install)."
     },
     "mutated": {
       "type": "boolean",
@@ -181,7 +195,7 @@
         "null"
       ],
       "unevaluatedProperties": false,
-      "description": "register only: the slug, the allocated VLAN id and the merge request. Null for the other actions.",
+      "description": "register only: the slug, the allocated VLAN id and the merge request (GitLab mode); in local mode the slug, registered_locally false and a message. Null for the other actions.",
       "properties": {
         "slug": {
           "type": "string"
@@ -222,6 +236,11 @@
             "type": "string"
           },
           "description": "local mode: the working-tree files this run wrote (uncommitted)."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "register in local mode: register is GitLab mode only and changed nothing; apply registers the slug."
         }
       }
     },
@@ -650,6 +669,8 @@
             "workstation_route_not_applied",
             "workstation_dns_missing",
             "workstation_dns_unresolved",
+            "workstation_dns_not_routed",
+            "workstation_collections_missing",
             "workstation_route_unreachable",
             "platform_index_mismatch",
             "platform_index_unverified",
@@ -691,7 +712,8 @@
               "tags",
               "installed_subnet",
               "expected_subnet",
-              "workstation_steps"
+              "workstation_steps",
+              "collections"
             ]
           },
           "additionalProperties": {

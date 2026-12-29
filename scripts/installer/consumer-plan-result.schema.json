@@ -551,7 +551,7 @@
             "address_plan_collision",
             "platform_service_partial",
             "platform_service_legacy",
-            "platform_service_unadoptable", "workstation_route_missing", "workstation_dns_missing", "workstation_dns_unresolved"
+            "platform_service_unadoptable", "workstation_route_missing", "workstation_dns_missing", "workstation_dns_not_routed", "workstation_dns_unresolved"
           ]
         },
         "message": {

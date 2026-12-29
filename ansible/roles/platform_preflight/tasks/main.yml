@@ -118,6 +118,42 @@
   no_log: true
 
 # ============================================================ #
+# Step 1b - The workstation's Ansible collections (fix-workstation-collections-preflight).
+# Before any host contact: every collection of ansible/requirements.yml must be installed in this venv at or above its
+# minimum, as `ansible-galaxy collection list --format json` of the same venv reports it.
+# scripts/installer/collections_check.py holds the logic (the same one apply --install-missing uses) and
+# prints one JSON document; exit 2 = workstation_collections_missing, with both install paths (Galaxy, or
+# for a Galaxy outage ensurepip + the PyPI package ansible). Read-only.
+# ============================================================ #
+- name: "Preflight | Check the venv's Ansible collections against ansible/requirements.yml (read-only)"
+  ansible.builtin.command:
+    argv:
+      - "{{ platform_venv_python }}"
+      - "{{ platform_collections_check_helper }}"
+      - --requirements
+      - "{{ platform_collections_requirements }}"
+      - --galaxy
+      - "{{ platform_venv_python | dirname }}/ansible-galaxy"
+  args:
+    chdir: "{{ platform_repo_root }}"
+  register: platform_collections_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "Preflight | Halt when an Ansible collection is missing or too old (workstation_collections_missing)"
+  ansible.builtin.assert:
+    that:
+      - platform_collections_check.rc == 0
+    fail_msg: >-
+      {{ (platform_collections_check.stdout | from_json).message
+         if (platform_collections_check.stdout | default('') | trim).startswith('{')
+         else 'workstation_collections_missing: the collection check could not run ('
+              ~ (platform_collections_check.stderr | default('') | trim)[:200] ~ '). Nothing was contacted.' }}
+    success_msg: "The venv's Ansible collections meet {{ platform_collections_requirements }}."
+    quiet: true
+
+# ============================================================ #
 # Step 2 — Per-bucket mandatory-param completeness (Req 1.4)   #
 # + cross-bucket preconditions (Req 1.5, 4.2). Each assert is  #
 # gated on the bucket's membership in platform_selected_buckets #
